@@ -61,6 +61,8 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
       ];
     case "TriageChanged":
       return ["triage"];
+    case "FollowUpsChanged":
+      return ["followUps"];
   }
 };
 
@@ -117,3 +119,11 @@ export const snoozesAtom = NaiClient.query("snooze.list", undefined, {
 export const snoozeAtom = NaiClient.mutation("messages.snooze");
 export const unsnoozeAtom = NaiClient.mutation("messages.unsnooze");
 export const snoozeMenuOpenAtom = Atom.make(false).pipe(Atom.keepAlive);
+
+export const followUpsAtom = NaiClient.query("followUps.list", undefined, {
+  reactivityKeys: ["followUps"],
+});
+
+export const dismissFollowUpAtom = NaiClient.mutation("followUps.dismiss");
+
+export const listViewAtom = Atom.make<"messages" | "followUps">("messages").pipe(Atom.keepAlive);

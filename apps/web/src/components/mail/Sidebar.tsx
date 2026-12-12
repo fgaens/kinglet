@@ -5,6 +5,7 @@ import {
   Archive,
   CircleAlert,
   Clock,
+  Hourglass,
   File,
   Folder,
   Inbox,
@@ -22,6 +23,8 @@ import {
   mailboxesAtom,
   openMailboxAtom,
   selectedMessageIdAtom,
+  followUpsAtom,
+  listViewAtom,
   selectedScopeAtom,
   snoozesAtom,
   syncNowAtom,
@@ -75,6 +78,7 @@ function AccountSection(props: {
   readonly onSelect: (scope: MessageListScope) => void;
 }) {
   const scope = useAtomValue(selectedScopeAtom);
+  const listView = useAtomValue(listViewAtom);
   const syncNow = useAtomSet(syncNowAtom);
   const status = props.account.syncStatus;
   return (
@@ -105,7 +109,9 @@ function AccountSection(props: {
           icon={roleIcons[mailbox.role]}
           label={mailbox.role === "inbox" ? "Inbox" : mailbox.name}
           count={mailbox.role === "sent" || mailbox.role === "trash" ? undefined : mailbox.unread}
-          active={sameScope(scope, { _tag: "mailbox", mailboxId: mailbox.id })}
+          active={
+            listView === "messages" && sameScope(scope, { _tag: "mailbox", mailboxId: mailbox.id })
+          }
           onClick={() => props.onSelect({ _tag: "mailbox", mailboxId: mailbox.id })}
         />
       ))}
@@ -121,6 +127,11 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
   const openMailbox = useAtomSet(openMailboxAtom);
   const [adding, setAdding] = useState(false);
   const snoozed = AsyncResult.getOrElse(useAtomValue(snoozesAtom), () => []).length;
+  const due = AsyncResult.getOrElse(useAtomValue(followUpsAtom), () => []).filter(
+    (followUp) => followUp.due,
+  ).length;
+  const [listView, setListView] = useAtom(listViewAtom);
+  const showingMessages = listView === "messages";
 
   const accountList = AsyncResult.getOrElse(accounts, () => []);
   const mailboxList = AsyncResult.getOrElse(mailboxes, () => []);
@@ -129,6 +140,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
     .reduce((sum, m) => sum + m.unread, 0);
 
   const select = (next: MessageListScope) => {
+    setListView("messages");
     setScope(next);
     setSelectedMessage(null);
     if (next._tag === "mailbox") openMailbox({ payload: { mailboxId: next.mailboxId } });
@@ -141,15 +153,26 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
         icon={Inbox}
         label="All inboxes"
         count={inboxUnread}
-        active={scope._tag === "allInboxes"}
+        active={showingMessages && scope._tag === "allInboxes"}
         onClick={() => select({ _tag: "allInboxes" })}
       />
       <NavItem
         icon={Clock}
         label="Snoozed"
         count={snoozed}
-        active={scope._tag === "snoozed"}
+        active={showingMessages && scope._tag === "snoozed"}
         onClick={() => select({ _tag: "snoozed" })}
+      />
+      <NavItem
+        icon={Hourglass}
+        label="Waiting"
+        count={due}
+        active={!showingMessages}
+        onClick={() => {
+          setListView("followUps");
+          setSelectedMessage(null);
+          props.onNavigate();
+        }}
       />
       {accountList.map((account) => (
         <AccountSection

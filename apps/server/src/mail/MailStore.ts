@@ -15,6 +15,8 @@ import {
   type MessageListScope,
   type MessageSummary,
   type MessageTriage,
+  type FollowUp,
+  type FollowUpId,
 } from "@nai/contracts";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
@@ -117,6 +119,16 @@ export interface StoredBody {
   readonly html: string | null;
   readonly references: ReadonlyArray<string>;
   readonly attachments: ReadonlyArray<AttachmentInfo>;
+}
+
+export interface NewFollowUp {
+  readonly id: FollowUpId;
+  readonly accountId: AccountId;
+  readonly messageIdHeader: string;
+  readonly subject: string;
+  readonly to: ReadonlyArray<Address>;
+  readonly sentAt: IsoDateTime;
+  readonly remindAt: IsoDateTime;
 }
 
 export interface NewAccount {
@@ -659,6 +671,87 @@ const make = Effect.gen(function* () {
       )
       .pipe(orDie);
 
+  const insertFollowUp = (entry: NewFollowUp) =>
+    sql`INSERT INTO follow_ups ${sql.insert({
+      id: entry.id,
+      account_id: entry.accountId,
+      message_id_header: entry.messageIdHeader,
+      subject: entry.subject,
+      recipients_json: JSON.stringify(entry.to),
+      sent_at: entry.sentAt,
+      remind_at: entry.remindAt,
+      status: "waiting",
+    })}`.pipe(Effect.asVoid, orDie);
+
+  const listFollowUps = (now: IsoDateTime) =>
+    sql<{
+      readonly id: string;
+      readonly account_id: string;
+      readonly subject: string;
+      readonly recipients_json: string;
+      readonly sent_at: string;
+      readonly remind_at: string;
+    }>`
+      SELECT id, account_id, subject, recipients_json, sent_at, remind_at FROM follow_ups
+      WHERE status = 'waiting' ORDER BY remind_at
+    `.pipe(
+      Effect.map((rows) =>
+        rows.map((row): FollowUp => ({
+          id: row.id as FollowUpId,
+          accountId: row.account_id as AccountId,
+          subject: row.subject,
+          to: decodeAddresses(row.recipients_json),
+          sentAt: row.sent_at as IsoDateTime,
+          remindAt: row.remind_at as IsoDateTime,
+          due: row.remind_at <= now,
+        })),
+      ),
+      orDie,
+    );
+
+  const dismissFollowUp = (id: FollowUpId) =>
+    Effect.gen(function* () {
+      const rows = yield* sql<{ readonly n: number }>`
+        SELECT count(*) AS n FROM follow_ups WHERE id = ${id} AND status = 'waiting'
+      `;
+      if ((rows[0]?.n ?? 0) === 0) return false;
+      yield* sql`UPDATE follow_ups SET status = 'dismissed' WHERE id = ${id}`;
+      return true;
+    }).pipe(orDie);
+
+  const markRepliedFollowUps = (now: IsoDateTime) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<{ readonly id: string }>`
+            SELECT f.id FROM follow_ups f WHERE f.status = 'waiting' AND EXISTS (
+              SELECT 1 FROM messages m
+              JOIN mailboxes b ON b.id = m.mailbox_id
+              LEFT JOIN message_bodies mb ON mb.message_id = m.id
+              WHERE m.account_id = f.account_id
+                AND b.role NOT IN ('sent', 'drafts')
+                AND (m.in_reply_to = f.message_id_header
+                  OR instr(coalesce(mb.references_json, ''), f.message_id_header) > 0)
+            )
+          `;
+          const ids = rows.map((row) => row.id);
+          if (ids.length > 0) {
+            yield* sql`UPDATE follow_ups SET status = 'replied', replied_at = ${now} WHERE ${sql.in("id", ids)}`;
+          }
+          return ids.length;
+        }),
+      )
+      .pipe(orDie);
+
+  const countFollowUpsDueBetween = (after: IsoDateTime, upTo: IsoDateTime) =>
+    sql<{ readonly n: number }>`
+      SELECT count(*) AS n FROM follow_ups
+      WHERE status = 'waiting' AND remind_at > ${after} AND remind_at <= ${upTo}
+    `.pipe(
+      Effect.map((rows) => rows[0]?.n ?? 0),
+      orDie,
+    );
+
   const findMailboxByRole = (accountId: AccountId, role: MailboxRole) =>
     listMailboxes(accountId).pipe(
       Effect.map((mailboxes) =>
@@ -710,6 +803,11 @@ const make = Effect.gen(function* () {
     getMessages,
     deleteMessages,
     findMailboxByRole,
+    insertFollowUp,
+    listFollowUps,
+    dismissFollowUp,
+    markRepliedFollowUps,
+    countFollowUpsDueBetween,
     snooze,
     unsnooze,
     listSnoozes,
