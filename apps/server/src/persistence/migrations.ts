@@ -163,4 +163,8 @@ export const migrations = {
     `;
     yield* sql`CREATE INDEX muted_message_ids_header ON muted_message_ids (message_id_header)`;
   }),
+  "0008_thread_usage": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE threads ADD COLUMN usage_json TEXT NOT NULL DEFAULT '{}'`;
+  }),
 };

@@ -20,7 +20,10 @@ export const reply =
       { _tag: "SessionStarted", sessionId },
       ...chunks.map((text): RuntimeEvent => ({ _tag: "TextDelta", messageId: "m1", text })),
       { _tag: "MessageCompleted", messageId: "m1", text: chunks.join("") },
-      { _tag: "TurnCompleted", usage: { inputTokens: 10, outputTokens: 5 } },
+      {
+        _tag: "TurnCompleted",
+        usage: { inputTokens: 10, outputTokens: 5, costUsd: null, cumulative: false },
+      },
     ]);
 
 export class FakeAgent {

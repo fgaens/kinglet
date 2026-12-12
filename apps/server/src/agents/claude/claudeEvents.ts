@@ -1,5 +1,5 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { AgentProviderError, type RuntimeEvent } from "../AgentProvider.ts";
+import { AgentProviderError, type RuntimeEvent, type TokenUsage } from "../AgentProvider.ts";
 import { claudeRateLimitWindow } from "./claudeUsage.ts";
 
 export interface ClaudeStreamState {
@@ -30,6 +30,33 @@ const toolResultText = (content: unknown): string => {
       .join("");
   }
   return stringify(content);
+};
+
+const claudeTurnUsage = (
+  message: Extract<SDKMessage, { readonly type: "result"; readonly subtype: "success" }>,
+): TokenUsage => {
+  const models = Object.values(message.modelUsage ?? {});
+  if (models.length === 0) {
+    return {
+      inputTokens:
+        message.usage.input_tokens +
+        (message.usage.cache_read_input_tokens ?? 0) +
+        (message.usage.cache_creation_input_tokens ?? 0),
+      outputTokens: message.usage.output_tokens,
+      costUsd: null,
+      cumulative: false,
+    };
+  }
+  return {
+    inputTokens: models.reduce(
+      (sum, model) =>
+        sum + model.inputTokens + model.cacheReadInputTokens + model.cacheCreationInputTokens,
+      0,
+    ),
+    outputTokens: models.reduce((sum, model) => sum + model.outputTokens, 0),
+    costUsd: Number.isFinite(message.total_cost_usd) ? message.total_cost_usd : null,
+    cumulative: true,
+  };
 };
 
 export const claudeEvents = (
@@ -99,18 +126,7 @@ export const claudeEvents = (
     }
     case "result": {
       if (message.subtype === "success" && !message.is_error) {
-        return [
-          {
-            _tag: "TurnCompleted",
-            usage: {
-              inputTokens:
-                message.usage.input_tokens +
-                (message.usage.cache_read_input_tokens ?? 0) +
-                (message.usage.cache_creation_input_tokens ?? 0),
-              outputTokens: message.usage.output_tokens,
-            },
-          },
-        ];
+        return [{ _tag: "TurnCompleted", usage: claudeTurnUsage(message) }];
       }
       const errors = "errors" in message && Array.isArray(message.errors) ? message.errors : [];
       const detail =

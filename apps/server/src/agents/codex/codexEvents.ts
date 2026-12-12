@@ -128,7 +128,12 @@ export const codexNotification = (
       const input = last["inputTokens"];
       const output = last["outputTokens"];
       if (typeof input === "number" && typeof output === "number") {
-        state.usage = { inputTokens: input, outputTokens: output };
+        state.usage = {
+          inputTokens: input,
+          outputTokens: output,
+          costUsd: null,
+          cumulative: false,
+        };
       }
       return none;
     }
