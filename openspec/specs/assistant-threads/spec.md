@@ -173,3 +173,11 @@ syntax; pressing it again stops.
 #### Scenario: Markdown
 - **WHEN** the user plays a reply "**Linus** asks about `lunch`, see [the doc](https://example.com)"
 - **THEN** the browser says "Linus asks about lunch, see the doc"
+
+### Requirement: Dictate to the assistant
+The assistant composer SHALL offer a microphone button when the browser supports speech
+recognition, inserting recognised text at the cursor like the compose dialog.
+
+#### Scenario: Dictate a question
+- **WHEN** the user presses the microphone in the assistant composer and says "what needs my attention"
+- **THEN** "What needs my attention" appears in the composer, ready to send

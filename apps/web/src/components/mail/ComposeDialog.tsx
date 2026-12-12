@@ -3,7 +3,8 @@ import { FOLLOW_UP_CHOICES, parseAddressList, type ComposeError } from "@nai/con
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Send } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
+import { dictationSupported, useDictation } from "../../lib/dictation.ts";
 import {
   accountsAtom,
   composeAtom,
@@ -14,6 +15,7 @@ import {
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { Field, Input, Select } from "../ui/Field.tsx";
+import { DictationPreview, MicButton } from "../ui/MicButton.tsx";
 
 const textArea =
   "min-h-64 w-full resize-y rounded-md border border-border bg-surface-raised p-2.5 font-[inherit] text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent/20";
@@ -30,9 +32,12 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
   const replying = props.initial.replyToMessageId !== null;
 
   const update = (patch: Partial<ComposeState>) => setDraft((value) => ({ ...value, ...patch }));
+  const body = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDictation(body, draft.text, (text) => update({ text }));
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    dictation.stop();
     const to = parseAddressList(draft.to);
     const cc = parseAddressList(draft.cc);
     const bcc = parseAddressList(draft.bcc);
@@ -127,6 +132,7 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
         />
       </Field>
       <textarea
+        ref={body}
         aria-label="Message"
         className={textArea}
         value={draft.text}
@@ -138,6 +144,7 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
           }
         }}
       />
+      <DictationPreview text={dictation.interim} />
       {error === null ? null : (
         <p role="alert" className="text-sm text-danger">
           {error}
@@ -161,6 +168,9 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
             ))}
           </Select>
         </label>
+        {dictationSupported ? (
+          <MicButton listening={dictation.listening} onToggle={dictation.toggle} />
+        ) : null}
         <Button onClick={props.onClose}>Discard</Button>
         <Button type="submit" variant="primary" disabled={busy}>
           <Send className="size-4" />
