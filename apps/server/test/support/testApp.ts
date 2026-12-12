@@ -3,6 +3,9 @@ import { Layer, Option } from "effect";
 import * as NodeFs from "node:fs";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
+import type { AgentProviderAdapter } from "../../src/agents/AgentProvider.ts";
+import { AgentProviders } from "../../src/agents/AgentProviders.ts";
+import { agentLayer } from "../../src/agents/AgentLayer.ts";
 import { ServerConfig } from "../../src/config/ServerConfig.ts";
 import { MailCore, MailFeatures } from "../../src/mail/MailLayer.ts";
 import { MailProviders } from "../../src/mail/MailProviders.ts";
@@ -31,6 +34,7 @@ export const makeTestApp = (
     readonly fake?: FakeMailServer;
     readonly realProviders?: boolean;
     readonly webDistDir?: string;
+    readonly agents?: ReadonlyArray<AgentProviderAdapter>;
   } = {},
 ) => {
   const home = options.home ?? makeTempHome();
@@ -47,6 +51,7 @@ export const makeTestApp = (
         }),
       );
   return RpcHandlersLive.pipe(
+    Layer.provideMerge(agentLayer(AgentProviders.fromAdapters(options.agents ?? []))),
     Layer.provideMerge(MailFeatures),
     Layer.provideMerge(MailCore),
     Layer.provideMerge(Layer.mergeAll(SecretStore.layer, providers)),

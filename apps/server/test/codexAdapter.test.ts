@@ -1,0 +1,123 @@
+import { it } from "@effect/vitest";
+import { Effect, Fiber, Stream } from "effect";
+import * as NodeFs from "node:fs";
+import * as NodePath from "node:path";
+import { describe, expect } from "vitest";
+import type { TurnInput } from "../src/agents/AgentProvider.ts";
+import { makeCodexAdapter } from "../src/agents/codex/CodexAdapter.ts";
+import { makeTempHome } from "./support/testApp.ts";
+
+const script = NodePath.join(import.meta.dirname, "support", "fakeCodexAppServer.mjs");
+
+const setup = () => {
+  const dir = makeTempHome();
+  const log = NodePath.join(dir, "codex.log");
+  process.env["FAKE_CODEX_LOG"] = log;
+  const adapter = makeCodexAdapter(Effect.succeed({ command: process.execPath, args: [script] }));
+  const sent = () =>
+    NodeFs.existsSync(log)
+      ? NodeFs.readFileSync(log, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as { method?: string; params?: Record<string, unknown> })
+      : [];
+  return { dir, adapter, sent };
+};
+
+const turn = (dir: string, overrides: Partial<TurnInput> = {}): TurnInput => ({
+  text: "Hello",
+  cwd: dir,
+  mode: "approval-required",
+  systemPrompt: "Be brief",
+  resumeSessionId: null,
+  mcp: { name: "nai", url: "http://127.0.0.1:1/mcp", headers: { Authorization: "Bearer t" } },
+  requestApproval: () => Effect.succeed("approve"),
+  ...overrides,
+});
+
+describe("Codex app-server adapter", () => {
+  it.live("runs a turn and maps notifications", () => {
+    const { dir, adapter, sent } = setup();
+    return Effect.gen(function* () {
+      const events = yield* adapter.runTurn(turn(dir)).pipe(Stream.runCollect);
+      expect(events.map((event) => event._tag)).toEqual([
+        "SessionStarted",
+        "TextDelta",
+        "ToolStarted",
+        "ToolCompleted",
+        "MessageCompleted",
+        "TurnCompleted",
+      ]);
+      expect(events).toContainEqual({
+        _tag: "ToolCompleted",
+        callId: "tool_1",
+        output: "1 message",
+        failed: false,
+      });
+      expect(events.at(-1)).toEqual({
+        _tag: "TurnCompleted",
+        usage: { inputTokens: 12, outputTokens: 3 },
+      });
+      const start = sent().find((message) => message.method === "thread/start");
+      expect(start?.params).toMatchObject({
+        approvalPolicy: "untrusted",
+        sandbox: "read-only",
+        developerInstructions: "Be brief",
+        config: {
+          "mcp_servers.nai": {
+            url: "http://127.0.0.1:1/mcp",
+            http_headers: { Authorization: "Bearer t" },
+          },
+        },
+      });
+      expect(sent().map((message) => message.method)).toContain("initialized");
+    });
+  });
+
+  it.live("resumes the thread and answers approval requests", () => {
+    const { dir, adapter, sent } = setup();
+    return Effect.gen(function* () {
+      const events = yield* adapter
+        .runTurn(
+          turn(dir, {
+            text: "please approve",
+            resumeSessionId: "thr_old",
+            requestApproval: (request) =>
+              Effect.succeed(request.detail === "rm -rf /tmp/x" ? "decline" : "approve"),
+          }),
+        )
+        .pipe(Stream.runCollect);
+      expect(events[0]).toEqual({ _tag: "SessionStarted", sessionId: "thr_old" });
+      expect(events).toContainEqual({
+        _tag: "MessageCompleted",
+        messageId: "msg_1",
+        text: "Hi decline",
+      });
+      expect(
+        sent().find((message) => message.method === "thread/resume")?.params?.["threadId"],
+      ).toBe("thr_old");
+    });
+  });
+
+  it.live("fails the stream when the turn fails", () => {
+    const { dir, adapter } = setup();
+    return Effect.gen(function* () {
+      const error = yield* adapter
+        .runTurn(turn(dir, { text: "fail" }))
+        .pipe(Stream.runDrain, Effect.flip);
+      expect(error.message).toBe("Model overloaded");
+    });
+  });
+
+  it.live("interrupts the turn on the server when the stream is interrupted", () => {
+    const { dir, adapter, sent } = setup();
+    return Effect.gen(function* () {
+      const fiber = yield* adapter
+        .runTurn(turn(dir, { text: "hang" }))
+        .pipe(Stream.take(3), Stream.runCollect, Effect.forkChild);
+      yield* Effect.sleep("500 millis");
+      yield* Fiber.interrupt(fiber);
+      expect(sent().map((message) => message.method)).toContain("turn/interrupt");
+    });
+  });
+});

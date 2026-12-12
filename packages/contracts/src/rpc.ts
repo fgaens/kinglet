@@ -1,8 +1,17 @@
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
+import {
+  AgentError,
+  AgentEvent,
+  ApprovalDecision,
+  AssistantThread,
+  CreateThreadInput,
+  ProviderStatus,
+  ThreadDetail,
+} from "./agents.ts";
 import { ComposeError, Draft, FlagUpdate, MessageIds, MoveTarget, SendResult } from "./compose.ts";
-import { AccountId, MailboxId, MessageId } from "./ids.ts";
+import { AccountId, MailboxId, MessageId, ThreadId, ThreadItemId } from "./ids.ts";
 import {
   Account,
   AccountError,
@@ -47,4 +56,27 @@ export class NaiRpcs extends RpcGroup.make(
   Rpc.make("messages.delete", { payload: { messageIds: MessageIds }, error: MailError }),
   Rpc.make("mail.send", { payload: { draft: Draft }, success: SendResult, error: ComposeError }),
   Rpc.make("mail.events", { success: MailEvent, stream: true }),
+  Rpc.make("agents.providers", { success: Schema.Array(ProviderStatus) }),
+  Rpc.make("threads.list", { success: Schema.Array(AssistantThread) }),
+  Rpc.make("threads.create", {
+    payload: CreateThreadInput,
+    success: AssistantThread,
+    error: AgentError,
+  }),
+  Rpc.make("threads.get", {
+    payload: { threadId: ThreadId },
+    success: ThreadDetail,
+    error: AgentError,
+  }),
+  Rpc.make("threads.send", {
+    payload: { threadId: ThreadId, text: Schema.String.check(Schema.isMinLength(1)) },
+    error: AgentError,
+  }),
+  Rpc.make("threads.interrupt", { payload: { threadId: ThreadId }, error: AgentError }),
+  Rpc.make("threads.respond", {
+    payload: { threadId: ThreadId, approvalId: ThreadItemId, decision: ApprovalDecision },
+    error: AgentError,
+  }),
+  Rpc.make("threads.delete", { payload: { threadId: ThreadId }, error: AgentError }),
+  Rpc.make("agent.events", { success: AgentEvent, stream: true }),
 ) {}

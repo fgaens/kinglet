@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { ConnectionIndicator } from "./ConnectionIndicator.tsx";
 
-export type Pane = "sidebar" | "list" | "reader";
+export type Pane = "sidebar" | "list" | "reader" | "assistant";
 
 const paneVisibility = (pane: Pane, active: Pane) => (pane === active ? "flex" : "hidden md:flex");
 
@@ -9,8 +9,20 @@ export function AppShell(props: {
   readonly sidebar: (navigate: (pane: Pane) => void) => ReactNode;
   readonly list: (navigate: (pane: Pane) => void) => ReactNode;
   readonly reader: (navigate: (pane: Pane) => void) => ReactNode;
+  readonly assistant: (navigate: (pane: Pane) => void) => ReactNode;
+  readonly assistantOpen: boolean;
 }) {
   const [active, setActive] = useState<Pane>("list");
+  const readerVisibility = props.assistantOpen
+    ? active === "reader"
+      ? "flex md:hidden xl:flex"
+      : "hidden xl:flex"
+    : paneVisibility("reader", active);
+  const assistantVisibility = props.assistantOpen
+    ? active === "assistant"
+      ? "flex"
+      : "hidden md:flex"
+    : "hidden";
   return (
     <div className="flex h-full overflow-hidden bg-background text-foreground">
       <aside
@@ -30,9 +42,14 @@ export function AppShell(props: {
       >
         {props.list(setActive)}
       </section>
-      <main className={`${paneVisibility("reader", active)} min-w-0 flex-1 flex-col`}>
+      <main className={`${readerVisibility} min-w-0 flex-1 flex-col`}>
         {props.reader(setActive)}
       </main>
+      <aside
+        className={`${assistantVisibility} w-full min-w-0 flex-col border-border md:flex-1 md:border-l xl:w-[420px] xl:flex-none`}
+      >
+        {props.assistant(setActive)}
+      </aside>
     </div>
   );
 }

@@ -35,6 +35,8 @@ export const shortcutFor = (
       return () => actions.reply("forward");
     case "c":
       return actions.compose;
+    case ".":
+      return actions.ask;
     default:
       return null;
   }

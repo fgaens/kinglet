@@ -8,3 +8,9 @@ export type MailboxId = typeof MailboxId.Type;
 
 export const MessageId = Schema.String.pipe(Schema.brand("MessageId"));
 export type MessageId = typeof MessageId.Type;
+
+export const ThreadId = Schema.String.pipe(Schema.brand("ThreadId"));
+export type ThreadId = typeof ThreadId.Type;
+
+export const ThreadItemId = Schema.String.pipe(Schema.brand("ThreadItemId"));
+export type ThreadItemId = typeof ThreadItemId.Type;

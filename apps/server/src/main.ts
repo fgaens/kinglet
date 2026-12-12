@@ -2,13 +2,18 @@ import { NodeHttpServer, NodeServices } from "@effect/platform-node";
 import { Effect, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 import { createServer } from "node:http";
+import { AgentLive } from "./agents/AgentLayer.ts";
 import { ServerConfig } from "./config/ServerConfig.ts";
 import { RpcRoute, StaticRoute } from "./http/HttpApp.ts";
 import { MailLive } from "./mail/MailLayer.ts";
 import { SqlLive } from "./persistence/Sql.ts";
 import { RpcHandlersLive } from "./rpc/handlers.ts";
 
-const AppServices = RpcHandlersLive.pipe(Layer.provideMerge(MailLive), Layer.provideMerge(SqlLive));
+const AppServices = RpcHandlersLive.pipe(
+  Layer.provideMerge(AgentLive),
+  Layer.provideMerge(MailLive),
+  Layer.provideMerge(SqlLive),
+);
 
 const Routes = Layer.mergeAll(RpcRoute, StaticRoute).pipe(Layer.provide(AppServices));
 

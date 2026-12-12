@@ -26,6 +26,7 @@ import {
   selectedScopeAtom,
   setFlagsAtom,
 } from "../state/mail.ts";
+import { assistantOpenAtom } from "../state/agents.ts";
 
 const failureText = (cause: Cause.Cause<{ readonly message: string }>) => {
   const error = Cause.findErrorOption(cause);
@@ -45,6 +46,7 @@ export function useMessageActions() {
   const [selectedId, setSelectedId] = useAtom(selectedMessageIdAtom);
   const setCompose = useAtomSet(composeAtom);
   const setNotice = useAtomSet(noticeAtom);
+  const setAssistantOpen = useAtomSet(assistantOpenAtom);
   const setFlags = useAtomSet(setFlagsAtom, { mode: "promiseExit" });
   const move = useAtomSet(moveMessagesAtom, { mode: "promiseExit" });
   const remove = useAtomSet(deleteMessagesAtom, { mode: "promiseExit" });
@@ -153,6 +155,7 @@ export function useMessageActions() {
     toggleRead: () => toggle("seen"),
     reply,
     compose,
+    ask: () => setAssistantOpen(true),
   };
 }
 

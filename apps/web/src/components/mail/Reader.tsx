@@ -11,19 +11,24 @@ import {
   Paperclip,
   Reply,
   ReplyAll,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { displayName, formatAddressList, formatBytes, formatFullDate } from "../../lib/format.ts";
 import { messageDetailAtom, selectedMessageIdAtom } from "../../state/mail.ts";
-import { IconButton } from "../ui/Button.tsx";
+import { Button, IconButton } from "../ui/Button.tsx";
 import { HtmlBody, PlainTextBody } from "./EmailBody.tsx";
 
-function Toolbar(props: { readonly actions: MessageActions }) {
+function Toolbar(props: { readonly actions: MessageActions; readonly onAsk: () => void }) {
   const { actions } = props;
   const current = actions.current;
   return (
     <div className="flex shrink-0 items-center gap-0.5" role="toolbar" aria-label="Message actions">
+      <IconButton aria-label="Ask assistant (.)" title="Ask assistant (.)" onClick={props.onAsk}>
+        <Sparkles className="size-4 text-accent" />
+      </IconButton>
+      <span className="mx-1 h-5 w-px bg-border" />
       <IconButton aria-label="Reply (r)" title="Reply (r)" onClick={() => actions.reply("reply")}>
         <Reply className="size-4" />
       </IconButton>
@@ -87,6 +92,7 @@ function MessageView(props: {
   readonly messageId: MessageId;
   readonly actions: MessageActions;
   readonly onBack: () => void;
+  readonly onAsk: () => void;
 }) {
   const result = useAtomValue(messageDetailAtom(props.messageId));
   const detail = AsyncResult.getOrElse(result, () => null);
@@ -103,7 +109,7 @@ function MessageView(props: {
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">
           {detail?.summary.subject || "(no subject)"}
         </h1>
-        <Toolbar actions={props.actions} />
+        <Toolbar actions={props.actions} onAsk={props.onAsk} />
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6">
         {detail === null ? (
@@ -154,12 +160,19 @@ function MessageView(props: {
   );
 }
 
-export function Reader(props: { readonly actions: MessageActions; readonly onBack: () => void }) {
+export function Reader(props: {
+  readonly actions: MessageActions;
+  readonly onBack: () => void;
+  readonly onAsk: () => void;
+}) {
   const messageId = useAtomValue(selectedMessageIdAtom);
   if (messageId === null) {
     return (
-      <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted">
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-muted">
         Select a message to read it.
+        <Button variant="ghost" onClick={props.onAsk}>
+          <Sparkles className="size-4 text-accent" /> Ask the assistant
+        </Button>
       </div>
     );
   }
@@ -169,6 +182,7 @@ export function Reader(props: { readonly actions: MessageActions; readonly onBac
       messageId={messageId}
       actions={props.actions}
       onBack={props.onBack}
+      onAsk={props.onAsk}
     />
   );
 }

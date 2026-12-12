@@ -79,4 +79,29 @@ export const migrations = {
       )
     `;
   }),
+  "0003_agents": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE threads (
+        id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        title TEXT NOT NULL,
+        context_message_id TEXT,
+        status_json TEXT NOT NULL,
+        provider_session_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `;
+    yield* sql`
+      CREATE TABLE thread_items (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        item_json TEXT NOT NULL,
+        UNIQUE (thread_id, seq)
+      )
+    `;
+  }),
 };

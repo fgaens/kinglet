@@ -1,0 +1,397 @@
+import {
+  AgentError,
+  type ApprovalDecision,
+  type CreateThreadInput,
+  type ThreadDetail,
+  type ThreadId,
+  type ThreadItem,
+  type ThreadItemId,
+} from "@nai/contracts";
+import { Cause, Context, Deferred, Effect, FiberMap, Layer, Option, Stream } from "effect";
+import * as NodeFs from "node:fs";
+import * as NodePath from "node:path";
+import { ServerConfig } from "../config/ServerConfig.ts";
+import { MailStore } from "../mail/MailStore.ts";
+import { AgentEvents } from "./AgentEvents.ts";
+import type { ApprovalRequest, McpEndpoint, RuntimeEvent } from "./AgentProvider.ts";
+import { AgentProviders } from "./AgentProviders.ts";
+import { AgentStore, newItemId, now, type StoredThread } from "./AgentStore.ts";
+import { messageContext, systemPrompt, threadTitle } from "./prompts.ts";
+
+export class AgentMcp extends Context.Service<
+  AgentMcp,
+  { readonly endpointFor: (threadId: ThreadId) => Effect.Effect<McpEndpoint | null> }
+>()("nai/agents/AgentMcp") {
+  static readonly none = Layer.succeed(
+    AgentMcp,
+    AgentMcp.of({ endpointFor: () => Effect.succeed(null) }),
+  );
+}
+
+interface PendingApproval {
+  readonly threadId: ThreadId;
+  readonly item: Extract<ThreadItem, { _tag: "Approval" }>;
+  readonly deferred: Deferred.Deferred<ApprovalDecision>;
+}
+
+const notFound = () => new AgentError({ reason: "notFound", message: "Thread not found" });
+
+const make = Effect.gen(function* () {
+  const store = yield* AgentStore;
+  const providers = yield* AgentProviders;
+  const events = yield* AgentEvents;
+  const mail = yield* MailStore;
+  const config = yield* ServerConfig;
+  const mcp = yield* AgentMcp;
+  const running = yield* FiberMap.make<ThreadId>();
+  const approvals = new Map<ThreadItemId, PendingApproval>();
+  const streamingText = new Map<ThreadItemId, string>();
+
+  const workspace = NodePath.join(config.homeDir, "agent-workspace");
+  yield* Effect.sync(() => NodeFs.mkdirSync(workspace, { recursive: true, mode: 0o700 }));
+  yield* store.recoverInterrupted;
+
+  const changed = (threadId: ThreadId) => events.publish({ _tag: "ThreadChanged", threadId });
+
+  const requireThread = (threadId: ThreadId) =>
+    store
+      .getThread(threadId)
+      .pipe(
+        Effect.flatMap(
+          Option.match({ onNone: () => Effect.fail(notFound()), onSome: Effect.succeed }),
+        ),
+      );
+
+  const providerStatuses = Effect.forEach(providers.all, (adapter) => adapter.status, {
+    concurrency: "unbounded",
+  });
+
+  const requireAvailable = (kind: CreateThreadInput["provider"]) =>
+    Effect.gen(function* () {
+      const status = yield* providers.forKind(kind).status;
+      if (!status.installed || !status.authenticated) {
+        return yield* new AgentError({
+          reason: "unavailable",
+          message: status.message ?? `${status.label} is not available`,
+        });
+      }
+    });
+
+  const put = (threadId: ThreadId, item: ThreadItem) =>
+    store.putItem(threadId, item).pipe(Effect.andThen(changed(threadId)));
+
+  const requestApproval = (threadId: ThreadId) => (request: ApprovalRequest) =>
+    Effect.gen(function* () {
+      const item = {
+        _tag: "Approval" as const,
+        id: newItemId(),
+        toolName: request.toolName,
+        detail: request.detail,
+        status: "pending" as const,
+        createdAt: now(),
+      };
+      const deferred = yield* Deferred.make<ApprovalDecision>();
+      approvals.set(item.id, { threadId, item, deferred });
+      yield* put(threadId, item);
+      yield* store.setStatus(threadId, { _tag: "awaitingApproval" });
+      yield* events.publish({ _tag: "ThreadsChanged" });
+      const decision = yield* Deferred.await(deferred).pipe(
+        Effect.ensuring(Effect.sync(() => approvals.delete(item.id))),
+      );
+      yield* put(threadId, { ...item, status: decision === "approve" ? "approved" : "declined" });
+      yield* store.setStatus(threadId, { _tag: "running" });
+      yield* events.publish({ _tag: "ThreadsChanged" });
+      return decision;
+    });
+
+  const runTurn = (stored: StoredThread, prompt: string) =>
+    Effect.gen(function* () {
+      const threadId = stored.thread.id;
+      const adapter = providers.forKind(stored.thread.provider);
+      const messageItems = new Map<string, Extract<ThreadItem, { _tag: "AssistantMessage" }>>();
+      const toolItems = new Map<string, Extract<ThreadItem, { _tag: "ToolCall" }>>();
+
+      const assistantItem = (messageId: string) =>
+        Effect.gen(function* () {
+          const existing = messageItems.get(messageId);
+          if (existing !== undefined) return existing;
+          const item = {
+            _tag: "AssistantMessage" as const,
+            id: newItemId(),
+            text: "",
+            streaming: true,
+            createdAt: now(),
+          };
+          messageItems.set(messageId, item);
+          streamingText.set(item.id, "");
+          yield* put(threadId, item);
+          return item;
+        });
+
+      const handle = (event: RuntimeEvent): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          switch (event._tag) {
+            case "SessionStarted":
+              return yield* store.setProviderSession(threadId, event.sessionId);
+            case "TextDelta": {
+              const item = yield* assistantItem(event.messageId);
+              streamingText.set(item.id, (streamingText.get(item.id) ?? "") + event.text);
+              return yield* events.publish({
+                _tag: "TextDelta",
+                threadId,
+                itemId: item.id,
+                text: event.text,
+              });
+            }
+            case "MessageCompleted": {
+              const item = yield* assistantItem(event.messageId);
+              streamingText.delete(item.id);
+              const done = { ...item, text: event.text, streaming: false };
+              messageItems.set(event.messageId, done);
+              return yield* put(threadId, done);
+            }
+            case "ToolStarted": {
+              const item = {
+                _tag: "ToolCall" as const,
+                id: newItemId(),
+                name: event.name,
+                input: event.input,
+                status: "running" as const,
+                output: null,
+                createdAt: now(),
+              };
+              toolItems.set(event.callId, item);
+              return yield* put(threadId, item);
+            }
+            case "ToolCompleted": {
+              const item = toolItems.get(event.callId);
+              if (item === undefined) return;
+              const done = {
+                ...item,
+                status: event.failed ? ("failed" as const) : ("completed" as const),
+                output: event.output,
+              };
+              toolItems.set(event.callId, done);
+              return yield* put(threadId, done);
+            }
+            case "TurnCompleted":
+              return;
+            case "Error":
+              return yield* put(threadId, {
+                _tag: "Notice",
+                id: newItemId(),
+                level: "error",
+                text: event.message,
+                createdAt: now(),
+              });
+          }
+        });
+
+      const finishOpenItems = Effect.gen(function* () {
+        for (const [messageId, item] of messageItems) {
+          if (!item.streaming) continue;
+          const text = streamingText.get(item.id) ?? item.text;
+          streamingText.delete(item.id);
+          messageItems.set(messageId, { ...item, text, streaming: false });
+          yield* store.putItem(threadId, { ...item, text, streaming: false });
+        }
+        for (const item of toolItems.values()) {
+          if (item.status === "running")
+            yield* store.putItem(threadId, { ...item, status: "failed" });
+        }
+        for (const pending of approvals.values()) {
+          if (pending.threadId !== threadId) continue;
+          yield* store.putItem(threadId, { ...pending.item, status: "declined" });
+        }
+      });
+
+      const settle = (status: Parameters<typeof store.setStatus>[1]) =>
+        Effect.gen(function* () {
+          yield* finishOpenItems;
+          yield* store.setStatus(threadId, status);
+          yield* changed(threadId);
+          yield* events.publish({ _tag: "ThreadsChanged" });
+        });
+
+      const mcpEndpoint = yield* mcp.endpointFor(threadId);
+
+      yield* adapter
+        .runTurn({
+          text: prompt,
+          cwd: workspace,
+          mode: stored.thread.mode,
+          systemPrompt,
+          resumeSessionId: stored.providerSessionId,
+          mcp: mcpEndpoint,
+          requestApproval: requestApproval(threadId),
+        })
+        .pipe(
+          Stream.runForEach(handle),
+          Effect.matchCauseEffect({
+            onSuccess: () => settle({ _tag: "idle" }),
+            onFailure: (cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.gen(function* () {
+                    yield* store.putItem(threadId, {
+                      _tag: "Notice",
+                      id: newItemId(),
+                      level: "info",
+                      text: "Stopped",
+                      createdAt: now(),
+                    });
+                    yield* settle({ _tag: "idle" });
+                  })
+                : Effect.gen(function* () {
+                    const error = Cause.findErrorOption(cause);
+                    const message = Option.match(error, {
+                      onNone: () => "The agent stopped unexpectedly",
+                      onSome: (value) => value.message,
+                    });
+                    if (Option.isNone(error)) yield* Effect.logError("Agent turn failed", cause);
+                    yield* store.putItem(threadId, {
+                      _tag: "Notice",
+                      id: newItemId(),
+                      level: "error",
+                      text: message,
+                      createdAt: now(),
+                    });
+                    yield* settle({ _tag: "error", message });
+                  }),
+          }),
+          Effect.onInterrupt(() =>
+            Effect.gen(function* () {
+              yield* store.putItem(threadId, {
+                _tag: "Notice",
+                id: newItemId(),
+                level: "info",
+                text: "Stopped",
+                createdAt: now(),
+              });
+              yield* settle({ _tag: "idle" });
+            }),
+          ),
+        );
+    });
+
+  const contextFor = (stored: StoredThread) =>
+    Effect.gen(function* () {
+      if (stored.thread.contextMessageId === null) return "";
+      const message = yield* mail.getMessage(stored.thread.contextMessageId);
+      if (Option.isNone(message)) return "";
+      const body = yield* mail.getBody(stored.thread.contextMessageId);
+      return messageContext({
+        summary: message.value.summary,
+        text: Option.match(body, {
+          onNone: () => message.value.summary.snippet,
+          onSome: (b) => b.text,
+        }),
+        html: Option.match(body, { onNone: () => null, onSome: (b) => b.html }),
+      });
+    });
+
+  const startTurn = (stored: StoredThread, text: string, firstTurn: boolean) =>
+    Effect.gen(function* () {
+      const threadId = stored.thread.id;
+      if (yield* FiberMap.has(running, threadId)) {
+        return yield* new AgentError({
+          reason: "busy",
+          message: "The assistant is still answering",
+        });
+      }
+      yield* store.putItem(threadId, {
+        _tag: "UserMessage",
+        id: newItemId(),
+        text,
+        createdAt: now(),
+      });
+      yield* store.setStatus(threadId, { _tag: "running" });
+      yield* changed(threadId);
+      yield* events.publish({ _tag: "ThreadsChanged" });
+      const prompt = firstTurn ? `${yield* contextFor(stored)}${text}` : text;
+      yield* FiberMap.run(running, threadId)(runTurn(stored, prompt));
+    });
+
+  const create = Effect.fn("AgentThreads.create")(function* (input: CreateThreadInput) {
+    yield* requireAvailable(input.provider);
+    const subject =
+      input.contextMessageId === null
+        ? null
+        : Option.match(yield* mail.getMessage(input.contextMessageId), {
+            onNone: () => null,
+            onSome: (message) => message.summary.subject || "(no subject)",
+          });
+    const thread = yield* store.insertThread({
+      provider: input.provider,
+      mode: input.mode,
+      title: threadTitle(input.text, subject),
+      contextMessageId: input.contextMessageId,
+    });
+    yield* startTurn({ thread, providerSessionId: null }, input.text, true);
+    return Option.getOrElse(
+      Option.map(yield* store.getThread(thread.id), (s) => s.thread),
+      () => thread,
+    );
+  });
+
+  const send = Effect.fn("AgentThreads.send")(function* (threadId: ThreadId, text: string) {
+    const stored = yield* requireThread(threadId);
+    yield* requireAvailable(stored.thread.provider);
+    const firstTurn =
+      stored.providerSessionId === null && (yield* store.listItems(threadId)).length === 0;
+    yield* startTurn(stored, text, firstTurn);
+  });
+
+  const interrupt = Effect.fn("AgentThreads.interrupt")(function* (threadId: ThreadId) {
+    yield* requireThread(threadId);
+    yield* FiberMap.remove(running, threadId);
+  });
+
+  const respond = Effect.fn("AgentThreads.respond")(function* (
+    threadId: ThreadId,
+    approvalId: ThreadItemId,
+    decision: ApprovalDecision,
+  ) {
+    const pending = approvals.get(approvalId);
+    if (pending === undefined || pending.threadId !== threadId) {
+      return yield* new AgentError({
+        reason: "notFound",
+        message: "This request is no longer waiting",
+      });
+    }
+    yield* Deferred.succeed(pending.deferred, decision);
+  });
+
+  const remove = Effect.fn("AgentThreads.delete")(function* (threadId: ThreadId) {
+    yield* requireThread(threadId);
+    yield* FiberMap.remove(running, threadId);
+    yield* store.deleteThread(threadId);
+    yield* events.publish({ _tag: "ThreadsChanged" });
+  });
+
+  const get = Effect.fn("AgentThreads.get")(function* (threadId: ThreadId) {
+    const stored = yield* requireThread(threadId);
+    const items = (yield* store.listItems(threadId)).map((item) => {
+      if (item._tag !== "AssistantMessage" || !item.streaming) return item;
+      return { ...item, text: streamingText.get(item.id) ?? item.text };
+    });
+    const detail: ThreadDetail = { thread: stored.thread, items };
+    return detail;
+  });
+
+  return {
+    providerStatuses,
+    list: store.listThreads,
+    create,
+    send,
+    interrupt,
+    respond,
+    delete: remove,
+    get,
+  };
+});
+
+export class AgentThreads extends Context.Service<AgentThreads, Effect.Success<typeof make>>()(
+  "nai/agents/AgentThreads",
+) {
+  static readonly layer = Layer.effect(AgentThreads, make);
+}

@@ -1,0 +1,197 @@
+import {
+  AgentProviderKind,
+  AssistantThread,
+  RuntimeMode,
+  ThreadItem,
+  ThreadStatus,
+  type IsoDateTime,
+  type MessageId,
+  type ThreadId,
+  type ThreadItemId,
+} from "@nai/contracts";
+import { Context, Effect, Layer, Option, Schema } from "effect";
+import { SqlClient } from "effect/sql";
+import * as NodeCrypto from "node:crypto";
+
+interface ThreadRow {
+  readonly id: string;
+  readonly provider: string;
+  readonly mode: string;
+  readonly title: string;
+  readonly context_message_id: string | null;
+  readonly status_json: string;
+  readonly provider_session_id: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface StoredThread {
+  readonly thread: AssistantThread;
+  readonly providerSessionId: string | null;
+}
+
+const decodeStatus = Schema.decodeUnknownSync(Schema.fromJsonString(ThreadStatus));
+const decodeItem = Schema.decodeUnknownSync(Schema.fromJsonString(ThreadItem));
+const decodeProvider = Schema.decodeUnknownSync(AgentProviderKind);
+const decodeMode = Schema.decodeUnknownSync(RuntimeMode);
+
+const toThread = (row: ThreadRow): StoredThread => ({
+  thread: {
+    id: row.id as ThreadId,
+    provider: decodeProvider(row.provider),
+    mode: decodeMode(row.mode),
+    title: row.title,
+    contextMessageId: row.context_message_id as MessageId | null,
+    status: decodeStatus(row.status_json),
+    createdAt: row.created_at as IsoDateTime,
+    updatedAt: row.updated_at as IsoDateTime,
+  },
+  providerSessionId: row.provider_session_id,
+});
+
+export const now = () => new Date().toISOString() as IsoDateTime;
+export const newItemId = () => NodeCrypto.randomUUID() as ThreadItemId;
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const orDie = Effect.orDie;
+
+  const listThreads = sql<ThreadRow>`SELECT * FROM threads ORDER BY updated_at DESC`.pipe(
+    Effect.map((rows) => rows.map((row) => toThread(row).thread)),
+    orDie,
+  );
+
+  const getThread = (id: ThreadId) =>
+    sql<ThreadRow>`SELECT * FROM threads WHERE id = ${id}`.pipe(
+      Effect.map((rows) => Option.map(Option.fromNullishOr(rows[0]), toThread)),
+      orDie,
+    );
+
+  const insertThread = (input: {
+    readonly provider: AssistantThread["provider"];
+    readonly mode: AssistantThread["mode"];
+    readonly title: string;
+    readonly contextMessageId: MessageId | null;
+  }) =>
+    Effect.gen(function* () {
+      const id = NodeCrypto.randomUUID() as ThreadId;
+      const at = now();
+      yield* sql`INSERT INTO threads ${sql.insert({
+        id,
+        provider: input.provider,
+        mode: input.mode,
+        title: input.title,
+        context_message_id: input.contextMessageId,
+        status_json: JSON.stringify({ _tag: "idle" }),
+        provider_session_id: null,
+        created_at: at,
+        updated_at: at,
+      })}`;
+      const thread: AssistantThread = {
+        id,
+        provider: input.provider,
+        mode: input.mode,
+        title: input.title,
+        contextMessageId: input.contextMessageId,
+        status: { _tag: "idle" },
+        createdAt: at,
+        updatedAt: at,
+      };
+      return thread;
+    }).pipe(orDie);
+
+  const setStatus = (id: ThreadId, status: ThreadStatus) =>
+    sql`UPDATE threads SET status_json = ${JSON.stringify(status)}, updated_at = ${now()} WHERE id = ${id}`.pipe(
+      Effect.asVoid,
+      orDie,
+    );
+
+  const setProviderSession = (id: ThreadId, sessionId: string) =>
+    sql`UPDATE threads SET provider_session_id = ${sessionId} WHERE id = ${id}`.pipe(
+      Effect.asVoid,
+      orDie,
+    );
+
+  const deleteThread = (id: ThreadId) =>
+    sql`DELETE FROM threads WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
+
+  const listItems = (threadId: ThreadId) =>
+    sql<{ readonly item_json: string }>`
+      SELECT item_json FROM thread_items WHERE thread_id = ${threadId} ORDER BY seq
+    `.pipe(
+      Effect.map((rows) => rows.map((row) => decodeItem(row.item_json))),
+      orDie,
+    );
+
+  const putItem = (threadId: ThreadId, item: ThreadItem) =>
+    sql`
+      INSERT INTO thread_items (id, thread_id, seq, item_json)
+      VALUES (
+        ${item.id},
+        ${threadId},
+        (SELECT coalesce(max(seq), 0) + 1 FROM thread_items WHERE thread_id = ${threadId}),
+        ${JSON.stringify(item)}
+      )
+      ON CONFLICT (id) DO UPDATE SET item_json = excluded.item_json
+    `.pipe(
+      Effect.andThen(sql`UPDATE threads SET updated_at = ${now()} WHERE id = ${threadId}`),
+      Effect.asVoid,
+      orDie,
+    );
+
+  const getItem = (itemId: ThreadItemId) =>
+    sql<{
+      readonly item_json: string;
+    }>`SELECT item_json FROM thread_items WHERE id = ${itemId}`.pipe(
+      Effect.map((rows) =>
+        Option.map(Option.fromNullishOr(rows[0]), (row) => decodeItem(row.item_json)),
+      ),
+      orDie,
+    );
+
+  const recoverInterrupted = Effect.gen(function* () {
+    const rows = yield* sql<ThreadRow>`SELECT * FROM threads`;
+    for (const row of rows) {
+      const status = decodeStatus(row.status_json);
+      if (status._tag === "running" || status._tag === "awaitingApproval") {
+        yield* setStatus(row.id as ThreadId, { _tag: "idle" });
+      }
+    }
+    const items = yield* sql<{
+      readonly id: string;
+      readonly thread_id: string;
+      readonly item_json: string;
+    }>`
+      SELECT id, thread_id, item_json FROM thread_items
+    `;
+    for (const row of items) {
+      const item = decodeItem(row.item_json);
+      if (item._tag === "AssistantMessage" && item.streaming) {
+        yield* putItem(row.thread_id as ThreadId, { ...item, streaming: false });
+      } else if (item._tag === "Approval" && item.status === "pending") {
+        yield* putItem(row.thread_id as ThreadId, { ...item, status: "declined" });
+      } else if (item._tag === "ToolCall" && item.status === "running") {
+        yield* putItem(row.thread_id as ThreadId, { ...item, status: "failed" });
+      }
+    }
+  }).pipe(orDie);
+
+  return {
+    listThreads,
+    getThread,
+    insertThread,
+    setStatus,
+    setProviderSession,
+    deleteThread,
+    listItems,
+    putItem,
+    getItem,
+    recoverInterrupted,
+  };
+});
+
+export class AgentStore extends Context.Service<AgentStore, Effect.Success<typeof make>>()(
+  "nai/agents/AgentStore",
+) {
+  static readonly layer = Layer.effect(AgentStore, make);
+}

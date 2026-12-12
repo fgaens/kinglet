@@ -1,0 +1,201 @@
+import type { ApprovalDecision, ProviderStatus } from "@nai/contracts";
+import { Cause, Effect, Queue, Stream } from "effect";
+import {
+  AgentProviderError,
+  type AgentProviderAdapter,
+  type ApprovalRequest,
+  type RuntimeEvent,
+  type TurnInput,
+} from "../AgentProvider.ts";
+import { cached, findExecutable, firstVersion, runCommand } from "../cli.ts";
+import { codexNotification, type CodexTurnState } from "./codexEvents.ts";
+import { CodexRpc, CodexRpcError } from "./CodexRpc.ts";
+
+const label = "Codex";
+
+export interface CodexLaunch {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+}
+
+const asRecord = (value: unknown): Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null ? (value as Readonly<Record<string, unknown>>) : {};
+
+const approvalFor = (method: string, params: unknown): ApprovalRequest | null => {
+  const record = asRecord(params);
+  switch (method) {
+    case "item/commandExecution/requestApproval":
+      return { toolName: "Run command", detail: String(record["command"] ?? "") };
+    case "item/fileChange/requestApproval":
+      return {
+        toolName: "Change files",
+        detail: String(record["reason"] ?? "Codex wants to edit files"),
+      };
+    case "mcpServer/elicitation/request":
+      return {
+        toolName: String(record["serverName"] ?? "MCP server"),
+        detail: String(record["message"] ?? ""),
+      };
+    default:
+      return null;
+  }
+};
+
+const answer = (method: string, decision: ApprovalDecision) =>
+  method === "mcpServer/elicitation/request"
+    ? { action: decision === "approve" ? "accept" : "decline" }
+    : { decision: decision === "approve" ? "accept" : "decline" };
+
+export const codexThreadParams = (input: TurnInput) => ({
+  cwd: input.cwd,
+  approvalPolicy: input.mode === "full-access" ? "never" : "untrusted",
+  sandbox: "read-only",
+  developerInstructions: input.systemPrompt,
+  config:
+    input.mcp === null
+      ? {}
+      : {
+          [`mcp_servers.${input.mcp.name}`]: {
+            url: input.mcp.url,
+            http_headers: { ...input.mcp.headers },
+          },
+        },
+});
+
+const fail = (message: string, cause?: unknown) =>
+  new AgentProviderError({ reason: "protocol", message, cause });
+
+export const makeCodexAdapter = (
+  launch: Effect.Effect<CodexLaunch | null>,
+): AgentProviderAdapter => {
+  const status = cached(
+    30_000,
+    Effect.gen(function* () {
+      const base = { kind: "codex" as const, label };
+      const found = yield* launch;
+      if (found === null) {
+        return {
+          ...base,
+          installed: false,
+          authenticated: false,
+          version: null,
+          message: "Install the Codex CLI to use Codex",
+        } satisfies ProviderStatus;
+      }
+      const version = firstVersion((yield* runCommand(found.command, ["--version"])).stdout);
+      const login = yield* runCommand(found.command, ["login", "status"]);
+      const authenticated = login.code === 0;
+      return {
+        ...base,
+        installed: true,
+        authenticated,
+        version,
+        message: authenticated ? null : "Run `codex login` to sign in to Codex",
+      } satisfies ProviderStatus;
+    }),
+  );
+
+  const runTurn = (input: TurnInput) =>
+    Stream.callback<RuntimeEvent, AgentProviderError>((queue) =>
+      Effect.gen(function* () {
+        const found = yield* launch;
+        if (found === null) {
+          return yield* new AgentProviderError({
+            reason: "unavailable",
+            message: "Codex is not installed",
+          });
+        }
+        const state: CodexTurnState = { threadId: null, turnId: null, usage: null };
+        let finished = false;
+        const emit = (events: ReadonlyArray<RuntimeEvent>) => {
+          for (const event of events) Queue.offerUnsafe(queue, event);
+        };
+        const failWith = (error: AgentProviderError) => {
+          if (finished) return;
+          finished = true;
+          Queue.failCauseUnsafe(queue, Cause.fail(error));
+        };
+        const rpc = yield* Effect.acquireRelease(
+          Effect.sync(
+            () =>
+              new CodexRpc(found.command, [...found.args, "app-server"], input.cwd, {
+                onNotification: (method, params) => {
+                  const result = codexNotification(method, params, state);
+                  if (result._tag === "failed") return failWith(fail(result.message));
+                  emit(result.events);
+                  if (result._tag === "completed" && !finished) {
+                    finished = true;
+                    Queue.endUnsafe(queue);
+                  }
+                },
+                onRequest: async (method, params) => {
+                  const request = approvalFor(method, params);
+                  if (request === null)
+                    throw new CodexRpcError(-32601, `nai does not support ${method}`);
+                  const decision = await Effect.runPromise(input.requestApproval(request));
+                  return answer(method, decision);
+                },
+                onExit: (message) => failWith(fail(message)),
+              }),
+          ),
+          (client) =>
+            Effect.promise(async () => {
+              if (!finished && state.threadId !== null && state.turnId !== null) {
+                await Promise.race([
+                  client
+                    .request("turn/interrupt", { threadId: state.threadId, turnId: state.turnId })
+                    .catch(() => null),
+                  new Promise((resolve) => setTimeout(resolve, 3_000)),
+                ]);
+              }
+              client.close();
+            }),
+        );
+        const call = (method: string, params: unknown) =>
+          Effect.tryPromise({
+            try: () => rpc.request(method, params),
+            catch: (cause) =>
+              fail(cause instanceof Error ? cause.message : `Codex ${method} failed`, cause),
+          });
+        yield* call("initialize", {
+          clientInfo: { name: "nai", title: "nai", version: "0.1.0" },
+          capabilities: { experimentalApi: true },
+        });
+        rpc.notify("initialized");
+        const params = codexThreadParams(input);
+        const started = asRecord(
+          input.resumeSessionId === null
+            ? yield* call("thread/start", params)
+            : yield* call("thread/resume", { ...params, threadId: input.resumeSessionId }),
+        );
+        const threadId = asRecord(started["thread"])["id"];
+        if (typeof threadId !== "string") return yield* fail("Codex did not return a thread id");
+        state.threadId = threadId;
+        emit([{ _tag: "SessionStarted", sessionId: threadId }]);
+        const turn = asRecord(
+          yield* call("turn/start", {
+            threadId,
+            cwd: input.cwd,
+            input: [{ type: "text", text: input.text }],
+            approvalPolicy: params.approvalPolicy,
+            sandboxPolicy: { type: "readOnly" },
+          }),
+        );
+        const turnId = asRecord(turn["turn"])["id"];
+        state.turnId = typeof turnId === "string" ? turnId : null;
+        yield* Effect.never;
+      }).pipe(
+        Effect.catch((error: AgentProviderError) =>
+          Effect.sync(() => Queue.failCauseUnsafe(queue, Cause.fail(error))),
+        ),
+      ),
+    );
+
+  return { kind: "codex", label, status, runTurn };
+};
+
+export const codexLaunch = findExecutable("codex", process.env["NAI_CODEX_PATH"]).pipe(
+  Effect.map((command): CodexLaunch | null => (command === null ? null : { command, args: [] })),
+);
+
+export const CodexAdapter = makeCodexAdapter(codexLaunch);

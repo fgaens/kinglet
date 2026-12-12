@@ -1,5 +1,7 @@
 import { NaiRpcs, type IsoDateTime } from "@nai/contracts";
 import { Effect } from "effect";
+import { AgentEvents } from "../agents/AgentEvents.ts";
+import { AgentThreads } from "../agents/AgentThreads.ts";
 import { ServerConfig } from "../config/ServerConfig.ts";
 import { MailAccounts } from "../mail/MailAccounts.ts";
 import { MailActions } from "../mail/MailActions.ts";
@@ -17,6 +19,8 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
     const events = yield* MailEvents;
     const composer = yield* MailComposer;
     const actions = yield* MailActions;
+    const threads = yield* AgentThreads;
+    const agentEvents = yield* AgentEvents;
 
     return NaiRpcs.of({
       "server.getInfo": () =>
@@ -69,6 +73,16 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
       "messages.delete": ({ messageIds }) => actions.delete(messageIds),
       "mail.send": ({ draft }) => composer.send(draft),
       "mail.events": () => events.stream,
+      "agents.providers": () => threads.providerStatuses,
+      "threads.list": () => threads.list,
+      "threads.create": (input) => threads.create(input),
+      "threads.get": ({ threadId }) => threads.get(threadId),
+      "threads.send": ({ threadId, text }) => threads.send(threadId, text),
+      "threads.interrupt": ({ threadId }) => threads.interrupt(threadId),
+      "threads.respond": ({ threadId, approvalId, decision }) =>
+        threads.respond(threadId, approvalId, decision),
+      "threads.delete": ({ threadId }) => threads.delete(threadId),
+      "agent.events": () => agentEvents.stream,
     });
   }),
 );

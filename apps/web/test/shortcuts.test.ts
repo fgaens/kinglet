@@ -13,6 +13,7 @@ const actions = () =>
     toggleRead: vi.fn(),
     reply: vi.fn(),
     compose: vi.fn(),
+    ask: vi.fn(),
   }) satisfies MessageActions;
 
 const press = (key: string, target: EventTarget | null = document.body, modifiers = {}) => ({

@@ -1,4 +1,5 @@
-import { useAtomMount } from "@effect/atom-react";
+import { useAtom, useAtomMount } from "@effect/atom-react";
+import { AssistantPanel } from "./components/assistant/AssistantPanel.tsx";
 import { ComposeDialog } from "./components/mail/ComposeDialog.tsx";
 import { MessageList } from "./components/mail/MessageList.tsx";
 import { Reader } from "./components/mail/Reader.tsx";
@@ -7,10 +8,13 @@ import { AppShell } from "./components/shell/AppShell.tsx";
 import { Notice } from "./components/shell/Notice.tsx";
 import { useMailShortcuts } from "./hooks/useMailShortcuts.ts";
 import { useMessageActions } from "./hooks/useMessageActions.ts";
+import { agentEventsAtom, assistantOpenAtom } from "./state/agents.ts";
 import { mailEventsAtom } from "./state/mail.ts";
 
 export function App() {
   useAtomMount(mailEventsAtom);
+  useAtomMount(agentEventsAtom);
+  const [assistantOpen, setAssistantOpen] = useAtom(assistantOpenAtom);
   const actions = useMessageActions();
   useMailShortcuts(actions);
   return (
@@ -24,7 +28,25 @@ export function App() {
             onCompose={actions.compose}
           />
         )}
-        reader={(navigate) => <Reader actions={actions} onBack={() => navigate("list")} />}
+        reader={(navigate) => (
+          <Reader
+            actions={actions}
+            onBack={() => navigate("list")}
+            onAsk={() => {
+              setAssistantOpen(true);
+              navigate("assistant");
+            }}
+          />
+        )}
+        assistantOpen={assistantOpen}
+        assistant={(navigate) => (
+          <AssistantPanel
+            onClose={() => {
+              setAssistantOpen(false);
+              navigate("list");
+            }}
+          />
+        )}
       />
       <ComposeDialog />
       <Notice />
