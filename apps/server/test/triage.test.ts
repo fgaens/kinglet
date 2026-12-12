@@ -8,7 +8,7 @@ import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
 import { makeTestApp } from "./support/testApp.ts";
 
-const ids = ["a", "b", "c"] as ReadonlyArray<MessageId>;
+const ids = ["a", "b", "c"].map((id) => id as MessageId);
 
 describe("parseTriage", () => {
   it("reads labels from an answer with prose around the JSON", () => {
