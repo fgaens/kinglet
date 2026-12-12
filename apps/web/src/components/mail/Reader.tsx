@@ -17,6 +17,7 @@ import {
 import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { displayName, formatAddressList, formatBytes, formatFullDate } from "../../lib/format.ts";
 import { messageDetailAtom, selectedMessageIdAtom } from "../../state/mail.ts";
+import { SuggestionChips } from "../assistant/SuggestionChips.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { HtmlBody, PlainTextBody } from "./EmailBody.tsx";
 
@@ -132,6 +133,7 @@ function MessageView(props: {
                 <p className="text-xs text-muted">Cc: {formatAddressList(detail.summary.cc)}</p>
               ) : null}
             </div>
+            <SuggestionChips messageId={props.messageId} />
             {detail.html !== null ? (
               <HtmlBody html={detail.html} />
             ) : (

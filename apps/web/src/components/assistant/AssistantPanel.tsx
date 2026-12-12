@@ -45,6 +45,7 @@ import {
   threadsAtom,
   usageOpenAtom,
 } from "../../state/agents.ts";
+import { SuggestionChips } from "./SuggestionChips.tsx";
 import { UsageMeter, UsageOverview } from "./UsageOverview.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { Select } from "../ui/Field.tsx";
@@ -359,59 +360,67 @@ function NewThread(props: { readonly statuses: ReadonlyArray<ProviderStatus> }) 
   const messageId = useAtomValue(selectedMessageIdAtom);
   const chosen = provider ?? available[0]?.kind ?? null;
   return (
-    <Composer
-      placeholder={
-        messageId !== null && aboutMessage ? "Ask about this email…" : "Ask the assistant…"
-      }
-      running={false}
-      disabled={chosen === null}
-      onSend={async (text) => {
-        if (chosen === null) return false;
-        setError(null);
-        const exit = await create({
-          payload: {
-            provider: chosen,
-            mode,
-            contextMessageId: aboutMessage ? messageId : null,
-            text,
-          },
-        });
-        if (Exit.isFailure(exit)) {
-          setError(failureText(exit.cause));
-          return false;
+    <>
+      <SuggestionChips
+        messageId={aboutMessage ? messageId : null}
+        provider={chosen}
+        mode={mode}
+        className="border-t border-border px-3 pt-3"
+      />
+      <Composer
+        placeholder={
+          messageId !== null && aboutMessage ? "Ask about this email…" : "Ask the assistant…"
         }
-        setSelected(exit.value.id);
-        return true;
-      }}
-    >
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <Select
-          aria-label="Agent"
-          className="h-7 text-xs"
-          value={chosen ?? ""}
-          onChange={(event) => setProvider(event.target.value as AgentProviderKind)}
-        >
-          {available.map((status) => (
-            <option key={status.kind} value={status.kind}>
-              {status.label}
-            </option>
-          ))}
-        </Select>
-        <Select
-          aria-label="Permissions"
-          className="h-7 text-xs"
-          value={mode}
-          onChange={(event) => setMode(event.target.value as RuntimeMode)}
-        >
-          <option value="approval-required">Ask before acting</option>
-          <option value="full-access">Full access</option>
-        </Select>
-        {messageId === null ? null : (
-          <MessageChip messageId={messageId} on={aboutMessage} onToggle={setAboutMessage} />
-        )}
-      </div>
-      {error === null ? null : <p className="text-xs text-danger">{error}</p>}
-    </Composer>
+        running={false}
+        disabled={chosen === null}
+        onSend={async (text) => {
+          if (chosen === null) return false;
+          setError(null);
+          const exit = await create({
+            payload: {
+              provider: chosen,
+              mode,
+              contextMessageId: aboutMessage ? messageId : null,
+              text,
+            },
+          });
+          if (Exit.isFailure(exit)) {
+            setError(failureText(exit.cause));
+            return false;
+          }
+          setSelected(exit.value.id);
+          return true;
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <Select
+            aria-label="Agent"
+            className="h-7 text-xs"
+            value={chosen ?? ""}
+            onChange={(event) => setProvider(event.target.value as AgentProviderKind)}
+          >
+            {available.map((status) => (
+              <option key={status.kind} value={status.kind}>
+                {status.label}
+              </option>
+            ))}
+          </Select>
+          <Select
+            aria-label="Permissions"
+            className="h-7 text-xs"
+            value={mode}
+            onChange={(event) => setMode(event.target.value as RuntimeMode)}
+          >
+            <option value="approval-required">Ask before acting</option>
+            <option value="full-access">Full access</option>
+          </Select>
+          {messageId === null ? null : (
+            <MessageChip messageId={messageId} on={aboutMessage} onToggle={setAboutMessage} />
+          )}
+        </div>
+        {error === null ? null : <p className="text-xs text-danger">{error}</p>}
+      </Composer>
+    </>
   );
 }
 
