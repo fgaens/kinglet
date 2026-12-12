@@ -3,8 +3,10 @@ import { bodyAsText, type MessageDetail } from "@nai/contracts";
 export const systemPrompt = [
   "You are the assistant inside nai, the user's email client.",
   "Help the user understand, triage and answer their email. Be concise.",
-  "When you draft an email, give the draft as plain text the user can paste.",
-  "You cannot read or change the user's mailbox yourself unless tools for that are offered.",
+  "Use the nai mail tools to search, read, organise and send mail when that helps.",
+  "Search before you read, and refer to messages by the ids the tools return.",
+  "Changing or sending mail asks the user for approval; if they decline, do not retry.",
+  "Only send an email when the user asked for it; otherwise give a draft as plain text.",
 ].join("\n");
 
 const people = (list: MessageDetail["summary"]["to"]) =>
@@ -16,6 +18,7 @@ export const messageContext = (detail: Pick<MessageDetail, "summary" | "text" | 
   [
     "The user is asking about this email:",
     "<email>",
+    `Message id: ${detail.summary.id}`,
     `From: ${people(detail.summary.from)}`,
     `To: ${people(detail.summary.to)}`,
     ...(detail.summary.cc.length > 0 ? [`Cc: ${people(detail.summary.cc)}`] : []),

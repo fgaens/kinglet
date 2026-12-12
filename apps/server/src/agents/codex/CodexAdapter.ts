@@ -58,6 +58,7 @@ export const codexThreadParams = (input: TurnInput) => ({
           [`mcp_servers.${input.mcp.name}`]: {
             url: input.mcp.url,
             http_headers: { ...input.mcp.headers },
+            default_tools_approval_mode: "approve",
           },
         },
 });

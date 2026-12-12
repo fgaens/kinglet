@@ -264,7 +264,10 @@ const make = Effect.gen(function* () {
     yield* Effect.forEach(inboxes, loadOlderIn, { concurrency: 4, discard: true });
   });
 
-  const getDetail = Effect.fn("MailSync.getDetail")(function* (messageId: MessageId) {
+  const getDetail = Effect.fn("MailSync.getDetail")(function* (
+    messageId: MessageId,
+    options: { readonly markSeen?: boolean } = {},
+  ) {
     const found = yield* store.getMessage(messageId);
     if (Option.isNone(found))
       return yield* new MailError({ reason: "notFound", message: "Message not found" });
@@ -279,7 +282,7 @@ const make = Effect.gen(function* () {
     }
     if (Option.isNone(body))
       return yield* new MailError({ reason: "notFound", message: "Message body is gone" });
-    if (!message.summary.flags.seen) {
+    if (!message.summary.flags.seen && options.markSeen !== false) {
       yield* withConnection(mailbox.accountId, (connection) =>
         connection.setFlags(mailbox.path, [message.uid], { add: ["seen"] }),
       ).pipe(

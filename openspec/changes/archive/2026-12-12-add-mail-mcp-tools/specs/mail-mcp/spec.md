@@ -1,0 +1,47 @@
+## ADDED Requirements
+
+### Requirement: Mail tools
+The system SHALL expose to agents, over MCP, tools to list accounts, list folders with unread
+counts, search messages by text, folder, account and unread state, read a message's headers and
+plain-text body, change read and flagged state, move messages by folder role or folder, delete
+messages, and send a new message or a reply. Tools SHALL report failures as tool errors with the
+same messages the user sees in the client.
+
+#### Scenario: Search then read
+- **WHEN** the agent searches for "invoice" and reads the first result
+- **THEN** it receives matching messages with ids, senders, subjects and dates, and then the full
+  text of the chosen message
+
+#### Scenario: Reading does not mark read
+- **WHEN** the agent reads an unread message
+- **THEN** the message stays unread for the user
+
+### Requirement: Authentication
+The MCP endpoint SHALL only accept tool calls carrying a bearer token issued for a running agent
+turn. Tokens SHALL be random, stored only as hashes, bound to one thread, and revoked when the
+turn ends. Requests with a browser `Origin` header SHALL be refused.
+
+#### Scenario: Missing token
+- **WHEN** a client calls a tool without a valid token
+- **THEN** the call fails with an authentication error and nothing changes
+
+### Requirement: Approval for changes
+In `approval-required` threads every tool that changes mail state or sends mail SHALL create an
+approval in the thread describing the action, and SHALL only run after the user approves; a
+declined approval SHALL return a tool error saying the user declined. Read-only tools SHALL run
+without approval. In `full-access` threads no approval is asked.
+
+#### Scenario: Archive needs approval
+- **WHEN** the agent calls `move_messages` to archive "Invoice 42" in an approval-required thread
+- **THEN** the thread shows "Allow: Move messages" naming the message subject, and the message is
+  archived only after the user approves
+
+### Requirement: Provider registration
+Each agent turn SHALL be started with nai's MCP server configured under the name `nai`, so both
+Claude and Codex can call its tools; Claude SHALL be allowed to call them without its own
+permission prompt because nai asks itself.
+
+#### Scenario: Claude sees the tools
+- **WHEN** a Claude turn starts
+- **THEN** its MCP configuration contains `nai` with the turn's URL and bearer token, and its
+  allowed tools include `mcp__nai__*`

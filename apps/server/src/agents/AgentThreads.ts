@@ -13,20 +13,11 @@ import * as NodePath from "node:path";
 import { ServerConfig } from "../config/ServerConfig.ts";
 import { MailStore } from "../mail/MailStore.ts";
 import { AgentEvents } from "./AgentEvents.ts";
-import type { ApprovalRequest, McpEndpoint, RuntimeEvent } from "./AgentProvider.ts";
+import { AgentMcp } from "./AgentMcp.ts";
+import type { ApprovalRequest, RuntimeEvent } from "./AgentProvider.ts";
 import { AgentProviders } from "./AgentProviders.ts";
 import { AgentStore, newItemId, now, type StoredThread } from "./AgentStore.ts";
 import { messageContext, systemPrompt, threadTitle } from "./prompts.ts";
-
-export class AgentMcp extends Context.Service<
-  AgentMcp,
-  { readonly endpointFor: (threadId: ThreadId) => Effect.Effect<McpEndpoint | null> }
->()("nai/agents/AgentMcp") {
-  static readonly none = Layer.succeed(
-    AgentMcp,
-    AgentMcp.of({ endpointFor: () => Effect.succeed(null) }),
-  );
-}
 
 interface PendingApproval {
   readonly threadId: ThreadId;
@@ -99,179 +90,192 @@ const make = Effect.gen(function* () {
         Effect.ensuring(Effect.sync(() => approvals.delete(item.id))),
       );
       yield* put(threadId, { ...item, status: decision === "approve" ? "approved" : "declined" });
-      yield* store.setStatus(threadId, { _tag: "running" });
-      yield* events.publish({ _tag: "ThreadsChanged" });
+      const current = yield* store.getThread(threadId);
+      if (Option.isSome(current) && current.value.thread.status._tag === "awaitingApproval") {
+        yield* store.setStatus(threadId, { _tag: "running" });
+        yield* events.publish({ _tag: "ThreadsChanged" });
+      }
       return decision;
     });
 
-  const runTurn = (stored: StoredThread, prompt: string) =>
+  const approve = (threadId: ThreadId, request: ApprovalRequest) =>
     Effect.gen(function* () {
-      const threadId = stored.thread.id;
-      const adapter = providers.forKind(stored.thread.provider);
-      const messageItems = new Map<string, Extract<ThreadItem, { _tag: "AssistantMessage" }>>();
-      const toolItems = new Map<string, Extract<ThreadItem, { _tag: "ToolCall" }>>();
+      const stored = yield* requireThread(threadId);
+      if (stored.thread.mode === "full-access") return "approve" as const;
+      return yield* requestApproval(threadId)(request);
+    });
 
-      const assistantItem = (messageId: string) =>
-        Effect.gen(function* () {
-          const existing = messageItems.get(messageId);
-          if (existing !== undefined) return existing;
-          const item = {
-            _tag: "AssistantMessage" as const,
-            id: newItemId(),
-            text: "",
-            streaming: true,
-            createdAt: now(),
-          };
-          messageItems.set(messageId, item);
-          streamingText.set(item.id, "");
-          yield* put(threadId, item);
-          return item;
-        });
+  const runTurn = (stored: StoredThread, prompt: string) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const threadId = stored.thread.id;
+        const adapter = providers.forKind(stored.thread.provider);
+        const messageItems = new Map<string, Extract<ThreadItem, { _tag: "AssistantMessage" }>>();
+        const toolItems = new Map<string, Extract<ThreadItem, { _tag: "ToolCall" }>>();
 
-      const handle = (event: RuntimeEvent): Effect.Effect<void> =>
-        Effect.gen(function* () {
-          switch (event._tag) {
-            case "SessionStarted":
-              return yield* store.setProviderSession(threadId, event.sessionId);
-            case "TextDelta": {
-              const item = yield* assistantItem(event.messageId);
-              streamingText.set(item.id, (streamingText.get(item.id) ?? "") + event.text);
-              return yield* events.publish({
-                _tag: "TextDelta",
-                threadId,
-                itemId: item.id,
-                text: event.text,
-              });
+        const assistantItem = (messageId: string) =>
+          Effect.gen(function* () {
+            const existing = messageItems.get(messageId);
+            if (existing !== undefined) return existing;
+            const item = {
+              _tag: "AssistantMessage" as const,
+              id: newItemId(),
+              text: "",
+              streaming: true,
+              createdAt: now(),
+            };
+            messageItems.set(messageId, item);
+            streamingText.set(item.id, "");
+            yield* put(threadId, item);
+            return item;
+          });
+
+        const handle = (event: RuntimeEvent): Effect.Effect<void> =>
+          Effect.gen(function* () {
+            switch (event._tag) {
+              case "SessionStarted":
+                return yield* store.setProviderSession(threadId, event.sessionId);
+              case "TextDelta": {
+                const item = yield* assistantItem(event.messageId);
+                streamingText.set(item.id, (streamingText.get(item.id) ?? "") + event.text);
+                return yield* events.publish({
+                  _tag: "TextDelta",
+                  threadId,
+                  itemId: item.id,
+                  text: event.text,
+                });
+              }
+              case "MessageCompleted": {
+                const item = yield* assistantItem(event.messageId);
+                streamingText.delete(item.id);
+                const done = { ...item, text: event.text, streaming: false };
+                messageItems.set(event.messageId, done);
+                return yield* put(threadId, done);
+              }
+              case "ToolStarted": {
+                const item = {
+                  _tag: "ToolCall" as const,
+                  id: newItemId(),
+                  name: event.name,
+                  input: event.input,
+                  status: "running" as const,
+                  output: null,
+                  createdAt: now(),
+                };
+                toolItems.set(event.callId, item);
+                return yield* put(threadId, item);
+              }
+              case "ToolCompleted": {
+                const item = toolItems.get(event.callId);
+                if (item === undefined) return;
+                const done = {
+                  ...item,
+                  status: event.failed ? ("failed" as const) : ("completed" as const),
+                  output: event.output,
+                };
+                toolItems.set(event.callId, done);
+                return yield* put(threadId, done);
+              }
+              case "TurnCompleted":
+                return;
+              case "Error":
+                return yield* put(threadId, {
+                  _tag: "Notice",
+                  id: newItemId(),
+                  level: "error",
+                  text: event.message,
+                  createdAt: now(),
+                });
             }
-            case "MessageCompleted": {
-              const item = yield* assistantItem(event.messageId);
-              streamingText.delete(item.id);
-              const done = { ...item, text: event.text, streaming: false };
-              messageItems.set(event.messageId, done);
-              return yield* put(threadId, done);
-            }
-            case "ToolStarted": {
-              const item = {
-                _tag: "ToolCall" as const,
-                id: newItemId(),
-                name: event.name,
-                input: event.input,
-                status: "running" as const,
-                output: null,
-                createdAt: now(),
-              };
-              toolItems.set(event.callId, item);
-              return yield* put(threadId, item);
-            }
-            case "ToolCompleted": {
-              const item = toolItems.get(event.callId);
-              if (item === undefined) return;
-              const done = {
-                ...item,
-                status: event.failed ? ("failed" as const) : ("completed" as const),
-                output: event.output,
-              };
-              toolItems.set(event.callId, done);
-              return yield* put(threadId, done);
-            }
-            case "TurnCompleted":
-              return;
-            case "Error":
-              return yield* put(threadId, {
-                _tag: "Notice",
-                id: newItemId(),
-                level: "error",
-                text: event.message,
-                createdAt: now(),
-              });
+          });
+
+        const finishOpenItems = Effect.gen(function* () {
+          for (const [messageId, item] of messageItems) {
+            if (!item.streaming) continue;
+            const text = streamingText.get(item.id) ?? item.text;
+            streamingText.delete(item.id);
+            messageItems.set(messageId, { ...item, text, streaming: false });
+            yield* store.putItem(threadId, { ...item, text, streaming: false });
+          }
+          for (const item of toolItems.values()) {
+            if (item.status === "running")
+              yield* store.putItem(threadId, { ...item, status: "failed" });
+          }
+          for (const pending of approvals.values()) {
+            if (pending.threadId !== threadId) continue;
+            yield* store.putItem(threadId, { ...pending.item, status: "declined" });
+            yield* Deferred.succeed(pending.deferred, "decline");
           }
         });
 
-      const finishOpenItems = Effect.gen(function* () {
-        for (const [messageId, item] of messageItems) {
-          if (!item.streaming) continue;
-          const text = streamingText.get(item.id) ?? item.text;
-          streamingText.delete(item.id);
-          messageItems.set(messageId, { ...item, text, streaming: false });
-          yield* store.putItem(threadId, { ...item, text, streaming: false });
-        }
-        for (const item of toolItems.values()) {
-          if (item.status === "running")
-            yield* store.putItem(threadId, { ...item, status: "failed" });
-        }
-        for (const pending of approvals.values()) {
-          if (pending.threadId !== threadId) continue;
-          yield* store.putItem(threadId, { ...pending.item, status: "declined" });
-        }
-      });
+        const settle = (status: Parameters<typeof store.setStatus>[1]) =>
+          Effect.gen(function* () {
+            yield* finishOpenItems;
+            yield* store.setStatus(threadId, status);
+            yield* changed(threadId);
+            yield* events.publish({ _tag: "ThreadsChanged" });
+          });
 
-      const settle = (status: Parameters<typeof store.setStatus>[1]) =>
-        Effect.gen(function* () {
-          yield* finishOpenItems;
-          yield* store.setStatus(threadId, status);
-          yield* changed(threadId);
-          yield* events.publish({ _tag: "ThreadsChanged" });
-        });
+        const mcpEndpoint = yield* mcp.endpointFor(threadId);
 
-      const mcpEndpoint = yield* mcp.endpointFor(threadId);
-
-      yield* adapter
-        .runTurn({
-          text: prompt,
-          cwd: workspace,
-          mode: stored.thread.mode,
-          systemPrompt,
-          resumeSessionId: stored.providerSessionId,
-          mcp: mcpEndpoint,
-          requestApproval: requestApproval(threadId),
-        })
-        .pipe(
-          Stream.runForEach(handle),
-          Effect.matchCauseEffect({
-            onSuccess: () => settle({ _tag: "idle" }),
-            onFailure: (cause) =>
-              Cause.hasInterruptsOnly(cause)
-                ? Effect.gen(function* () {
-                    yield* store.putItem(threadId, {
-                      _tag: "Notice",
-                      id: newItemId(),
-                      level: "info",
-                      text: "Stopped",
-                      createdAt: now(),
-                    });
-                    yield* settle({ _tag: "idle" });
-                  })
-                : Effect.gen(function* () {
-                    const error = Cause.findErrorOption(cause);
-                    const message = Option.match(error, {
-                      onNone: () => "The agent stopped unexpectedly",
-                      onSome: (value) => value.message,
-                    });
-                    if (Option.isNone(error)) yield* Effect.logError("Agent turn failed", cause);
-                    yield* store.putItem(threadId, {
-                      _tag: "Notice",
-                      id: newItemId(),
-                      level: "error",
-                      text: message,
-                      createdAt: now(),
-                    });
-                    yield* settle({ _tag: "error", message });
-                  }),
-          }),
-          Effect.onInterrupt(() =>
-            Effect.gen(function* () {
-              yield* store.putItem(threadId, {
-                _tag: "Notice",
-                id: newItemId(),
-                level: "info",
-                text: "Stopped",
-                createdAt: now(),
-              });
-              yield* settle({ _tag: "idle" });
+        yield* adapter
+          .runTurn({
+            text: prompt,
+            cwd: workspace,
+            mode: stored.thread.mode,
+            systemPrompt,
+            resumeSessionId: stored.providerSessionId,
+            mcp: mcpEndpoint,
+            requestApproval: requestApproval(threadId),
+          })
+          .pipe(
+            Stream.runForEach(handle),
+            Effect.matchCauseEffect({
+              onSuccess: () => settle({ _tag: "idle" }),
+              onFailure: (cause) =>
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.gen(function* () {
+                      yield* store.putItem(threadId, {
+                        _tag: "Notice",
+                        id: newItemId(),
+                        level: "info",
+                        text: "Stopped",
+                        createdAt: now(),
+                      });
+                      yield* settle({ _tag: "idle" });
+                    })
+                  : Effect.gen(function* () {
+                      const error = Cause.findErrorOption(cause);
+                      const message = Option.match(error, {
+                        onNone: () => "The agent stopped unexpectedly",
+                        onSome: (value) => value.message,
+                      });
+                      if (Option.isNone(error)) yield* Effect.logError("Agent turn failed", cause);
+                      yield* store.putItem(threadId, {
+                        _tag: "Notice",
+                        id: newItemId(),
+                        level: "error",
+                        text: message,
+                        createdAt: now(),
+                      });
+                      yield* settle({ _tag: "error", message });
+                    }),
             }),
-          ),
-        );
-    });
+            Effect.onInterrupt(() =>
+              Effect.gen(function* () {
+                yield* store.putItem(threadId, {
+                  _tag: "Notice",
+                  id: newItemId(),
+                  level: "info",
+                  text: "Stopped",
+                  createdAt: now(),
+                });
+                yield* settle({ _tag: "idle" });
+              }),
+            ),
+          );
+      }),
+    );
 
   const contextFor = (stored: StoredThread) =>
     Effect.gen(function* () {
@@ -385,6 +389,7 @@ const make = Effect.gen(function* () {
     send,
     interrupt,
     respond,
+    approve,
     delete: remove,
     get,
   };

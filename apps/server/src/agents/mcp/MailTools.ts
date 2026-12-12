@@ -1,0 +1,422 @@
+import {
+  AccountId,
+  bodyAsText,
+  formatAddressInput,
+  MailboxId,
+  MessageId,
+  parseAddressList,
+  type Account,
+  type Address,
+  type MessageSummary,
+  type MoveTarget,
+  type ThreadId,
+} from "@nai/contracts";
+import { Context, Effect, Option, Schema } from "effect";
+import { Tool, Toolkit } from "effect/ai";
+import { MailActions } from "../../mail/MailActions.ts";
+import { MailComposer } from "../../mail/MailComposer.ts";
+import { MailStore, type StoredMailbox, type StoredMessage } from "../../mail/MailStore.ts";
+import { MailSync } from "../../mail/MailSync.ts";
+import type { ApprovalRequest } from "../AgentProvider.ts";
+import { AgentThreads } from "../AgentThreads.ts";
+
+export class McpCaller extends Context.Service<McpCaller, { readonly threadId: ThreadId }>()(
+  "nai/agents/McpCaller",
+) {}
+
+const ToolFailure = Schema.Struct({ error: Schema.String });
+
+const MAX_BODY_CHARS = 20_000;
+
+const AccountInfo = Schema.Struct({
+  id: Schema.String,
+  email: Schema.String,
+  displayName: Schema.String,
+  preset: Schema.String,
+});
+
+const FolderInfo = Schema.Struct({
+  id: Schema.String,
+  accountId: Schema.String,
+  name: Schema.String,
+  path: Schema.String,
+  role: Schema.String,
+  unread: Schema.Number,
+  total: Schema.Number,
+});
+
+const MessageInfo = Schema.Struct({
+  id: Schema.String,
+  accountId: Schema.String,
+  folderId: Schema.String,
+  from: Schema.String,
+  to: Schema.String,
+  subject: Schema.String,
+  date: Schema.String,
+  unread: Schema.Boolean,
+  flagged: Schema.Boolean,
+  snippet: Schema.String,
+});
+
+const MessageContent = Schema.Struct({
+  ...MessageInfo.fields,
+  cc: Schema.String,
+  replyTo: Schema.String,
+  attachments: Schema.Array(Schema.String),
+  text: Schema.String,
+  truncated: Schema.Boolean,
+});
+
+const Limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }));
+const Ids = Schema.Array(MessageId).check(Schema.isMinLength(1), Schema.isMaxLength(100));
+
+const ListAccounts = Tool.make("list_accounts", {
+  description: "List the mail accounts configured in nai.",
+  success: Schema.Struct({ accounts: Schema.Array(AccountInfo) }),
+  failure: ToolFailure,
+})
+  .annotate(Tool.Title, "List accounts")
+  .annotate(Tool.Readonly, true);
+
+const ListFolders = Tool.make("list_folders", {
+  description:
+    "List mail folders with their role (inbox, sent, archive, trash, ...) and unread counts.",
+  parameters: Schema.Struct({ accountId: Schema.optional(AccountId) }),
+  success: Schema.Struct({ folders: Schema.Array(FolderInfo) }),
+  failure: ToolFailure,
+})
+  .annotate(Tool.Title, "List folders")
+  .annotate(Tool.Readonly, true);
+
+const SearchMessages = Tool.make("search_messages", {
+  description:
+    "Search the user's mail, newest first. Every word of the query must appear in the subject, sender, recipients or text. Without a query it lists the newest messages.",
+  parameters: Schema.Struct({
+    query: Schema.optional(Schema.String),
+    accountId: Schema.optional(AccountId),
+    folderId: Schema.optional(MailboxId),
+    unreadOnly: Schema.optional(Schema.Boolean),
+    limit: Schema.optional(Limit),
+  }),
+  success: Schema.Struct({ messages: Schema.Array(MessageInfo) }),
+  failure: ToolFailure,
+})
+  .annotate(Tool.Title, "Search messages")
+  .annotate(Tool.Readonly, true);
+
+const ReadMessage = Tool.make("read_message", {
+  description: "Read the headers and plain text of one message. Reading does not mark it as read.",
+  parameters: Schema.Struct({ messageId: MessageId }),
+  success: MessageContent,
+  failure: ToolFailure,
+})
+  .annotate(Tool.Title, "Read message")
+  .annotate(Tool.Readonly, true);
+
+const MarkMessages = Tool.make("mark_messages", {
+  description: "Mark messages as read or unread, and flag or unflag them. Asks the user first.",
+  parameters: Schema.Struct({
+    messageIds: Ids,
+    read: Schema.optional(Schema.Boolean),
+    flagged: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({ updated: Schema.Number }),
+  failure: ToolFailure,
+  dependencies: [McpCaller],
+})
+  .annotate(Tool.Title, "Mark messages")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const MoveMessages = Tool.make("move_messages", {
+  description:
+    "Move messages to the account's archive, trash, junk or inbox folder (destination), or to a specific folder (folderId). Asks the user first.",
+  parameters: Schema.Struct({
+    messageIds: Ids,
+    destination: Schema.optional(Schema.Literals(["archive", "trash", "junk", "inbox"])),
+    folderId: Schema.optional(MailboxId),
+  }),
+  success: Schema.Struct({ moved: Schema.Number }),
+  failure: ToolFailure,
+  dependencies: [McpCaller],
+})
+  .annotate(Tool.Title, "Move messages")
+  .annotate(Tool.Destructive, false);
+
+const DeleteMessages = Tool.make("delete_messages", {
+  description:
+    "Delete messages: moves them to the trash, or removes them for good when they already are in the trash. Asks the user first.",
+  parameters: Schema.Struct({ messageIds: Ids }),
+  success: Schema.Struct({ deleted: Schema.Number }),
+  failure: ToolFailure,
+  dependencies: [McpCaller],
+})
+  .annotate(Tool.Title, "Delete messages")
+  .annotate(Tool.Destructive, true);
+
+const SendEmail = Tool.make("send_email", {
+  description:
+    "Send an email as plain text. Recipients are comma separated, e.g. `Jane Doe <jane@example.com>, bob@example.com`. Pass replyToMessageId to answer a message in its thread. Asks the user first.",
+  parameters: Schema.Struct({
+    to: Schema.String,
+    cc: Schema.optional(Schema.String),
+    bcc: Schema.optional(Schema.String),
+    subject: Schema.String,
+    text: Schema.String,
+    accountId: Schema.optional(AccountId),
+    replyToMessageId: Schema.optional(MessageId),
+  }),
+  success: Schema.Struct({ sent: Schema.Boolean, messageIdHeader: Schema.String }),
+  failure: ToolFailure,
+  dependencies: [McpCaller],
+})
+  .annotate(Tool.Title, "Send email")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true);
+
+export const MailToolkit = Toolkit.make(
+  ListAccounts,
+  ListFolders,
+  SearchMessages,
+  ReadMessage,
+  MarkMessages,
+  MoveMessages,
+  DeleteMessages,
+  SendEmail,
+);
+
+const failure = (error: { readonly message: string }) => ({ error: error.message });
+
+const fail = (message: string) => Effect.fail({ error: message });
+
+const accountInfo = (account: Account) => ({
+  id: account.id,
+  email: account.email,
+  displayName: account.displayName,
+  preset: account.preset,
+});
+
+const folderInfo = (mailbox: StoredMailbox) => ({
+  id: mailbox.id,
+  accountId: mailbox.accountId,
+  name: mailbox.name,
+  path: mailbox.path,
+  role: mailbox.role,
+  unread: mailbox.unread,
+  total: mailbox.total,
+});
+
+const messageInfo = (message: { readonly summary: MessageSummary }) => ({
+  id: message.summary.id,
+  accountId: message.summary.accountId,
+  folderId: message.summary.mailboxId,
+  from: formatAddressInput(message.summary.from),
+  to: formatAddressInput(message.summary.to),
+  subject: message.summary.subject,
+  date: message.summary.date,
+  unread: !message.summary.flags.seen,
+  flagged: message.summary.flags.flagged,
+  snippet: message.summary.snippet,
+});
+
+const describe = (messages: ReadonlyArray<StoredMessage>) =>
+  messages
+    .slice(0, 10)
+    .map(
+      (message) =>
+        `• "${message.summary.subject || "(no subject)"}" from ${formatAddressInput(message.summary.from) || "unknown sender"}`,
+    )
+    .concat(messages.length > 10 ? [`• and ${messages.length - 10} more`] : [])
+    .join("\n");
+
+const count = (n: number) => (n === 1 ? "1 message" : `${n} messages`);
+
+const addresses = (field: string, input: string | undefined) => {
+  const parsed = parseAddressList(input ?? "");
+  return parsed.invalid.length > 0
+    ? fail(`Invalid address in ${field}: ${parsed.invalid.join(", ")}`)
+    : Effect.succeed<ReadonlyArray<Address>>(parsed.addresses);
+};
+
+export const MailToolHandlers = MailToolkit.toLayer(
+  Effect.gen(function* () {
+    const store = yield* MailStore;
+    const sync = yield* MailSync;
+    const actions = yield* MailActions;
+    const composer = yield* MailComposer;
+    const threads = yield* AgentThreads;
+
+    const approved = (request: ApprovalRequest) =>
+      Effect.gen(function* () {
+        const caller = yield* McpCaller;
+        const decision = yield* threads
+          .approve(caller.threadId, request)
+          .pipe(Effect.mapError(failure));
+        if (decision !== "approve") return yield* fail("The user declined this action");
+      });
+
+    const existing = (ids: ReadonlyArray<MessageId>) =>
+      Effect.gen(function* () {
+        const messages = yield* store.getMessages(ids);
+        if (messages.length === 0) return yield* fail("None of these messages exist");
+        return messages;
+      });
+
+    const folderName = (target: MoveTarget) =>
+      target._tag === "role"
+        ? Effect.succeed(target.role)
+        : store
+            .getMailbox(target.mailboxId)
+            .pipe(
+              Effect.map((mailbox) =>
+                Option.match(mailbox, { onNone: () => "another folder", onSome: (m) => m.name }),
+              ),
+            );
+
+    const senderAccount = (input: {
+      readonly accountId?: AccountId | undefined;
+      readonly replyToMessageId?: MessageId | undefined;
+    }) =>
+      Effect.gen(function* () {
+        if (input.replyToMessageId !== undefined) {
+          const original = yield* store.getMessage(input.replyToMessageId);
+          if (Option.isNone(original)) return yield* fail("The message to reply to does not exist");
+          if (input.accountId === undefined || input.accountId === original.value.summary.accountId)
+            return original.value.summary.accountId;
+          return yield* fail("Replies are sent from the account that received the message");
+        }
+        const accounts = yield* store.listAccounts;
+        if (input.accountId !== undefined) {
+          if (!accounts.some((account) => account.id === input.accountId))
+            return yield* fail("This account does not exist");
+          return input.accountId;
+        }
+        const [only, ...others] = accounts;
+        if (only === undefined) return yield* fail("No mail account is configured");
+        if (others.length > 0) return yield* fail("Several accounts exist; pass accountId");
+        return only.id;
+      });
+
+    return MailToolkit.of({
+      list_accounts: () =>
+        store.listAccounts.pipe(
+          Effect.map((accounts) => ({ accounts: accounts.map(accountInfo) })),
+        ),
+      list_folders: ({ accountId }) =>
+        store
+          .listMailboxes(accountId)
+          .pipe(Effect.map((mailboxes) => ({ folders: mailboxes.map(folderInfo) }))),
+      search_messages: (input) =>
+        store
+          .searchMessages({
+            query: input.query,
+            accountId: input.accountId,
+            mailboxId: input.folderId,
+            unreadOnly: input.unreadOnly,
+            limit: input.limit ?? 20,
+          })
+          .pipe(Effect.map((messages) => ({ messages: messages.map(messageInfo) }))),
+      read_message: ({ messageId }) =>
+        Effect.gen(function* () {
+          const detail = yield* sync
+            .getDetail(messageId, { markSeen: false })
+            .pipe(Effect.mapError(failure));
+          const text = bodyAsText(detail).trim();
+          return {
+            ...messageInfo(detail),
+            cc: formatAddressInput(detail.summary.cc),
+            replyTo: formatAddressInput(detail.replyTo),
+            attachments: detail.attachments
+              .filter((attachment) => !attachment.inline)
+              .map((attachment) => attachment.filename),
+            text: text.slice(0, MAX_BODY_CHARS),
+            truncated: text.length > MAX_BODY_CHARS,
+          };
+        }),
+      mark_messages: ({ messageIds, read, flagged }) =>
+        Effect.gen(function* () {
+          if (read === undefined && flagged === undefined)
+            return yield* fail("Pass read and/or flagged");
+          const messages = yield* existing(messageIds);
+          const changes = [
+            read === undefined ? null : read ? "read" : "unread",
+            flagged === undefined ? null : flagged ? "flagged" : "not flagged",
+          ].filter((change) => change !== null);
+          yield* approved({
+            toolName: "mark_messages",
+            detail: `Mark ${count(messages.length)} as ${changes.join(" and ")}:\n${describe(messages)}`,
+          });
+          yield* actions
+            .setFlags(
+              messages.map((message) => message.summary.id),
+              { seen: read, flagged },
+            )
+            .pipe(Effect.mapError(failure));
+          return { updated: messages.length };
+        }),
+      move_messages: ({ messageIds, destination, folderId }) =>
+        Effect.gen(function* () {
+          if ((destination === undefined) === (folderId === undefined))
+            return yield* fail("Pass either destination or folderId");
+          const target: MoveTarget =
+            folderId === undefined
+              ? { _tag: "role", role: destination ?? "archive" }
+              : { _tag: "mailbox", mailboxId: folderId };
+          const messages = yield* existing(messageIds);
+          yield* approved({
+            toolName: "move_messages",
+            detail: `Move ${count(messages.length)} to ${yield* folderName(target)}:\n${describe(messages)}`,
+          });
+          yield* actions
+            .move(
+              messages.map((message) => message.summary.id),
+              target,
+            )
+            .pipe(Effect.mapError(failure));
+          return { moved: messages.length };
+        }),
+      delete_messages: ({ messageIds }) =>
+        Effect.gen(function* () {
+          const messages = yield* existing(messageIds);
+          yield* approved({
+            toolName: "delete_messages",
+            detail: `Delete ${count(messages.length)}:\n${describe(messages)}`,
+          });
+          yield* actions
+            .delete(messages.map((message) => message.summary.id))
+            .pipe(Effect.mapError(failure));
+          return { deleted: messages.length };
+        }),
+      send_email: (input) =>
+        Effect.gen(function* () {
+          const accountId = yield* senderAccount(input);
+          const to = yield* addresses("to", input.to);
+          const cc = yield* addresses("cc", input.cc);
+          const bcc = yield* addresses("bcc", input.bcc);
+          const account = yield* store.getAccount(accountId);
+          const lines = [
+            `From: ${Option.match(account, { onNone: () => "", onSome: (a) => a.email })}`,
+            `To: ${formatAddressInput(to)}`,
+            ...(cc.length > 0 ? [`Cc: ${formatAddressInput(cc)}`] : []),
+            ...(bcc.length > 0 ? [`Bcc: ${formatAddressInput(bcc)}`] : []),
+            `Subject: ${input.subject}`,
+            "",
+            input.text,
+          ];
+          yield* approved({ toolName: "send_email", detail: lines.join("\n") });
+          const result = yield* composer
+            .send({
+              accountId,
+              to,
+              cc,
+              bcc,
+              subject: input.subject,
+              text: input.text,
+              replyToMessageId: input.replyToMessageId ?? null,
+            })
+            .pipe(Effect.mapError(failure));
+          return { sent: true, messageIdHeader: result.messageIdHeader };
+        }),
+    });
+  }),
+);

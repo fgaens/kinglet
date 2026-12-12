@@ -71,6 +71,7 @@ export const claudeOptions = (
     systemPrompt: input.systemPrompt,
     mcpServers,
     strictMcpConfig: true,
+    allowedTools: input.mcp === null ? [] : [`mcp__${input.mcp.name}__*`],
     stderr: () => undefined,
     ...(input.resumeSessionId === null ? {} : { resume: input.resumeSessionId }),
     ...(executablePath === null ? {} : { pathToClaudeCodeExecutable: executablePath }),

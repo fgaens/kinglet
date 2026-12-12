@@ -67,6 +67,7 @@ describe("Codex app-server adapter", () => {
           "mcp_servers.nai": {
             url: "http://127.0.0.1:1/mcp",
             http_headers: { Authorization: "Bearer t" },
+            default_tools_approval_mode: "approve",
           },
         },
       });

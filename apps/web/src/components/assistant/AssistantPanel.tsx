@@ -8,6 +8,7 @@ import type {
   ThreadId,
   ThreadItem,
 } from "@nai/contracts";
+import { toolLabel } from "@nai/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -150,7 +151,7 @@ function ToolCallRow(props: { readonly item: Extract<ThreadItem, { _tag: "ToolCa
       >
         <ChevronRight className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
         <Wrench className="size-3.5" />
-        <span className="min-w-0 flex-1 truncate font-mono">{item.name}</span>
+        <span className="min-w-0 flex-1 truncate">{toolLabel(item.name)}</span>
         <span className={item.status === "failed" ? "text-danger" : ""}>
           {item.status === "running" ? "running…" : item.status}
         </span>
@@ -190,7 +191,7 @@ function ApprovalCard(props: {
     >
       <div className="flex items-center gap-2 font-medium">
         <CircleAlert className="size-4 text-warning" />
-        <span className="min-w-0 flex-1 truncate">Allow {item.toolName}?</span>
+        <span className="min-w-0 flex-1 truncate">Allow: {toolLabel(item.toolName)}</span>
         {item.status === "pending" ? null : (
           <span className="text-xs text-muted">{item.status}</span>
         )}

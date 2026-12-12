@@ -3,6 +3,7 @@ import { Effect, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 import { createServer } from "node:http";
 import { AgentLive } from "./agents/AgentLayer.ts";
+import { McpRoute } from "./agents/mcp/McpRoute.ts";
 import { ServerConfig } from "./config/ServerConfig.ts";
 import { RpcRoute, StaticRoute } from "./http/HttpApp.ts";
 import { MailLive } from "./mail/MailLayer.ts";
@@ -15,7 +16,7 @@ const AppServices = RpcHandlersLive.pipe(
   Layer.provideMerge(SqlLive),
 );
 
-const Routes = Layer.mergeAll(RpcRoute, StaticRoute).pipe(Layer.provide(AppServices));
+const Routes = Layer.mergeAll(RpcRoute, McpRoute, StaticRoute).pipe(Layer.provide(AppServices));
 
 const HttpServerLive = Layer.unwrap(
   Effect.gen(function* () {

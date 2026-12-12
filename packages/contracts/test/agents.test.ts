@@ -1,0 +1,15 @@
+import { describe, expect, it } from "vitest";
+import { toolLabel } from "../src/agents.ts";
+
+describe("toolLabel", () => {
+  it("names nai mail tools for every provider spelling", () => {
+    expect(toolLabel("mcp__nai__search_messages")).toBe("Search mail");
+    expect(toolLabel("nai.send_email")).toBe("Send email");
+    expect(toolLabel("move_messages")).toBe("Move messages");
+  });
+
+  it("keeps other tool names", () => {
+    expect(toolLabel("Run command")).toBe("Run command");
+    expect(toolLabel("mcp__other__search_messages")).toBe("mcp__other__search_messages");
+  });
+});

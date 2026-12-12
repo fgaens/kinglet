@@ -112,3 +112,19 @@ export class AgentError extends Schema.TaggedError<AgentError>()("AgentError", {
   reason: Schema.Literals(["unavailable", "notFound", "busy", "provider"]),
   message: Schema.String,
 }) {}
+
+const MAIL_TOOL_LABELS: Readonly<Record<string, string>> = {
+  list_accounts: "List accounts",
+  list_folders: "List folders",
+  search_messages: "Search mail",
+  read_message: "Read message",
+  mark_messages: "Mark messages",
+  move_messages: "Move messages",
+  delete_messages: "Delete messages",
+  send_email: "Send email",
+};
+
+export const toolLabel = (name: string) => {
+  const tool = /^(?:mcp__nai__|nai\.)?(\w+)$/.exec(name)?.[1];
+  return (tool === undefined ? undefined : MAIL_TOOL_LABELS[tool]) ?? name;
+};

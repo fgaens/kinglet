@@ -102,6 +102,7 @@ describe("claudeOptions", () => {
       settingSources: [],
       resume: "sess-1",
       permissionMode: "default",
+      allowedTools: ["mcp__nai__*"],
       mcpServers: {
         nai: {
           type: "http",

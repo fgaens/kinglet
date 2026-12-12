@@ -103,6 +103,14 @@ export interface StoredMessage {
   readonly replyTo: ReadonlyArray<Address>;
 }
 
+export interface MessageSearch {
+  readonly query?: string | undefined;
+  readonly accountId?: AccountId | undefined;
+  readonly mailboxId?: MailboxId | undefined;
+  readonly unreadOnly?: boolean | undefined;
+  readonly limit: number;
+}
+
 export interface StoredBody {
   readonly text: string | null;
   readonly html: string | null;
@@ -431,6 +439,32 @@ const make = Effect.gen(function* () {
       orDie,
     );
 
+  const searchMessages = (filter: MessageSearch) => {
+    const conditions = [sql`1 = 1`];
+    if (filter.accountId !== undefined) conditions.push(sql`m.account_id = ${filter.accountId}`);
+    if (filter.mailboxId !== undefined) conditions.push(sql`m.mailbox_id = ${filter.mailboxId}`);
+    if (filter.unreadOnly) conditions.push(sql`m.seen = 0`);
+    const terms = (filter.query ?? "")
+      .trim()
+      .split(/\s+/)
+      .filter((term) => term.length > 0);
+    for (const term of terms) {
+      const pattern = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      conditions.push(
+        sql`(m.subject LIKE ${pattern} ESCAPE '\\' OR m.from_json LIKE ${pattern} ESCAPE '\\'
+          OR m.to_json LIKE ${pattern} ESCAPE '\\' OR m.snippet LIKE ${pattern} ESCAPE '\\'
+          OR b.text LIKE ${pattern} ESCAPE '\\')`,
+      );
+    }
+    return sql<MessageRow>`
+      SELECT m.* FROM messages m LEFT JOIN message_bodies b ON b.message_id = m.id
+      WHERE ${sql.and(conditions)} ORDER BY m.date DESC, m.uid DESC LIMIT ${filter.limit}
+    `.pipe(
+      Effect.map((rows) => rows.map(toMessage)),
+      orDie,
+    );
+  };
+
   const countMessages = (scope: MessageListScope) =>
     sql<{
       readonly n: number;
@@ -543,6 +577,7 @@ const make = Effect.gen(function* () {
     reconcileFlags,
     setLocalFlags,
     listMessages,
+    searchMessages,
     countMessages,
     getMessage,
     getMessages,

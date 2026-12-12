@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import type { AgentProviderAdapter } from "../../src/agents/AgentProvider.ts";
 import { AgentProviders } from "../../src/agents/AgentProviders.ts";
 import { agentLayer } from "../../src/agents/AgentLayer.ts";
+import { AgentMcp } from "../../src/agents/AgentMcp.ts";
 import { ServerConfig } from "../../src/config/ServerConfig.ts";
 import { MailCore, MailFeatures } from "../../src/mail/MailLayer.ts";
 import { MailProviders } from "../../src/mail/MailProviders.ts";
@@ -28,15 +29,17 @@ export const testConfig = (home: string, webDistDir: Option.Option<string> = Opt
     }),
   );
 
-export const makeTestApp = (
-  options: {
-    readonly home?: string;
-    readonly fake?: FakeMailServer;
-    readonly realProviders?: boolean;
-    readonly webDistDir?: string;
-    readonly agents?: ReadonlyArray<AgentProviderAdapter>;
-  } = {},
-) => {
+export interface TestAppOptions {
+  readonly home?: string;
+  readonly fake?: FakeMailServer;
+  readonly realProviders?: boolean;
+  readonly webDistDir?: string;
+  readonly agents?: ReadonlyArray<AgentProviderAdapter>;
+}
+
+export const makeTestApp = (options: TestAppOptions = {}) => buildTestApp(options, AgentMcp.none);
+
+export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentMcp, never, R>) => {
   const home = options.home ?? makeTempHome();
   NodeFs.mkdirSync(NodePath.join(home, "userdata"), { recursive: true });
   const providers = options.realProviders
@@ -51,7 +54,7 @@ export const makeTestApp = (
         }),
       );
   return RpcHandlersLive.pipe(
-    Layer.provideMerge(agentLayer(AgentProviders.fromAdapters(options.agents ?? []))),
+    Layer.provideMerge(agentLayer(AgentProviders.fromAdapters(options.agents ?? []), mcp)),
     Layer.provideMerge(MailFeatures),
     Layer.provideMerge(MailCore),
     Layer.provideMerge(Layer.mergeAll(SecretStore.layer, providers)),
