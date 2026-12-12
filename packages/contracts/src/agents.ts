@@ -45,6 +45,13 @@ export const formatTokens = (count: number) =>
 export const formatCost = (usd: number) =>
   usd < 0.01 ? "<$0.01" : `$${usd.toFixed(usd < 10 ? 2 : 0)}`;
 
+export const QueuedMessage = Schema.Struct({
+  id: ThreadItemId,
+  text: Schema.String,
+  createdAt: IsoDateTime,
+});
+export type QueuedMessage = typeof QueuedMessage.Type;
+
 export const AssistantThread = Schema.Struct({
   id: ThreadId,
   provider: AgentProviderKind,
@@ -53,6 +60,7 @@ export const AssistantThread = Schema.Struct({
   contextMessageId: Schema.NullOr(MessageId),
   status: ThreadStatus,
   usage: ThreadUsage,
+  queued: Schema.Array(QueuedMessage),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });

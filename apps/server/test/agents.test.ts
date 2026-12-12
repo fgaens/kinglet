@@ -195,13 +195,11 @@ describe("assistant threads", () => {
             Effect.orDie,
           ),
         );
-        const busy = yield* client["threads.send"]({ threadId: thread.id, text: "More" }).pipe(
-          Effect.flip,
-        );
-        expect(busy.reason).toBe("busy");
+        yield* client["threads.send"]({ threadId: thread.id, text: "More" });
         yield* client["threads.interrupt"]({ threadId: thread.id });
         const detail = yield* settled(client, thread.id);
         expect(detail.thread.status).toEqual({ _tag: "idle" });
+        expect(detail.thread.queued.map((message) => message.text)).toEqual(["More"]);
         const answer = detail.items.find((item) => item._tag === "AssistantMessage");
         expect(answer?._tag === "AssistantMessage" && [answer.text, answer.streaming]).toEqual([
           "Partial",

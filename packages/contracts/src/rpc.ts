@@ -119,6 +119,14 @@ export class NaiRpcs extends RpcGroup.make(
     },
     error: AgentError,
   }),
+  Rpc.make("threads.unqueue", {
+    payload: { threadId: ThreadId, queuedId: ThreadItemId },
+    error: AgentError,
+  }),
+  Rpc.make("threads.sendQueued", {
+    payload: { threadId: ThreadId, queuedId: ThreadItemId },
+    error: AgentError,
+  }),
   Rpc.make("threads.delete", { payload: { threadId: ThreadId }, error: AgentError }),
   Rpc.make("agent.events", { success: AgentEvent, stream: true }),
   Rpc.make("usage.get", { success: Schema.Array(ProviderUsage) }),

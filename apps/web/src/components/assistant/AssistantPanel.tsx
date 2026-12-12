@@ -19,6 +19,7 @@ import {
   Check,
   ChevronRight,
   CircleAlert,
+  ListPlus,
   MessageCircleQuestion,
   Plus,
   RotateCcw,
@@ -45,6 +46,8 @@ import {
   providersAtom,
   answerQuestionAtom,
   respondApprovalAtom,
+  sendQueuedAtom,
+  unqueueAtom,
   retryThreadAtom,
   selectedThreadIdAtom,
   sendToThreadAtom,
@@ -120,13 +123,15 @@ function Composer(props: {
   readonly disabled?: boolean;
   readonly onSend: (text: string) => Promise<boolean>;
   readonly onStop?: () => void;
+  readonly queueWhileRunning?: boolean;
   readonly children?: ReactNode;
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const queueing = props.running && props.queueWhileRunning === true;
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (text.trim() === "" || busy || props.running) return;
+    if (text.trim() === "" || busy || (props.running && !queueing)) return;
     setBusy(true);
     const ok = await props.onSend(text.trim());
     setBusy(false);
@@ -147,11 +152,21 @@ function Composer(props: {
           className={composerClass}
           rows={2}
           value={text}
-          placeholder={props.placeholder}
+          placeholder={queueing ? "Queue a follow-up…" : props.placeholder}
           disabled={props.disabled}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}
         />
+        {queueing ? (
+          <Button
+            type="submit"
+            aria-label="Queue"
+            title="Send after the current reply"
+            disabled={busy || text.trim() === ""}
+          >
+            <ListPlus className="size-4" />
+          </Button>
+        ) : null}
         {props.running ? (
           <Button aria-label="Stop" onClick={props.onStop}>
             <Square className="size-3.5 fill-current" />
@@ -448,6 +463,63 @@ function RetryBar(props: {
   );
 }
 
+function QueuedList(props: {
+  readonly thread: AssistantThread;
+  readonly running: boolean;
+  readonly onError: (message: string | null) => void;
+}) {
+  const unqueue = useAtomSet(unqueueAtom, { mode: "promiseExit" });
+  const sendQueued = useAtomSet(sendQueuedAtom, { mode: "promiseExit" });
+  const { thread } = props;
+  if (thread.queued.length === 0) return null;
+  const run = async (exit: Promise<Exit.Exit<void, { readonly message: string }>>) => {
+    props.onError(null);
+    const result = await exit;
+    if (Exit.isFailure(result)) props.onError(failureText(result.cause));
+  };
+  return (
+    <div className="flex flex-col gap-1.5" aria-label="Queued messages">
+      <span className="text-xs text-muted">
+        {props.running
+          ? `Queued · sent after ${thread.provider === "claude" ? "Claude" : "Codex"} replies`
+          : "Queue paused"}
+      </span>
+      {thread.queued.map((message) => (
+        <div
+          key={message.id}
+          className="flex items-start gap-1 rounded-md border border-dashed border-border px-2.5 py-1.5 text-sm"
+        >
+          <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap text-muted">
+            {message.text}
+          </span>
+          {props.running ? null : (
+            <IconButton
+              aria-label="Send queued message"
+              title="Send now"
+              className="size-6"
+              onClick={() =>
+                void run(sendQueued({ payload: { threadId: thread.id, queuedId: message.id } }))
+              }
+            >
+              <Send className="size-3.5" />
+            </IconButton>
+          )}
+          <IconButton
+            aria-label="Remove queued message"
+            title="Remove"
+            className="size-6"
+            onClick={() =>
+              void run(unqueue({ payload: { threadId: thread.id, queuedId: message.id } }))
+            }
+          >
+            <X className="size-3.5" />
+          </IconButton>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ThreadView(props: { readonly threadId: ThreadId; readonly onBack: () => void }) {
   const result = useAtomValue(threadDetailAtom(props.threadId));
   const detail = AsyncResult.getOrElse(result, () => null);
@@ -517,6 +589,7 @@ function ThreadView(props: { readonly threadId: ThreadId; readonly onBack: () =>
       <Composer
         placeholder="Reply…"
         running={running}
+        queueWhileRunning
         onStop={() => void interrupt({ payload: { threadId: props.threadId } })}
         onSend={async (text) => {
           setError(null);
@@ -527,7 +600,9 @@ function ThreadView(props: { readonly threadId: ThreadId; readonly onBack: () =>
           }
           return true;
         }}
-      />
+      >
+        <QueuedList thread={detail.thread} running={running} onError={setError} />
+      </Composer>
     </>
   );
 }
@@ -669,7 +744,10 @@ function ThreadList(props: { readonly onOpen: (id: ThreadId) => void }) {
             <span className="min-w-0 flex-1 truncate text-sm">{thread.title}</span>
             <UsageText usage={thread.usage} />
             <span className="shrink-0 text-xs text-muted">
-              {statusLabel(thread) ?? thread.provider}
+              {[
+                statusLabel(thread) ?? thread.provider,
+                ...(thread.queued.length > 0 ? [`${thread.queued.length} queued`] : []),
+              ].join(" · ")}
             </span>
           </button>
         </li>
