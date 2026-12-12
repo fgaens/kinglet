@@ -1,9 +1,9 @@
 {
-  "name": "@nai/server",
+  "name": "@kinglet/server",
   "version": "0.1.0",
   "private": true,
   "bin": {
-    "nai": "./src/bin.ts"
+    "kinglet": "./src/bin.ts"
   },
   "type": "module",
   "scripts": {
@@ -16,7 +16,7 @@
     "@anthropic-ai/claude-agent-sdk": "catalog:",
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
-    "@nai/contracts": "workspace:*",
+    "@kinglet/contracts": "workspace:*",
     "effect": "catalog:",
     "imapflow": "catalog:",
     "mailparser": "catalog:",

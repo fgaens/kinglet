@@ -37,12 +37,12 @@ the inbox while connected (IMAP IDLE where supported) and at least every 5 minut
 folders. When a folder's UIDVALIDITY changes, its local messages SHALL be discarded and re-synced.
 
 #### Scenario: New mail
-- **WHEN** a message arrives in the inbox while nai is running
+- **WHEN** a message arrives in the inbox while Kinglet is running
 - **THEN** it appears in connected clients within 30 seconds without a manual refresh
 
 #### Scenario: Read on another device
 - **WHEN** a message is marked read on a phone
-- **THEN** it shows as read in nai after the next sync of that folder
+- **THEN** it shows as read in Kinglet after the next sync of that folder
 
 ### Requirement: Sync status and manual refresh
 The system SHALL expose per-account sync status (`idle`, `syncing`, `error` with message and time)

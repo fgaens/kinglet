@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { ThreadId } from "@nai/contracts";
+import type { ThreadId } from "@kinglet/contracts";
 import { Effect, Fiber, type Scope, Stream } from "effect";
 import { describe, expect } from "vitest";
 import { AgentProviderError, type RuntimeEvent } from "../src/agents/AgentProvider.ts";

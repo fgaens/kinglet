@@ -6,7 +6,7 @@ import {
   type MessageDetail,
   type MessageId,
   type MessageListScope,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Context, Effect, FiberMap, Layer, Option, Queue, RcMap, Schedule, Stream } from "effect";
 import { SecretStore } from "../secrets/SecretStore.ts";
 import { MailEvents } from "./MailEvents.ts";
@@ -337,7 +337,7 @@ const make = Effect.gen(function* () {
 });
 
 export class MailSync extends Context.Service<MailSync, Effect.Success<typeof make>>()(
-  "nai/mail/MailSync",
+  "kinglet/mail/MailSync",
 ) {
   static readonly layer = Layer.effect(MailSync, make);
 }

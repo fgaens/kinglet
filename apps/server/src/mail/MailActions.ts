@@ -6,7 +6,7 @@ import {
   type MessageFlags,
   type MessageId,
   type MoveTarget,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Context, Effect, Layer, Option } from "effect";
 import { MailEvents } from "./MailEvents.ts";
 import { MailStore, type StoredMailbox, type StoredMessage } from "./MailStore.ts";
@@ -162,7 +162,7 @@ const make = Effect.gen(function* () {
 });
 
 export class MailActions extends Context.Service<MailActions, Effect.Success<typeof make>>()(
-  "nai/mail/MailActions",
+  "kinglet/mail/MailActions",
 ) {
   static readonly layer = Layer.effect(MailActions, make);
 }

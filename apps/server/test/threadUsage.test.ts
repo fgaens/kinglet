@@ -1,6 +1,6 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { it } from "@effect/vitest";
-import { formatCost, formatTokens, type ThreadId } from "@nai/contracts";
+import { formatCost, formatTokens, type ThreadId } from "@kinglet/contracts";
 import { Effect } from "effect";
 import { describe, expect } from "vitest";
 import { claudeEvents } from "../src/agents/claude/claudeEvents.ts";

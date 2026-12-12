@@ -42,7 +42,7 @@ describe("claudeEvents", () => {
           id: "msg_1",
           content: [
             { type: "text", text: "Hello" },
-            { type: "tool_use", id: "tu_1", name: "mcp__nai__archive", input: { id: "m1" } },
+            { type: "tool_use", id: "tu_1", name: "mcp__kinglet__archive", input: { id: "m1" } },
           ],
         },
       },
@@ -67,7 +67,7 @@ describe("claudeEvents", () => {
       { _tag: "SessionStarted", sessionId: "sess-1" },
       { _tag: "TextDelta", messageId: "msg_1", text: "Hel" },
       { _tag: "MessageCompleted", messageId: "msg_1", text: "Hello" },
-      { _tag: "ToolStarted", callId: "tu_1", name: "mcp__nai__archive", input: '{"id":"m1"}' },
+      { _tag: "ToolStarted", callId: "tu_1", name: "mcp__kinglet__archive", input: '{"id":"m1"}' },
       { _tag: "ToolCompleted", callId: "tu_1", output: "done", failed: false },
       {
         _tag: "TurnCompleted",
@@ -92,7 +92,11 @@ describe("claudeOptions", () => {
     mode: "approval-required",
     systemPrompt: "Be brief",
     resumeSessionId: "sess-1",
-    mcp: { name: "nai", url: "http://127.0.0.1:4870/mcp", headers: { Authorization: "Bearer t" } },
+    mcp: {
+      name: "kinglet",
+      url: "http://127.0.0.1:4870/mcp",
+      headers: { Authorization: "Bearer t" },
+    },
     requestApproval: () => Effect.succeed("approve"),
   };
   const canUseTool = async () => ({ behavior: "deny" as const, message: "no" });
@@ -105,9 +109,9 @@ describe("claudeOptions", () => {
       settingSources: [],
       resume: "sess-1",
       permissionMode: "default",
-      allowedTools: ["mcp__nai__*"],
+      allowedTools: ["mcp__kinglet__*"],
       mcpServers: {
-        nai: {
+        kinglet: {
           type: "http",
           url: "http://127.0.0.1:4870/mcp",
           headers: { Authorization: "Bearer t" },

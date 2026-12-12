@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { MessageId, TriageError } from "@nai/contracts";
+import type { MessageId, TriageError } from "@kinglet/contracts";
 import { Effect, Exit, type Scope } from "effect";
 import { describe, expect } from "vitest";
 import { parseTriage } from "../src/agents/triagePrompt.ts";

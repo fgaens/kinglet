@@ -1,5 +1,5 @@
 import { BrowserSocket } from "@effect/platform-browser";
-import { NaiRpcs } from "@nai/contracts";
+import { KingletRpcs } from "@kinglet/contracts";
 import { Effect, Layer, Schedule } from "effect";
 import { Atom, AtomRpc } from "effect/reactivity";
 import { RpcClient, RpcSerialization } from "effect/rpc";
@@ -13,8 +13,8 @@ const wsUrl = () => {
   return `${protocol}//${window.location.host}/ws`;
 };
 
-export class NaiClient extends AtomRpc.Service<NaiClient>()("NaiClient", {
-  group: NaiRpcs,
+export class KingletClient extends AtomRpc.Service<KingletClient>()("KingletClient", {
+  group: KingletRpcs,
   protocol: (get) => {
     const setState = (state: ConnectionState) =>
       Effect.sync(() => get.registry.set(connectionStateAtom, state));
@@ -35,4 +35,4 @@ export class NaiClient extends AtomRpc.Service<NaiClient>()("NaiClient", {
   },
 }) {}
 
-export const serverInfoAtom = NaiClient.query("server.getInfo", undefined);
+export const serverInfoAtom = KingletClient.query("server.getInfo", undefined);

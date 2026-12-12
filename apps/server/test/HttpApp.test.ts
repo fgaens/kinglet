@@ -1,5 +1,5 @@
 import { NodeHttpServer, NodeSocket } from "@effect/platform-node";
-import { NaiRpcs } from "@nai/contracts";
+import { KingletRpcs } from "@kinglet/contracts";
 import { it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
@@ -11,8 +11,8 @@ import * as NodePath from "node:path";
 import { RpcRoute, StaticRoute } from "../src/http/HttpApp.ts";
 import { makeTestApp } from "./support/testApp.ts";
 
-const root = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "nai-web-"));
-NodeFs.writeFileSync(NodePath.join(root, "index.html"), "<!doctype html><title>nai</title>");
+const root = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-web-"));
+NodeFs.writeFileSync(NodePath.join(root, "index.html"), "<!doctype html><title>Kinglet</title>");
 
 const TestServer = HttpRouter.serve(Layer.mergeAll(StaticRoute, RpcRoute)).pipe(
   Layer.provide(makeTestApp({ home: root, webDistDir: root })),
@@ -28,7 +28,7 @@ it.layer(TestServer)("HttpApp", (it) => {
         ),
       );
       expect(response.status).toBe(200);
-      expect(yield* response.text).toContain("<title>nai</title>");
+      expect(yield* response.text).toContain("<title>Kinglet</title>");
     }),
   );
 
@@ -51,7 +51,7 @@ it.layer(TestServer)("RPC over WebSocket", (it) => {
         Effect.succeed(`${address.replace(/^http/, "ws")}/ws`),
       );
       const info = yield* Effect.gen(function* () {
-        const client = yield* RpcClient.make(NaiRpcs);
+        const client = yield* RpcClient.make(KingletRpcs);
         return yield* client["server.getInfo"]();
       }).pipe(
         Effect.scoped,

@@ -1,5 +1,5 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { AgentProviderKind, MessageId, RuntimeMode } from "@nai/contracts";
+import type { AgentProviderKind, MessageId, RuntimeMode } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import {

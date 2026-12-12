@@ -1,4 +1,4 @@
-import { NaiRpcs, type AddImapAccountInput, type MessageListScope } from "@nai/contracts";
+import { KingletRpcs, type AddImapAccountInput, type MessageListScope } from "@kinglet/contracts";
 import { Effect, Schedule } from "effect";
 import { RpcTest } from "effect/rpc";
 import type { FakeMailServer } from "./FakeMailServer.ts";
@@ -14,7 +14,7 @@ export const input: AddImapAccountInput = {
   smtp: { host: "smtp.example.com", port: 465, security: "tls" },
 };
 
-export const makeClient = RpcTest.makeClient(NaiRpcs);
+export const makeClient = RpcTest.makeClient(KingletRpcs);
 export type Client = Effect.Success<typeof makeClient>;
 
 export const eventually = <A>(check: Effect.Effect<A | undefined>) =>

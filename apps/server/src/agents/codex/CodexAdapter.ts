@@ -1,4 +1,4 @@
-import type { ApprovalDecision, ProviderStatus } from "@nai/contracts";
+import type { ApprovalDecision, ProviderStatus } from "@kinglet/contracts";
 import { Cause, Effect, Queue, Stream } from "effect";
 import * as NodeOs from "node:os";
 import {
@@ -135,7 +135,7 @@ export const makeCodexAdapter = (
                 onRequest: async (method, params) => {
                   const request = approvalFor(method, params);
                   if (request === null)
-                    throw new CodexRpcError(-32601, `nai does not support ${method}`);
+                    throw new CodexRpcError(-32601, `Kinglet does not support ${method}`);
                   const decision = await Effect.runPromise(input.requestApproval(request));
                   return answer(method, decision);
                 },
@@ -162,7 +162,7 @@ export const makeCodexAdapter = (
               fail(cause instanceof Error ? cause.message : `Codex ${method} failed`, cause),
           });
         yield* call("initialize", {
-          clientInfo: { name: "nai", title: "nai", version: "0.1.0" },
+          clientInfo: { name: "kinglet", title: "Kinglet", version: "0.1.0" },
           capabilities: { experimentalApi: true },
         });
         rpc.notify("initialized");
@@ -210,7 +210,7 @@ export const makeCodexAdapter = (
           new CodexRpc(found.command, [...found.args, "app-server"], NodeOs.tmpdir(), {
             onNotification: () => undefined,
             onRequest: async (method) => {
-              throw new CodexRpcError(-32601, `nai does not support ${method}`);
+              throw new CodexRpcError(-32601, `Kinglet does not support ${method}`);
             },
             onExit: () => undefined,
           }),
@@ -224,7 +224,7 @@ export const makeCodexAdapter = (
           fail(cause instanceof Error ? cause.message : `Codex ${method} failed`, cause),
       });
     yield* call("initialize", {
-      clientInfo: { name: "nai", title: "nai", version: "0.1.0" },
+      clientInfo: { name: "kinglet", title: "Kinglet", version: "0.1.0" },
       capabilities: { experimentalApi: true },
     });
     rpc.notify("initialized");
@@ -248,7 +248,7 @@ export const makeCodexAdapter = (
   return { kind: "codex", label, status, usage, runTurn };
 };
 
-export const codexLaunch = findExecutable("codex", process.env["NAI_CODEX_PATH"]).pipe(
+export const codexLaunch = findExecutable("codex", process.env["KINGLET_CODEX_PATH"]).pipe(
   Effect.map((command): CodexLaunch | null => (command === null ? null : { command, args: [] })),
 );
 

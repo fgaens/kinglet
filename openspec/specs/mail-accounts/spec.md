@@ -1,7 +1,7 @@
 # mail-accounts Specification
 
 ## Purpose
-Lets the user connect mail accounts from the major providers to nai and manage their credentials
+Lets the user connect mail accounts from the major providers to Kinglet and manage their credentials
 safely.
 
 ## Requirements

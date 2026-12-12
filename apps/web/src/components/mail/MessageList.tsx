@@ -1,5 +1,5 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { Account, MessageSummary, MessageTriage } from "@nai/contracts";
+import type { Account, MessageSummary, MessageTriage } from "@kinglet/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { Clock, Flag, Menu, Paperclip, SquarePen } from "lucide-react";
 import { useState } from "react";

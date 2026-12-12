@@ -6,7 +6,7 @@ import {
   type ConnectionSecurity,
   type PresetId,
   type ServerEndpoint,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { ExternalLink } from "lucide-react";
 import { useState, type FormEvent } from "react";

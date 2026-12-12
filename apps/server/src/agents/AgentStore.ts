@@ -9,7 +9,7 @@ import {
   type MessageId,
   type ThreadId,
   type ThreadItemId,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Schema, Semaphore } from "effect";
 import { SqlClient } from "effect/sql";
 import * as NodeCrypto from "node:crypto";
@@ -273,7 +273,7 @@ const make = Effect.gen(function* () {
 });
 
 export class AgentStore extends Context.Service<AgentStore, Effect.Success<typeof make>>()(
-  "nai/agents/AgentStore",
+  "kinglet/agents/AgentStore",
 ) {
   static readonly layer = Layer.effect(AgentStore, make);
 }

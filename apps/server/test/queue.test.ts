@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { AssistantThread, ThreadId } from "@nai/contracts";
+import type { AssistantThread, ThreadId } from "@kinglet/contracts";
 import { Effect, Queue, Stream } from "effect";
 import { describe, expect } from "vitest";
 import type { RuntimeEvent } from "../src/agents/AgentProvider.ts";

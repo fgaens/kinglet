@@ -1,7 +1,7 @@
 # mail-reading Specification
 
 ## Purpose
-Lets the user browse folders and read messages safely in the nai client.
+Lets the user browse folders and read messages safely in the Kinglet client.
 
 ## Requirements
 

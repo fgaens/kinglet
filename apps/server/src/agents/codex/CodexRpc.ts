@@ -35,7 +35,7 @@ export class CodexRpc {
   ) {
     this.child = spawn(command, [...args], {
       cwd,
-      env: { ...process.env, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "nai" },
+      env: { ...process.env, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "kinglet" },
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child.stdout?.setEncoding("utf8");

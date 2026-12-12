@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { AppNotification, ThreadStatus } from "@nai/contracts";
+import type { AppNotification, ThreadStatus } from "@kinglet/contracts";
 import { Effect, Stream } from "effect";
 import { describe, expect } from "vitest";
 import { attentionReason } from "../src/notifications/Notifier.ts";

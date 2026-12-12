@@ -1,5 +1,5 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { formatAddressInput, type FollowUp } from "@nai/contracts";
+import { formatAddressInput, type FollowUp } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Menu } from "lucide-react";

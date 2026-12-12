@@ -19,7 +19,7 @@ import {
   type FollowUpId,
   type ConversationId,
   type MutedConversation,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import * as NodeCrypto from "node:crypto";
@@ -957,7 +957,7 @@ const make = Effect.gen(function* () {
 });
 
 export class MailStore extends Context.Service<MailStore, Effect.Success<typeof make>>()(
-  "nai/mail/MailStore",
+  "kinglet/mail/MailStore",
 ) {
   static readonly layer = Layer.effect(MailStore, make);
 }

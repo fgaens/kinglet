@@ -1,4 +1,4 @@
-import type { Address } from "@nai/contracts";
+import type { Address } from "@kinglet/contracts";
 
 export const displayName = (address: Address | undefined) =>
   address === undefined

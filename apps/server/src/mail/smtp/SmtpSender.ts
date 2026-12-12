@@ -63,7 +63,7 @@ export const transportOptions = (target: ConnectTarget): SMTPTransport.Options =
     connectionTimeout: 20_000,
     greetingTimeout: 15_000,
     socketTimeout: 60_000,
-    name: "nai.local",
+    name: "kinglet.local",
   };
 };
 

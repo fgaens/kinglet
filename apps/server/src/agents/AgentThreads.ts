@@ -10,7 +10,7 @@ import {
   type ThreadItemId,
   type QuestionAnswers,
   type QueuedMessage,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import {
   Cause,
   Context,
@@ -633,7 +633,7 @@ const make = Effect.gen(function* () {
 });
 
 export class AgentThreads extends Context.Service<AgentThreads, Effect.Success<typeof make>>()(
-  "nai/agents/AgentThreads",
+  "kinglet/agents/AgentThreads",
 ) {
   static readonly layer = Layer.effect(AgentThreads, make);
 }

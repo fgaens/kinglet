@@ -1,4 +1,4 @@
-import { NaiRpcs } from "@nai/contracts";
+import { KingletRpcs } from "@kinglet/contracts";
 import { Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, HttpStaticServer } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
@@ -9,7 +9,7 @@ export const RpcRoute = Layer.effectDiscard(
   Effect.gen(function* () {
     const router = yield* HttpRouter.HttpRouter;
     const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
-    yield* RpcServer.make(NaiRpcs).pipe(
+    yield* RpcServer.make(KingletRpcs).pipe(
       Effect.provideService(RpcServer.Protocol, protocol),
       Effect.forkScoped,
     );
@@ -35,7 +35,7 @@ export const StaticRoute = Layer.unwrap(
         HttpRouter.add(
           "GET",
           "/",
-          HttpServerResponse.text("nai server is running. Build apps/web to serve the client."),
+          HttpServerResponse.text("Kinglet server is running. Build apps/web to serve the client."),
         ),
       onSome: (root) => HttpStaticServer.layer({ root, spa: true }),
     });

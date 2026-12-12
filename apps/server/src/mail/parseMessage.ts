@@ -1,5 +1,5 @@
 import { simpleParser, type AddressObject } from "mailparser";
-import type { AttachmentInfo } from "@nai/contracts";
+import type { AttachmentInfo } from "@kinglet/contracts";
 import type { StoredBody } from "./MailStore.ts";
 
 const maxInlineImageBytes = 2 * 1024 * 1024;

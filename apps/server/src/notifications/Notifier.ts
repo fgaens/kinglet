@@ -7,7 +7,7 @@ import type {
   NewMailItem,
   ThreadId,
   ThreadStatus,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, PubSub, Semaphore, Stream } from "effect";
 import { AgentEvents } from "../agents/AgentEvents.ts";
 import { AgentStore } from "../agents/AgentStore.ts";
@@ -151,7 +151,7 @@ const make = Effect.gen(function* () {
 });
 
 export class Notifier extends Context.Service<Notifier, Effect.Success<typeof make>>()(
-  "nai/notifications/Notifier",
+  "kinglet/notifications/Notifier",
 ) {
   static readonly layer = Layer.effect(Notifier, make);
 }

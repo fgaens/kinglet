@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { IsoDateTime, UsageWindow } from "@nai/contracts";
+import type { IsoDateTime, UsageWindow } from "@kinglet/contracts";
 import { Effect, Stream } from "effect";
 import { describe, expect } from "vitest";
 import { AgentProviderError, type RuntimeEvent } from "../src/agents/AgentProvider.ts";

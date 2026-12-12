@@ -12,7 +12,7 @@ import type {
   ThreadItem,
   ThreadItemId,
   ThreadUsage,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import {
   exportFileName,
   formatCost,
@@ -20,7 +20,7 @@ import {
   speakableText,
   threadToMarkdown,
   toolLabel,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -702,7 +702,7 @@ function ProviderHelp(props: { readonly statuses: ReadonlyArray<ProviderStatus> 
   return (
     <div className="flex flex-col gap-3 p-4 text-sm">
       <p className="text-muted">
-        nai uses the coding agents installed on this computer. None is ready yet:
+        Kinglet uses the coding agents installed on this computer. None is ready yet:
       </p>
       <ul className="flex flex-col gap-2">
         {props.statuses.map((status) => (

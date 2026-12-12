@@ -40,7 +40,7 @@ without asking.
 - **THEN** the provider receives a denial and the approval is shown as declined
 
 ### Requirement: Sandboxed workspace
-Agent sessions SHALL run with the working directory set to a dedicated empty folder under the nai
+Agent sessions SHALL run with the working directory set to a dedicated empty folder under the Kinglet
 home. Claude sessions SHALL have no built-in tools and SHALL NOT load the user's Claude settings;
 Codex sessions SHALL run in Codex's read-only sandbox.
 

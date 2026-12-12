@@ -1,5 +1,5 @@
 {
-  "name": "@nai/web",
+  "name": "@kinglet/web",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,7 +12,7 @@
     "@base-ui/react": "catalog:",
     "@effect/atom-react": "catalog:",
     "@effect/platform-browser": "catalog:",
-    "@nai/contracts": "workspace:*",
+    "@kinglet/contracts": "workspace:*",
     "dompurify": "catalog:",
     "effect": "catalog:",
     "lucide-react": "catalog:",

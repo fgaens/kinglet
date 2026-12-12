@@ -42,14 +42,14 @@ without approval. In `full-access` threads no approval is asked.
   archived only after the user approves
 
 ### Requirement: Provider registration
-Each agent turn SHALL be started with nai's MCP server configured under the name `nai`, so both
+Each agent turn SHALL be started with Kinglet's MCP server configured under the name `kinglet`, so both
 Claude and Codex can call its tools; Claude SHALL be allowed to call them without its own
-permission prompt because nai asks itself.
+permission prompt because Kinglet asks itself.
 
 #### Scenario: Claude sees the tools
 - **WHEN** a Claude turn starts
-- **THEN** its MCP configuration contains `nai` with the turn's URL and bearer token, and its
-  allowed tools include `mcp__nai__*`
+- **THEN** its MCP configuration contains `kinglet` with the turn's URL and bearer token, and its
+  allowed tools include `mcp__kinglet__*`
 
 ### Requirement: Ask the user
 The MCP server SHALL offer an `ask_user` tool that asks the user one to four multiple-choice

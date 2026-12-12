@@ -5,7 +5,7 @@ import {
   type MessageSummary,
   type MessageTriage,
   type TriageCategory,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { Sparkles } from "lucide-react";
 import { useState } from "react";

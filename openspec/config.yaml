@@ -1,7 +1,7 @@
 schema: spec-driven
 
 context: |
-  Product: nai, an AI-native desktop/web email client. Reference project for stack, agent
+  Product: Kinglet, an AI-native desktop/web email client. Reference project for stack, agent
   integrations and the usage-limit overview: T3 Code (github.com/pingdotgg/t3code).
   Mail providers: Gmail (Gmail API, OAuth), Outlook/Microsoft 365 (Microsoft Graph, OAuth),
   Apple iCloud Mail (IMAP/SMTP, app-specific password), generic IMAP/SMTP (Fastmail, Yahoo, ...).

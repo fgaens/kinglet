@@ -1,5 +1,5 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { Account, Mailbox, MailboxRole, MessageListScope } from "@nai/contracts";
+import type { Account, Mailbox, MailboxRole, MessageListScope } from "@kinglet/contracts";
 import { AsyncResult } from "effect/reactivity";
 import {
   Archive,

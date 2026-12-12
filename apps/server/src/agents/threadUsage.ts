@@ -1,4 +1,4 @@
-import type { ThreadUsage } from "@nai/contracts";
+import type { ThreadUsage } from "@kinglet/contracts";
 import type { TokenUsage } from "./AgentProvider.ts";
 
 export interface UsageState extends ThreadUsage {

@@ -1,4 +1,4 @@
-import type { Address, MailboxRole, MessageFlags } from "@nai/contracts";
+import type { Address, MailboxRole, MessageFlags } from "@kinglet/contracts";
 
 const specialUseRoles: Record<string, MailboxRole> = {
   "\\Inbox": "inbox",

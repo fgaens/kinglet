@@ -1,4 +1,4 @@
-import type { Address } from "@nai/contracts";
+import type { Address } from "@kinglet/contracts";
 import MailComposer from "nodemailer/lib/mail-composer";
 import { randomUUID } from "node:crypto";
 import type { SmtpEnvelope } from "../MailProvider.ts";
@@ -24,7 +24,7 @@ export interface BuiltMime {
 const toMailAddress = (address: Address) => ({ name: address.name, address: address.address });
 
 export const newMessageId = (from: string) => {
-  const domain = from.split("@")[1]?.trim() || "nai.local";
+  const domain = from.split("@")[1]?.trim() || "kinglet.local";
   return `<${randomUUID()}@${domain}>`;
 };
 

@@ -3,7 +3,7 @@ import {
   type AgentProviderKind,
   type IsoDateTime,
   type TriageRunResult,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Context, Effect, Layer, Semaphore, Stream } from "effect";
 import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
@@ -106,7 +106,7 @@ const make = Effect.gen(function* () {
 });
 
 export class MailTriage extends Context.Service<MailTriage, Effect.Success<typeof make>>()(
-  "nai/agents/MailTriage",
+  "kinglet/agents/MailTriage",
 ) {
   static readonly layer = Layer.effect(MailTriage, make);
 }

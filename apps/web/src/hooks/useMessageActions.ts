@@ -8,7 +8,7 @@ import {
   type MessageSummary,
   type MoveTarget,
   type ReplyMode,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { useContext } from "react";

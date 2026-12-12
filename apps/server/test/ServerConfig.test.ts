@@ -7,16 +7,16 @@ import { ServerConfig } from "../src/config/ServerConfig.ts";
 const base = { host: "127.0.0.1", port: 4870, webDistDir: Option.none(), startedAt: new Date(0) };
 
 describe("ServerConfig.make", () => {
-  it("defaults to ~/.nai", () => {
-    const config = ServerConfig.make({ ...base, naiHome: Option.none() });
-    expect(config.homeDir).toBe(NodePath.join(NodeOs.homedir(), ".nai"));
+  it("defaults to ~/.kinglet", () => {
+    const config = ServerConfig.make({ ...base, kingletHome: Option.none() });
+    expect(config.homeDir).toBe(NodePath.join(NodeOs.homedir(), ".kinglet"));
     expect(config.databaseFile).toBe(
-      NodePath.join(NodeOs.homedir(), ".nai", "userdata", "nai.sqlite"),
+      NodePath.join(NodeOs.homedir(), ".kinglet", "userdata", "kinglet.sqlite"),
     );
   });
 
-  it("honours NAI_HOME", () => {
-    const config = ServerConfig.make({ ...base, naiHome: Option.some("/tmp/nai-dev") });
-    expect(config.dataDir).toBe("/tmp/nai-dev/userdata");
+  it("honours KINGLET_HOME", () => {
+    const config = ServerConfig.make({ ...base, kingletHome: Option.some("/tmp/kinglet-dev") });
+    expect(config.dataDir).toBe("/tmp/kinglet-dev/userdata");
   });
 });

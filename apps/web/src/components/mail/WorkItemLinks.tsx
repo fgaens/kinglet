@@ -1,4 +1,4 @@
-import { workItemLinks, type MessageDetail, type WorkItemKind } from "@nai/contracts";
+import { workItemLinks, type MessageDetail, type WorkItemKind } from "@kinglet/contracts";
 import { CircleDot, GitMerge, GitPullRequest, Ticket } from "lucide-react";
 import { useMemo } from "react";
 

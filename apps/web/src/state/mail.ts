@@ -4,19 +4,19 @@ import type {
   MessageId,
   MessageListScope,
   TriageCategory,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Effect, Stream } from "effect";
 import { Atom, Reactivity } from "effect/reactivity";
-import { NaiClient } from "../rpc/client.ts";
+import { KingletClient } from "../rpc/client.ts";
 
 export const scopeKey = (scope: MessageListScope) =>
   scope._tag === "mailbox" ? `messages:${scope.mailboxId}` : `messages:${scope._tag}`;
 
-export const accountsAtom = NaiClient.query("accounts.list", undefined, {
+export const accountsAtom = KingletClient.query("accounts.list", undefined, {
   reactivityKeys: ["accounts"],
 });
 
-export const mailboxesAtom = NaiClient.query("mailboxes.list", undefined, {
+export const mailboxesAtom = KingletClient.query("mailboxes.list", undefined, {
   reactivityKeys: ["mailboxes"],
 });
 
@@ -31,7 +31,7 @@ export const listLimitAtom = Atom.family((_key: string) => Atom.make(100));
 export const messageListAtom = Atom.family((key: string) => {
   const [scopeJson, limit] = key.split("|");
   const scope = JSON.parse(scopeJson ?? "{}") as MessageListScope;
-  return NaiClient.query(
+  return KingletClient.query(
     "messages.list",
     { scope, limit: Number(limit) },
     { reactivityKeys: [scopeKey(scope)] },
@@ -42,7 +42,7 @@ export const messageListKey = (scope: MessageListScope, limit: number) =>
   `${JSON.stringify(scope)}|${limit}`;
 
 export const messageDetailAtom = Atom.family((messageId: MessageId) =>
-  NaiClient.query("messages.get", { messageId }, { reactivityKeys: [`message:${messageId}`] }),
+  KingletClient.query("messages.get", { messageId }, { reactivityKeys: [`message:${messageId}`] }),
 );
 
 const keysFor = (event: MailEvent): ReadonlyArray<string> => {
@@ -67,10 +67,10 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
   }
 };
 
-export const mailEventsAtom = NaiClient.runtime
+export const mailEventsAtom = KingletClient.runtime
   .atom(
     Effect.gen(function* () {
-      const client = yield* NaiClient;
+      const client = yield* KingletClient;
       yield* client("mail.events", undefined).pipe(
         Stream.runForEach((event) => Reactivity.invalidate(keysFor(event))),
         Effect.retry({ times: Number.POSITIVE_INFINITY }),
@@ -79,15 +79,15 @@ export const mailEventsAtom = NaiClient.runtime
   )
   .pipe(Atom.keepAlive);
 
-export const openMailboxAtom = NaiClient.mutation("mailboxes.open");
-export const loadOlderAtom = NaiClient.mutation("messages.loadOlder");
-export const addAccountAtom = NaiClient.mutation("accounts.addImap");
-export const removeAccountAtom = NaiClient.mutation("accounts.remove");
-export const syncNowAtom = NaiClient.mutation("accounts.syncNow");
-export const sendMailAtom = NaiClient.mutation("mail.send");
-export const setFlagsAtom = NaiClient.mutation("messages.setFlags");
-export const moveMessagesAtom = NaiClient.mutation("messages.move");
-export const deleteMessagesAtom = NaiClient.mutation("messages.delete");
+export const openMailboxAtom = KingletClient.mutation("mailboxes.open");
+export const loadOlderAtom = KingletClient.mutation("messages.loadOlder");
+export const addAccountAtom = KingletClient.mutation("accounts.addImap");
+export const removeAccountAtom = KingletClient.mutation("accounts.remove");
+export const syncNowAtom = KingletClient.mutation("accounts.syncNow");
+export const sendMailAtom = KingletClient.mutation("mail.send");
+export const setFlagsAtom = KingletClient.mutation("messages.setFlags");
+export const moveMessagesAtom = KingletClient.mutation("messages.move");
+export const deleteMessagesAtom = KingletClient.mutation("messages.delete");
 
 export interface ComposeState {
   readonly accountId: AccountId;
@@ -105,33 +105,33 @@ export const noticeAtom = Atom.make<{ readonly id: number; readonly text: string
   null,
 ).pipe(Atom.keepAlive);
 
-export const triageAtom = NaiClient.query("triage.list", undefined, {
+export const triageAtom = KingletClient.query("triage.list", undefined, {
   reactivityKeys: ["triage"],
 });
 
-export const runTriageAtom = NaiClient.mutation("triage.run");
+export const runTriageAtom = KingletClient.mutation("triage.run");
 
 export const triageFilterAtom = Atom.make<TriageCategory | null>(null).pipe(Atom.keepAlive);
 
-export const snoozesAtom = NaiClient.query("snooze.list", undefined, {
+export const snoozesAtom = KingletClient.query("snooze.list", undefined, {
   reactivityKeys: ["snoozes"],
 });
 
-export const snoozeAtom = NaiClient.mutation("messages.snooze");
-export const unsnoozeAtom = NaiClient.mutation("messages.unsnooze");
+export const snoozeAtom = KingletClient.mutation("messages.snooze");
+export const unsnoozeAtom = KingletClient.mutation("messages.unsnooze");
 export const snoozeMenuOpenAtom = Atom.make(false).pipe(Atom.keepAlive);
 
-export const followUpsAtom = NaiClient.query("followUps.list", undefined, {
+export const followUpsAtom = KingletClient.query("followUps.list", undefined, {
   reactivityKeys: ["followUps"],
 });
 
-export const dismissFollowUpAtom = NaiClient.mutation("followUps.dismiss");
+export const dismissFollowUpAtom = KingletClient.mutation("followUps.dismiss");
 
 export const listViewAtom = Atom.make<"messages" | "followUps">("messages").pipe(Atom.keepAlive);
 
-export const mutedAtom = NaiClient.query("conversations.muted", undefined, {
+export const mutedAtom = KingletClient.query("conversations.muted", undefined, {
   reactivityKeys: ["muted"],
 });
 
-export const muteAtom = NaiClient.mutation("conversations.mute");
-export const unmuteAtom = NaiClient.mutation("conversations.unmute");
+export const muteAtom = KingletClient.mutation("conversations.mute");
+export const unmuteAtom = KingletClient.mutation("conversations.unmute");

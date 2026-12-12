@@ -30,7 +30,7 @@ const turn = (dir: string, overrides: Partial<TurnInput> = {}): TurnInput => ({
   mode: "approval-required",
   systemPrompt: "Be brief",
   resumeSessionId: null,
-  mcp: { name: "nai", url: "http://127.0.0.1:1/mcp", headers: { Authorization: "Bearer t" } },
+  mcp: { name: "kinglet", url: "http://127.0.0.1:1/mcp", headers: { Authorization: "Bearer t" } },
   requestApproval: () => Effect.succeed("approve"),
   ...overrides,
 });
@@ -78,7 +78,7 @@ describe("Codex app-server adapter", () => {
         sandbox: "read-only",
         developerInstructions: "Be brief",
         config: {
-          "mcp_servers.nai": {
+          "mcp_servers.kinglet": {
             url: "http://127.0.0.1:1/mcp",
             http_headers: { Authorization: "Bearer t" },
             default_tools_approval_mode: "approve",

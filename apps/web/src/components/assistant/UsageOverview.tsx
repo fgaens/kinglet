@@ -8,7 +8,7 @@ import {
   type ProviderUsage,
   type UsageTone,
   type UsageWindow,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Gauge, RefreshCw } from "lucide-react";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";

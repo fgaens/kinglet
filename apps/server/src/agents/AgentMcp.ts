@@ -1,11 +1,11 @@
-import type { ThreadId } from "@nai/contracts";
+import type { ThreadId } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, type Scope } from "effect";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodeCrypto from "node:crypto";
 import type { McpEndpoint } from "./AgentProvider.ts";
 
-export const MCP_SERVER_NAME = "nai";
+export const MCP_SERVER_NAME = "kinglet";
 export const MCP_PATH = "/mcp";
 
 export interface AgentMcpShape {
@@ -48,7 +48,9 @@ export const makeAgentMcp = (baseUrl: Effect.Effect<string | null>): AgentMcpSha
   };
 };
 
-export class AgentMcp extends Context.Service<AgentMcp, AgentMcpShape>()("nai/agents/AgentMcp") {
+export class AgentMcp extends Context.Service<AgentMcp, AgentMcpShape>()(
+  "kinglet/agents/AgentMcp",
+) {
   static readonly none = Layer.succeed(
     AgentMcp,
     AgentMcp.of({ endpointFor: () => Effect.succeed(null), verify: () => Option.none() }),

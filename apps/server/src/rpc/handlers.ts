@@ -1,4 +1,4 @@
-import { NaiRpcs, type IsoDateTime } from "@nai/contracts";
+import { KingletRpcs, type IsoDateTime } from "@kinglet/contracts";
 import { Effect } from "effect";
 import { AgentUsage } from "../agents/AgentUsage.ts";
 import { AgentEvents } from "../agents/AgentEvents.ts";
@@ -16,7 +16,7 @@ import { MailStore, sortMailboxes } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
 import { Notifier } from "../notifications/Notifier.ts";
 
-export const RpcHandlersLive = NaiRpcs.toLayer(
+export const RpcHandlersLive = KingletRpcs.toLayer(
   Effect.gen(function* () {
     const config = yield* ServerConfig;
     const accounts = yield* MailAccounts;
@@ -34,7 +34,7 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
     const triage = yield* MailTriage;
     const notifier = yield* Notifier;
 
-    return NaiRpcs.of({
+    return KingletRpcs.of({
       "server.getInfo": () =>
         Effect.succeed({
           version: config.version,

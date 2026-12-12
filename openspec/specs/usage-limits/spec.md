@@ -13,11 +13,11 @@ successful check and the plan name when known.
 
 #### Scenario: Claude subscription
 - **WHEN** Claude reports 42% of the five-hour window and 10% of the seven-day window used
-- **THEN** nai shows a "Session" bar at 42% with its reset time and a "Weekly" bar at 10%
+- **THEN** Kinglet shows a "Session" bar at 42% with its reset time and a "Weekly" bar at 10%
 
 #### Scenario: Codex free plan without durations
 - **WHEN** Codex reports a primary window at 30% without a duration on a free plan
-- **THEN** nai shows it as a "Monthly" window
+- **THEN** Kinglet shows it as a "Monthly" window
 
 ### Requirement: Unavailable limits
 When a provider is not installed, not signed in, or signed in without plan limits (such as an API
@@ -26,7 +26,7 @@ that had windows, the system SHALL keep the last known windows and report that t
 
 #### Scenario: API key sign-in
 - **WHEN** Claude answers that plan limits do not apply
-- **THEN** nai shows "Plan limits do not apply to this sign-in" instead of bars
+- **THEN** Kinglet shows "Plan limits do not apply to this sign-in" instead of bars
 
 ### Requirement: Refresh and live updates
 The system SHALL read limits at startup, every 10 minutes and when the user asks, and SHALL merge

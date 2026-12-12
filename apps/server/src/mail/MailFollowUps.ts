@@ -1,4 +1,4 @@
-import { FollowUpError, type FollowUpId, type IsoDateTime } from "@nai/contracts";
+import { FollowUpError, type FollowUpId, type IsoDateTime } from "@kinglet/contracts";
 import { Context, Effect, Layer, Schedule, Semaphore, Stream } from "effect";
 import { MailEvents } from "./MailEvents.ts";
 import { MailStore } from "./MailStore.ts";
@@ -45,7 +45,7 @@ const make = Effect.gen(function* () {
 });
 
 export class MailFollowUps extends Context.Service<MailFollowUps, Effect.Success<typeof make>>()(
-  "nai/mail/MailFollowUps",
+  "kinglet/mail/MailFollowUps",
 ) {
   static readonly layer = Layer.effect(MailFollowUps, make);
 }

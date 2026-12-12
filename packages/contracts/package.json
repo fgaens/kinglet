@@ -1,5 +1,5 @@
 {
-  "name": "@nai/contracts",
+  "name": "@kinglet/contracts",
   "private": true,
   "type": "module",
   "exports": {

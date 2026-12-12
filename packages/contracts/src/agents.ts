@@ -186,6 +186,6 @@ const MAIL_TOOL_LABELS: Readonly<Record<string, string>> = {
 };
 
 export const toolLabel = (name: string) => {
-  const tool = /^(?:mcp__nai__|nai\.)?(\w+)$/.exec(name)?.[1];
+  const tool = /^(?:mcp__kinglet__|kinglet\.)?(\w+)$/.exec(name)?.[1];
   return (tool === undefined ? undefined : MAIL_TOOL_LABELS[tool]) ?? name;
 };

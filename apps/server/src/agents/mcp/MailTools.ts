@@ -11,7 +11,7 @@ import {
   type MessageSummary,
   type MoveTarget,
   type ThreadId,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Context, Effect, Option, Schema } from "effect";
 import { Tool, Toolkit } from "effect/ai";
 import { MailActions } from "../../mail/MailActions.ts";
@@ -22,7 +22,7 @@ import type { ApprovalRequest } from "../AgentProvider.ts";
 import { AgentThreads } from "../AgentThreads.ts";
 
 export class McpCaller extends Context.Service<McpCaller, { readonly threadId: ThreadId }>()(
-  "nai/agents/McpCaller",
+  "kinglet/agents/McpCaller",
 ) {}
 
 const ToolFailure = Schema.Struct({ error: Schema.String });
@@ -72,7 +72,7 @@ const Limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }));
 const Ids = Schema.Array(MessageId).check(Schema.isMinLength(1), Schema.isMaxLength(100));
 
 const ListAccounts = Tool.make("list_accounts", {
-  description: "List the mail accounts configured in nai.",
+  description: "List the mail accounts configured in Kinglet.",
   success: Schema.Struct({ accounts: Schema.Array(AccountInfo) }),
   failure: ToolFailure,
 })

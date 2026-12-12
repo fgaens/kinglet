@@ -30,7 +30,9 @@ const HttpServerLive = Layer.unwrap(
 const StartupLog = Layer.effectDiscard(
   Effect.gen(function* () {
     const config = yield* ServerConfig;
-    yield* Effect.log(`nai ${config.version} listening on http://${config.host}:${config.port}`);
+    yield* Effect.log(
+      `Kinglet ${config.version} listening on http://${config.host}:${config.port}`,
+    );
   }),
 );
 

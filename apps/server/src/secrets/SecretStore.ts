@@ -12,7 +12,7 @@ export class SecretStore extends Context.Service<
     readonly set: (key: string, value: Redacted.Redacted<string>) => Effect.Effect<void>;
     readonly remove: (key: string) => Effect.Effect<void>;
   }
->()("nai/secrets/SecretStore") {
+>()("kinglet/secrets/SecretStore") {
   static readonly make = (dir: string) =>
     Effect.gen(function* () {
       yield* Effect.promise(() => NodeFs.mkdir(dir, { recursive: true, mode: 0o700 }));

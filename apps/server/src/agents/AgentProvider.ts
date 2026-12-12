@@ -4,7 +4,7 @@ import type {
   ProviderStatus,
   RuntimeMode,
   UsageWindow,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Data, type Effect, type Stream } from "effect";
 
 export class AgentProviderError extends Data.TaggedError("AgentProviderError")<{
