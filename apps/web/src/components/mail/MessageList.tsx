@@ -1,5 +1,5 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { Account, MessageSummary } from "@nai/contracts";
+import type { Account, MessageSummary, MessageTriage } from "@nai/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { Flag, Menu, Paperclip, SquarePen } from "lucide-react";
 import { useState } from "react";
@@ -14,8 +14,11 @@ import {
   scopeKey,
   selectedMessageIdAtom,
   selectedScopeAtom,
+  triageAtom,
+  triageFilterAtom,
 } from "../../state/mail.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
+import { TriageBadge, TriageBar } from "./TriageBar.tsx";
 
 const accountColors = [
   "bg-accent",
@@ -30,6 +33,7 @@ function MessageRow(props: {
   readonly message: MessageSummary;
   readonly selected: boolean;
   readonly accountColor: string | null;
+  readonly triage: MessageTriage | undefined;
   readonly onOpen: () => void;
 }) {
   const { message } = props;
@@ -64,9 +68,14 @@ function MessageRow(props: {
             {formatListDate(message.date)}
           </time>
         </div>
-        <span className={`truncate text-sm ${unread ? "font-medium" : "text-foreground/90"}`}>
-          {message.subject || "(no subject)"}
-        </span>
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={`min-w-0 flex-1 truncate text-sm ${unread ? "font-medium" : "text-foreground/90"}`}
+          >
+            {message.subject || "(no subject)"}
+          </span>
+          {props.triage === undefined ? null : <TriageBadge triage={props.triage} />}
+        </div>
         {message.snippet === "" ? null : (
           <span className="line-clamp-2 text-xs [overflow-wrap:anywhere] text-muted">
             {message.snippet}
@@ -89,6 +98,8 @@ export function MessageList(props: {
   const mailboxes = AsyncResult.getOrElse(useAtomValue(mailboxesAtom), () => []);
   const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);
   const loadOlder = useAtomSet(loadOlderAtom, { mode: "promiseExit" });
+  const triageList = AsyncResult.getOrElse(useAtomValue(triageAtom), () => []);
+  const filter = useAtomValue(triageFilterAtom);
   const [loadingOlder, setLoadingOlder] = useState(false);
 
   const title =
@@ -102,6 +113,17 @@ export function MessageList(props: {
       : null;
 
   const list = AsyncResult.getOrElse(result, () => null);
+  const inboxView =
+    scope._tag === "allInboxes" ||
+    mailboxes.find((m) => m.id === scope.mailboxId)?.role === "inbox";
+  const triage = new Map(triageList.map((entry) => [entry.messageId as string, entry]));
+  const activeFilter = inboxView ? filter : null;
+  const visible =
+    list === null
+      ? []
+      : activeFilter === null
+        ? list.messages
+        : list.messages.filter((message) => triage.get(message.id)?.category === activeFilter);
 
   const more = async () => {
     if (list === null) return;
@@ -138,23 +160,31 @@ export function MessageList(props: {
           <SquarePen className="size-4" />
         </IconButton>
       </header>
+      {inboxView && list !== null && list.messages.length > 0 ? (
+        <TriageBar messages={list.messages} triage={triage} />
+      ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {list === null ? (
           <p className="p-6 text-center text-sm text-muted">
             {AsyncResult.isFailure(result) ? "Could not load messages." : "Loading…"}
           </p>
-        ) : list.messages.length === 0 ? (
+        ) : visible.length === 0 ? (
           <p className="p-6 text-center text-sm text-muted">
-            {accounts.length === 0 ? "Add an account to see your mail." : "No messages here."}
+            {accounts.length === 0
+              ? "Add an account to see your mail."
+              : activeFilter === null
+                ? "No messages here."
+                : "No loaded messages with this label."}
           </p>
         ) : (
           <ul>
-            {list.messages.map((message) => (
+            {visible.map((message) => (
               <MessageRow
                 key={message.id}
                 message={message}
                 selected={message.id === selectedId}
                 accountColor={colorFor(message.accountId)}
+                triage={triage.get(message.id)}
                 onOpen={() => {
                   setSelectedId(message.id);
                   props.onOpenMessage();

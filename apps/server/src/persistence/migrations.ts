@@ -104,4 +104,16 @@ export const migrations = {
       )
     `;
   }),
+  "0004_triage": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE message_triage (
+        message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        category TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        triaged_at TEXT NOT NULL
+      )
+    `;
+  }),
 };

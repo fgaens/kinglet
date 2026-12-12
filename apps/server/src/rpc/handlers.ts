@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { AgentUsage } from "../agents/AgentUsage.ts";
 import { AgentEvents } from "../agents/AgentEvents.ts";
 import { AgentThreads } from "../agents/AgentThreads.ts";
+import { MailTriage } from "../agents/MailTriage.ts";
 import { ServerConfig } from "../config/ServerConfig.ts";
 import { MailAccounts } from "../mail/MailAccounts.ts";
 import { MailActions } from "../mail/MailActions.ts";
@@ -23,6 +24,7 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
     const threads = yield* AgentThreads;
     const agentEvents = yield* AgentEvents;
     const usage = yield* AgentUsage;
+    const triage = yield* MailTriage;
 
     return NaiRpcs.of({
       "server.getInfo": () =>
@@ -75,6 +77,8 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
       "messages.delete": ({ messageIds }) => actions.delete(messageIds),
       "mail.send": ({ draft }) => composer.send(draft),
       "mail.events": () => events.stream,
+      "triage.list": () => triage.list,
+      "triage.run": ({ provider }) => triage.run(provider),
       "agents.providers": () => threads.providerStatuses,
       "threads.list": () => threads.list,
       "threads.create": (input) => threads.create(input),

@@ -1,4 +1,10 @@
-import type { AccountId, MailEvent, MessageId, MessageListScope } from "@nai/contracts";
+import type {
+  AccountId,
+  MailEvent,
+  MessageId,
+  MessageListScope,
+  TriageCategory,
+} from "@nai/contracts";
 import { Effect, Stream } from "effect";
 import { Atom, Reactivity } from "effect/reactivity";
 import { NaiClient } from "../rpc/client.ts";
@@ -46,7 +52,9 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
     case "MailboxesChanged":
       return ["mailboxes"];
     case "MessagesChanged":
-      return [...event.mailboxIds.map((id) => `messages:${id}`), "messages:allInboxes"];
+      return [...event.mailboxIds.map((id) => `messages:${id}`), "messages:allInboxes", "triage"];
+    case "TriageChanged":
+      return ["triage"];
   }
 };
 
@@ -87,3 +95,11 @@ export const composeAtom = Atom.make<ComposeState | null>(null).pipe(Atom.keepAl
 export const noticeAtom = Atom.make<{ readonly id: number; readonly text: string } | null>(
   null,
 ).pipe(Atom.keepAlive);
+
+export const triageAtom = NaiClient.query("triage.list", undefined, {
+  reactivityKeys: ["triage"],
+});
+
+export const runTriageAtom = NaiClient.mutation("triage.run");
+
+export const triageFilterAtom = Atom.make<TriageCategory | null>(null).pipe(Atom.keepAlive);
