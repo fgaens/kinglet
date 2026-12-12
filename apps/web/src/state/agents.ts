@@ -68,5 +68,6 @@ export const agentEventsAtom = NaiClient.runtime
 export const createThreadAtom = NaiClient.mutation("threads.create");
 export const sendToThreadAtom = NaiClient.mutation("threads.send");
 export const interruptThreadAtom = NaiClient.mutation("threads.interrupt");
+export const retryThreadAtom = NaiClient.mutation("threads.retry");
 export const respondApprovalAtom = NaiClient.mutation("threads.respond");
 export const deleteThreadAtom = NaiClient.mutation("threads.delete");

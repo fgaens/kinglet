@@ -1,5 +1,6 @@
 import {
   AgentError,
+  type AgentProviderKind,
   type ApprovalDecision,
   type CreateThreadInput,
   type ThreadDetail,
@@ -18,7 +19,7 @@ import type { ApprovalRequest, RuntimeEvent } from "./AgentProvider.ts";
 import { AgentProviders } from "./AgentProviders.ts";
 import { AgentUsage } from "./AgentUsage.ts";
 import { AgentStore, newItemId, now, type StoredThread } from "./AgentStore.ts";
-import { messageContext, systemPrompt, threadTitle } from "./prompts.ts";
+import { conversationHistory, messageContext, systemPrompt, threadTitle } from "./prompts.ts";
 
 interface PendingApproval {
   readonly threadId: ThreadId;
@@ -297,7 +298,18 @@ const make = Effect.gen(function* () {
       });
     });
 
-  const startTurn = (stored: StoredThread, text: string, firstTurn: boolean) =>
+  const promptFor = (stored: StoredThread, text: string, previous: ReadonlyArray<ThreadItem>) =>
+    Effect.gen(function* () {
+      if (stored.providerSessionId !== null) return text;
+      return `${yield* contextFor(stored)}${conversationHistory(previous)}${text}`;
+    });
+
+  const startTurn = (
+    stored: StoredThread,
+    text: string,
+    previous: ReadonlyArray<ThreadItem>,
+    options: { readonly record: boolean },
+  ) =>
     Effect.gen(function* () {
       const threadId = stored.thread.id;
       if (yield* FiberMap.has(running, threadId)) {
@@ -306,16 +318,18 @@ const make = Effect.gen(function* () {
           message: "The assistant is still answering",
         });
       }
-      yield* store.putItem(threadId, {
-        _tag: "UserMessage",
-        id: newItemId(),
-        text,
-        createdAt: now(),
-      });
+      if (options.record) {
+        yield* store.putItem(threadId, {
+          _tag: "UserMessage",
+          id: newItemId(),
+          text,
+          createdAt: now(),
+        });
+      }
       yield* store.setStatus(threadId, { _tag: "running" });
       yield* changed(threadId);
       yield* events.publish({ _tag: "ThreadsChanged" });
-      const prompt = firstTurn ? `${yield* contextFor(stored)}${text}` : text;
+      const prompt = yield* promptFor(stored, text, previous);
       yield* FiberMap.run(running, threadId)(runTurn(stored, prompt));
     });
 
@@ -334,7 +348,7 @@ const make = Effect.gen(function* () {
       title: threadTitle(input.text, subject),
       contextMessageId: input.contextMessageId,
     });
-    yield* startTurn({ thread, providerSessionId: null }, input.text, true);
+    yield* startTurn({ thread, providerSessionId: null }, input.text, [], { record: true });
     return Option.getOrElse(
       Option.map(yield* store.getThread(thread.id), (s) => s.thread),
       () => thread,
@@ -344,9 +358,38 @@ const make = Effect.gen(function* () {
   const send = Effect.fn("AgentThreads.send")(function* (threadId: ThreadId, text: string) {
     const stored = yield* requireThread(threadId);
     yield* requireAvailable(stored.thread.provider);
-    const firstTurn =
-      stored.providerSessionId === null && (yield* store.listItems(threadId)).length === 0;
-    yield* startTurn(stored, text, firstTurn);
+    yield* startTurn(stored, text, yield* store.listItems(threadId), { record: true });
+  });
+
+  const retry = Effect.fn("AgentThreads.retry")(function* (
+    threadId: ThreadId,
+    provider: AgentProviderKind,
+  ) {
+    const stored = yield* requireThread(threadId);
+    if (yield* FiberMap.has(running, threadId)) {
+      return yield* new AgentError({ reason: "busy", message: "The assistant is still answering" });
+    }
+    yield* requireAvailable(provider);
+    const items = yield* store.listItems(threadId);
+    const last = items.findLastIndex((item) => item._tag === "UserMessage");
+    const message = items[last];
+    if (message === undefined || message._tag !== "UserMessage") {
+      return yield* new AgentError({ reason: "notFound", message: "There is nothing to retry" });
+    }
+    let current = stored;
+    if (provider !== stored.thread.provider) {
+      yield* store.setProvider(threadId, provider);
+      current = yield* requireThread(threadId);
+      const label = (yield* providers.forKind(provider).status).label;
+      yield* store.putItem(threadId, {
+        _tag: "Notice",
+        id: newItemId(),
+        level: "info",
+        text: `Continued with ${label}`,
+        createdAt: now(),
+      });
+    }
+    yield* startTurn(current, message.text, items.slice(0, last), { record: false });
   });
 
   const interrupt = Effect.fn("AgentThreads.interrupt")(function* (threadId: ThreadId) {
@@ -391,6 +434,7 @@ const make = Effect.gen(function* () {
     list: store.listThreads,
     create,
     send,
+    retry,
     interrupt,
     respond,
     approve,

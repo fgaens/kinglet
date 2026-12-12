@@ -3,6 +3,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import {
   AgentError,
+  AgentProviderKind,
   AgentEvent,
   ApprovalDecision,
   AssistantThread,
@@ -97,6 +98,10 @@ export class NaiRpcs extends RpcGroup.make(
   }),
   Rpc.make("threads.send", {
     payload: { threadId: ThreadId, text: Schema.String.check(Schema.isMinLength(1)) },
+    error: AgentError,
+  }),
+  Rpc.make("threads.retry", {
+    payload: { threadId: ThreadId, provider: AgentProviderKind },
     error: AgentError,
   }),
   Rpc.make("threads.interrupt", { payload: { threadId: ThreadId }, error: AgentError }),

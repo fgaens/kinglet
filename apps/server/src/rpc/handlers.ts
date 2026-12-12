@@ -100,6 +100,7 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
       "threads.create": (input) => threads.create(input),
       "threads.get": ({ threadId }) => threads.get(threadId),
       "threads.send": ({ threadId, text }) => threads.send(threadId, text),
+      "threads.retry": ({ threadId, provider }) => threads.retry(threadId, provider),
       "threads.interrupt": ({ threadId }) => threads.interrupt(threadId),
       "threads.respond": ({ threadId, approvalId, decision }) =>
         threads.respond(threadId, approvalId, decision),
