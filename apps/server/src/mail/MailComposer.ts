@@ -4,9 +4,12 @@ import {
   isValidEmail,
   threadingHeaders,
   type Draft,
+  type FollowUpId,
+  type IsoDateTime,
   type SendResult,
 } from "@nai/contracts";
 import { Context, Effect, Layer, Option } from "effect";
+import * as NodeCrypto from "node:crypto";
 import { buildMime } from "./compose/buildMime.ts";
 import { MailEvents } from "./MailEvents.ts";
 import type { MailProviderError } from "./MailProvider.ts";
@@ -124,6 +127,21 @@ const make = Effect.gen(function* () {
       yield* storeSentCopy(draft.accountId, mime.raw);
     }
     if (Option.isSome(original)) yield* markAnswered(original.value.message);
+    if (draft.followUpDays !== undefined) {
+      const sentAt = new Date();
+      yield* store.insertFollowUp({
+        id: NodeCrypto.randomUUID() as FollowUpId,
+        accountId: draft.accountId,
+        messageIdHeader: mime.messageIdHeader,
+        subject: draft.subject,
+        to: [...draft.to, ...draft.cc],
+        sentAt: sentAt.toISOString() as IsoDateTime,
+        remindAt: new Date(
+          sentAt.getTime() + draft.followUpDays * 24 * 60 * 60 * 1000,
+        ).toISOString() as IsoDateTime,
+      });
+      yield* events.publish({ _tag: "FollowUpsChanged" });
+    }
     yield* sync.trigger(draft.accountId);
     const result: SendResult = { messageIdHeader: mime.messageIdHeader };
     return result;

@@ -1,5 +1,5 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import { parseAddressList, type ComposeError } from "@nai/contracts";
+import { FOLLOW_UP_CHOICES, parseAddressList, type ComposeError } from "@nai/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Send } from "lucide-react";
@@ -26,6 +26,7 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
   const [showCopies, setShowCopies] = useState(props.initial.cc !== "" || props.initial.bcc !== "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [followUpDays, setFollowUpDays] = useState<number | null>(null);
   const replying = props.initial.replyToMessageId !== null;
 
   const update = (patch: Partial<ComposeState>) => setDraft((value) => ({ ...value, ...patch }));
@@ -56,6 +57,7 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
           subject: draft.subject,
           text: draft.text,
           replyToMessageId: draft.replyToMessageId,
+          ...(followUpDays === null ? {} : { followUpDays }),
         },
       },
     });
@@ -141,7 +143,24 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
           {error}
         </p>
       )}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <label className="mr-auto flex items-center gap-2 text-sm text-muted">
+          Remind me if no reply
+          <Select
+            aria-label="Remind me if no reply"
+            value={followUpDays ?? ""}
+            onChange={(event) =>
+              setFollowUpDays(event.target.value === "" ? null : Number(event.target.value))
+            }
+          >
+            <option value="">Off</option>
+            {FOLLOW_UP_CHOICES.map((choice) => (
+              <option key={choice.days} value={choice.days}>
+                {choice.label}
+              </option>
+            ))}
+          </Select>
+        </label>
         <Button onClick={props.onClose}>Discard</Button>
         <Button type="submit" variant="primary" disabled={busy}>
           <Send className="size-4" />

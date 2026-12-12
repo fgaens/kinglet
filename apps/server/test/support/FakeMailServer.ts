@@ -69,7 +69,11 @@ export class FakeMailServer {
   deliver(
     path: string,
     subject: string,
-    options: { readonly flags?: Partial<MessageFlags>; readonly date?: Date } = {},
+    options: {
+      readonly flags?: Partial<MessageFlags>;
+      readonly date?: Date;
+      readonly inReplyTo?: string;
+    } = {},
   ) {
     const folder = this.folders.get(path);
     if (folder === undefined) throw new Error(`no folder ${path}`);
@@ -80,7 +84,7 @@ export class FakeMailServer {
       header: {
         uid,
         messageId: `<${uid}@example.com>`,
-        inReplyTo: null,
+        inReplyTo: options.inReplyTo ?? null,
         subject,
         from: [{ name: "Sender", address: "sender@example.com" }],
         to: [{ name: "", address: "jane@example.com" }],

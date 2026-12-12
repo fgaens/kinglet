@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { AccountId, MailboxId, MessageId } from "./ids.ts";
+import { FollowUpDays } from "./followUps.ts";
 import { Address } from "./mail.ts";
 
 export const Draft = Schema.Struct({
@@ -10,6 +11,7 @@ export const Draft = Schema.Struct({
   subject: Schema.String,
   text: Schema.String,
   replyToMessageId: Schema.NullOr(MessageId),
+  followUpDays: Schema.optionalKey(FollowUpDays),
 });
 export type Draft = typeof Draft.Type;
 

@@ -127,4 +127,21 @@ export const migrations = {
     `;
     yield* sql`CREATE INDEX message_snoozes_until ON message_snoozes (until)`;
   }),
+  "0006_follow_ups": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE follow_ups (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        message_id_header TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        recipients_json TEXT NOT NULL,
+        sent_at TEXT NOT NULL,
+        remind_at TEXT NOT NULL,
+        status TEXT NOT NULL,
+        replied_at TEXT
+      )
+    `;
+    yield* sql`CREATE INDEX follow_ups_status ON follow_ups (status, remind_at)`;
+  }),
 };
