@@ -9,6 +9,8 @@ const actions = () =>
     snooze: vi.fn(),
     unsnooze: vi.fn(),
     openSnooze: vi.fn(),
+    muted: false,
+    toggleMute: vi.fn(),
     next: vi.fn(),
     previous: vi.fn(),
     archive: vi.fn(),
@@ -36,8 +38,10 @@ describe("shortcutFor", () => {
     shortcutFor(press("#"), a)?.();
     shortcutFor(press("a"), a)?.();
     shortcutFor(press("b"), a)?.();
+    shortcutFor(press("m"), a)?.();
     expect(a.archive).toHaveBeenCalledOnce();
     expect(a.openSnooze).toHaveBeenCalledOnce();
+    expect(a.toggleMute).toHaveBeenCalledOnce();
     expect(a.trash).toHaveBeenCalledOnce();
     expect(a.reply).toHaveBeenCalledWith("replyAll");
     expect(shortcutFor(press("x"), a)).toBeNull();

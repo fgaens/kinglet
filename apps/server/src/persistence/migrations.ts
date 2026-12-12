@@ -144,4 +144,23 @@ export const migrations = {
     `;
     yield* sql`CREATE INDEX follow_ups_status ON follow_ups (status, remind_at)`;
   }),
+  "0007_mute": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE muted_conversations (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        subject TEXT NOT NULL,
+        muted_at TEXT NOT NULL
+      )
+    `;
+    yield* sql`
+      CREATE TABLE muted_message_ids (
+        conversation_id TEXT NOT NULL REFERENCES muted_conversations(id) ON DELETE CASCADE,
+        message_id_header TEXT NOT NULL,
+        PRIMARY KEY (conversation_id, message_id_header)
+      )
+    `;
+    yield* sql`CREATE INDEX muted_message_ids_header ON muted_message_ids (message_id_header)`;
+  }),
 };

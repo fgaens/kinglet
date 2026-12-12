@@ -2,6 +2,7 @@ export * from "./addresses.ts";
 export * from "./agents.ts";
 export * from "./baseSchemas.ts";
 export * from "./compose.ts";
+export * from "./conversations.ts";
 export * from "./followUps.ts";
 export * from "./ids.ts";
 export * from "./mail.ts";

@@ -29,6 +29,8 @@ export const shortcutFor = (
       return actions.toggleRead;
     case "b":
       return actions.openSnooze;
+    case "m":
+      return actions.toggleMute;
     case "r":
       return () => actions.reply("reply");
     case "a":
