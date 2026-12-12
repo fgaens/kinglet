@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import * as NodeNet from "node:net";
+import { ImapFlow } from "imapflow";
 
 export const integrationEnabled = process.env["NAI_IT"] === "1";
 
@@ -30,6 +31,29 @@ const waitForPort = async (port: number, timeoutMs: number) => {
   throw new Error(`GreenMail did not open port ${port}`);
 };
 
+const waitForLogin = async (port: number, credentials: string, timeoutMs: number) => {
+  const [login = "", rest = ""] = credentials.split(":");
+  const [pass = ""] = rest.split("@");
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const client = new ImapFlow({
+      host: "127.0.0.1",
+      port,
+      secure: false,
+      doSTARTTLS: false,
+      auth: { user: login, pass },
+      logger: false,
+    });
+    const ready = await client.connect().then(
+      () => client.logout().then(() => true),
+      () => false,
+    );
+    if (ready) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`GreenMail did not accept ${login} on port ${port}`);
+};
+
 export const startGreenMail = async (users: ReadonlyArray<string>): Promise<GreenMail> => {
   const id = execFileSync("docker", [
     "run",
@@ -56,6 +80,8 @@ export const startGreenMail = async (users: ReadonlyArray<string>): Promise<Gree
   const imapPort = port(3143);
   const smtpPort = port(3025);
   await waitForPort(imapPort, 30_000);
+  await waitForPort(smtpPort, 30_000);
+  for (const user of users) await waitForLogin(imapPort, user, 30_000);
   return {
     imapPort,
     smtpPort,
