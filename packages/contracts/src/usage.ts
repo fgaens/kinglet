@@ -53,14 +53,63 @@ export const formatResetsIn = (resetsAt: string | null, now: Date) => {
   const ms = Date.parse(resetsAt) - now.getTime();
   if (!Number.isFinite(ms)) return null;
   if (ms <= 0) return "resets now";
-  const minutes = Math.ceil(ms / 60_000);
-  if (minutes < 60) return `resets in ${minutes}m`;
+  return `resets in ${formatDuration(ms)}`;
+};
+
+export type PaceStatus = "under" | "on" | "ahead";
+
+export interface UsagePace {
+  readonly expectedPercent: number;
+  readonly deltaPercent: number;
+  readonly status: PaceStatus;
+  readonly runsOutAt: Date | null;
+}
+
+export const usagePace = (window: UsageWindow, now: Date): UsagePace | null => {
+  if (window.resetsAt === null || window.windowDurationMins === null) return null;
+  const durationMs = window.windowDurationMins * 60_000;
+  const resetsAt = Date.parse(window.resetsAt);
+  if (!Number.isFinite(resetsAt) || durationMs <= 0) return null;
+  const elapsedMs = durationMs - (resetsAt - now.getTime());
+  const elapsedShare = elapsedMs / durationMs;
+  if (elapsedShare < 0.05 || elapsedShare > 1) return null;
+  const expectedPercent = elapsedShare * 100;
+  const deltaPercent = window.usedPercent - expectedPercent;
+  const status: PaceStatus = deltaPercent > 10 ? "ahead" : deltaPercent < -10 ? "under" : "on";
+  const runsOutMs =
+    window.usedPercent > 0
+      ? now.getTime() - elapsedMs + (elapsedMs * 100) / window.usedPercent
+      : null;
+  return {
+    expectedPercent,
+    deltaPercent,
+    status,
+    runsOutAt: runsOutMs !== null && runsOutMs < resetsAt ? new Date(runsOutMs) : null,
+  };
+};
+
+export const formatDuration = (ms: number) => {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   if (hours < 24) {
     const rest = minutes % 60;
-    return rest === 0 ? `resets in ${hours}h` : `resets in ${hours}h ${rest}m`;
+    return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
   }
   const days = Math.floor(hours / 24);
   const restHours = hours % 24;
-  return restHours === 0 ? `resets in ${days}d` : `resets in ${days}d ${restHours}h`;
+  return restHours === 0 ? `${days}d` : `${days}d ${restHours}h`;
+};
+
+export const describePace = (pace: UsagePace, now: Date) => {
+  const points = Math.round(Math.abs(pace.deltaPercent));
+  const base =
+    pace.status === "on"
+      ? "On pace"
+      : pace.status === "under"
+        ? `${points}% under pace`
+        : `${points}% ahead of pace`;
+  return pace.runsOutAt === null
+    ? base
+    : `${base} · runs out in ${formatDuration(pace.runsOutAt.getTime() - now.getTime())}`;
 };
