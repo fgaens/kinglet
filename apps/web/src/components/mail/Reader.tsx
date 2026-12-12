@@ -20,6 +20,7 @@ import { messageDetailAtom, selectedMessageIdAtom } from "../../state/mail.ts";
 import { SuggestionChips } from "../assistant/SuggestionChips.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { HtmlBody, PlainTextBody } from "./EmailBody.tsx";
+import { SnoozeMenu } from "./SnoozeMenu.tsx";
 
 function Toolbar(props: { readonly actions: MessageActions; readonly onAsk: () => void }) {
   const { actions } = props;
@@ -64,6 +65,7 @@ function Toolbar(props: { readonly actions: MessageActions; readonly onAsk: () =
       >
         <Trash2 className="size-4" />
       </IconButton>
+      <SnoozeMenu actions={actions} />
       <IconButton
         aria-label={current?.flags.flagged ? "Unflag (s)" : "Flag (s)"}
         title={current?.flags.flagged ? "Unflag (s)" : "Flag (s)"}

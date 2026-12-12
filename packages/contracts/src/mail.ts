@@ -121,6 +121,7 @@ export type MessageDetail = typeof MessageDetail.Type;
 export const MessageListScope = Schema.Union([
   Schema.TaggedStruct("mailbox", { mailboxId: MailboxId }),
   Schema.TaggedStruct("allInboxes", {}),
+  Schema.TaggedStruct("snoozed", {}),
 ]);
 export type MessageListScope = typeof MessageListScope.Type;
 

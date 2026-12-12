@@ -116,4 +116,15 @@ export const migrations = {
       )
     `;
   }),
+  "0005_snooze": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE message_snoozes (
+        message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        until TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    `;
+    yield* sql`CREATE INDEX message_snoozes_until ON message_snoozes (until)`;
+  }),
 };

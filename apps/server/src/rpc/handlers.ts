@@ -9,6 +9,7 @@ import { MailAccounts } from "../mail/MailAccounts.ts";
 import { MailActions } from "../mail/MailActions.ts";
 import { MailComposer } from "../mail/MailComposer.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
+import { MailSnooze } from "../mail/MailSnooze.ts";
 import { MailStore, sortMailboxes } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
 
@@ -21,6 +22,7 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
     const events = yield* MailEvents;
     const composer = yield* MailComposer;
     const actions = yield* MailActions;
+    const snoozes = yield* MailSnooze;
     const threads = yield* AgentThreads;
     const agentEvents = yield* AgentEvents;
     const usage = yield* AgentUsage;
@@ -61,9 +63,11 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
               ? yield* store
                   .getMailbox(scope.mailboxId)
                   .pipe(Effect.map((m) => (m._tag === "Some" ? m.value.total : 0)))
-              : (yield* store.listMailboxes())
-                  .filter((mailbox) => mailbox.role === "inbox")
-                  .reduce((sum, mailbox) => sum + mailbox.total, 0);
+              : scope._tag === "allInboxes"
+                ? (yield* store.listMailboxes())
+                    .filter((mailbox) => mailbox.role === "inbox")
+                    .reduce((sum, mailbox) => sum + mailbox.total, 0)
+                : localCount;
           return {
             messages: messages.slice(0, limit).map((message) => message.summary),
             hasMoreLocal: messages.length > limit,
@@ -75,6 +79,9 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
       "messages.setFlags": ({ messageIds, flags }) => actions.setFlags(messageIds, flags),
       "messages.move": ({ messageIds, target }) => actions.move(messageIds, target),
       "messages.delete": ({ messageIds }) => actions.delete(messageIds),
+      "messages.snooze": ({ messageIds, until }) => snoozes.snooze(messageIds, until),
+      "messages.unsnooze": ({ messageIds }) => snoozes.unsnooze(messageIds),
+      "snooze.list": () => snoozes.list,
       "mail.send": ({ draft }) => composer.send(draft),
       "mail.events": () => events.stream,
       "triage.list": () => triage.list,

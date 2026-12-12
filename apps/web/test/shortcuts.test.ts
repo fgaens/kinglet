@@ -5,6 +5,10 @@ import type { MessageActions } from "../src/hooks/useMessageActions.ts";
 const actions = () =>
   ({
     current: null,
+    snoozedUntil: null,
+    snooze: vi.fn(),
+    unsnooze: vi.fn(),
+    openSnooze: vi.fn(),
     next: vi.fn(),
     previous: vi.fn(),
     archive: vi.fn(),
@@ -31,7 +35,9 @@ describe("shortcutFor", () => {
     shortcutFor(press("e"), a)?.();
     shortcutFor(press("#"), a)?.();
     shortcutFor(press("a"), a)?.();
+    shortcutFor(press("b"), a)?.();
     expect(a.archive).toHaveBeenCalledOnce();
+    expect(a.openSnooze).toHaveBeenCalledOnce();
     expect(a.trash).toHaveBeenCalledOnce();
     expect(a.reply).toHaveBeenCalledWith("replyAll");
     expect(shortcutFor(press("x"), a)).toBeNull();

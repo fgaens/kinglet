@@ -5,6 +5,7 @@ import { MailActions } from "./MailActions.ts";
 import { MailComposer } from "./MailComposer.ts";
 import { MailEvents } from "./MailEvents.ts";
 import { MailProviders } from "./MailProviders.ts";
+import { MailSnooze } from "./MailSnooze.ts";
 import { MailStore } from "./MailStore.ts";
 import { MailSync } from "./MailSync.ts";
 
@@ -12,10 +13,8 @@ export const MailCore = MailSync.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(MailStore.layer, MailEvents.layer)),
 );
 
-export const MailFeatures = Layer.mergeAll(
-  MailAccounts.layer,
-  MailComposer.layer,
-  MailActions.layer,
+export const MailFeatures = MailSnooze.layer.pipe(
+  Layer.provideMerge(Layer.mergeAll(MailAccounts.layer, MailComposer.layer, MailActions.layer)),
 );
 
 export const MailLive = MailFeatures.pipe(

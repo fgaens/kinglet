@@ -427,14 +427,25 @@ const make = Effect.gen(function* () {
       yield* sql`UPDATE messages SET ${sql.update(updates)} WHERE id = ${messageId}`;
     }).pipe(orDie);
 
-  const scopeFilter = (scope: MessageListScope) =>
-    scope._tag === "mailbox"
-      ? sql`m.mailbox_id = ${scope.mailboxId}`
-      : sql`m.mailbox_id IN (SELECT id FROM mailboxes WHERE role = 'inbox')`;
+  const scopeFilter = (scope: MessageListScope) => {
+    switch (scope._tag) {
+      case "mailbox":
+        return sql`m.mailbox_id = ${scope.mailboxId}`;
+      case "allInboxes":
+        return sql`m.mailbox_id IN (SELECT id FROM mailboxes WHERE role = 'inbox')`;
+      case "snoozed":
+        return sql`m.id IN (SELECT message_id FROM message_snoozes)`;
+    }
+  };
+
+  const visibleFilter = (scope: MessageListScope) =>
+    scope._tag === "snoozed"
+      ? scopeFilter(scope)
+      : sql`${scopeFilter(scope)} AND m.id NOT IN (SELECT message_id FROM message_snoozes)`;
 
   const listMessages = (scope: MessageListScope, limit: number) =>
     sql<MessageRow>`
-      SELECT m.* FROM messages m WHERE ${scopeFilter(scope)} ORDER BY m.date DESC, m.uid DESC LIMIT ${limit}
+      SELECT m.* FROM messages m WHERE ${visibleFilter(scope)} ORDER BY m.date DESC, m.uid DESC LIMIT ${limit}
     `.pipe(
       Effect.map((rows) => rows.map(toMessage)),
       orDie,
@@ -598,6 +609,56 @@ const make = Effect.gen(function* () {
     orDie,
   );
 
+  const snooze = (ids: ReadonlyArray<MessageId>, until: IsoDateTime, now: IsoDateTime) =>
+    sql
+      .withTransaction(
+        Effect.forEach(
+          ids,
+          (id) => sql`
+            INSERT INTO message_snoozes (message_id, until, created_at)
+            SELECT ${id}, ${until}, ${now} WHERE EXISTS (SELECT 1 FROM messages WHERE id = ${id})
+            ON CONFLICT (message_id) DO UPDATE SET until = excluded.until
+          `,
+          { discard: true },
+        ),
+      )
+      .pipe(orDie);
+
+  const unsnooze = (ids: ReadonlyArray<MessageId>) =>
+    ids.length === 0
+      ? Effect.void
+      : sql`DELETE FROM message_snoozes WHERE ${sql.in("message_id", ids)}`.pipe(
+          Effect.asVoid,
+          orDie,
+        );
+
+  const listSnoozes = sql<{ readonly message_id: string; readonly until: string }>`
+    SELECT message_id, until FROM message_snoozes ORDER BY until
+  `.pipe(
+    Effect.map((rows) =>
+      rows.map((row) => ({
+        messageId: row.message_id as MessageId,
+        until: row.until as IsoDateTime,
+      })),
+    ),
+    orDie,
+  );
+
+  const takeDueSnoozes = (now: IsoDateTime) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<{ readonly message_id: string }>`
+            SELECT message_id FROM message_snoozes WHERE until <= ${now}
+          `;
+          const ids = rows.map((row) => row.message_id as MessageId);
+          if (ids.length > 0)
+            yield* sql`DELETE FROM message_snoozes WHERE ${sql.in("message_id", ids)}`;
+          return ids;
+        }),
+      )
+      .pipe(orDie);
+
   const findMailboxByRole = (accountId: AccountId, role: MailboxRole) =>
     listMailboxes(accountId).pipe(
       Effect.map((mailboxes) =>
@@ -649,6 +710,10 @@ const make = Effect.gen(function* () {
     getMessages,
     deleteMessages,
     findMailboxByRole,
+    snooze,
+    unsnooze,
+    listSnoozes,
+    takeDueSnoozes,
     untriagedInbox,
     countUntriagedInbox,
     saveTriage,
