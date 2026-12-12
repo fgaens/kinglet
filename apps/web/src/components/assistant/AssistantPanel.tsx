@@ -7,11 +7,18 @@ import type {
   ProviderStatus,
   QuestionAnswers,
   RuntimeMode,
+  ThreadDetail,
   ThreadId,
   ThreadItem,
   ThreadUsage,
 } from "@nai/contracts";
-import { formatCost, formatTokens, toolLabel } from "@nai/contracts";
+import {
+  exportFileName,
+  formatCost,
+  formatTokens,
+  threadToMarkdown,
+  toolLabel,
+} from "@nai/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -19,6 +26,8 @@ import {
   Check,
   ChevronRight,
   CircleAlert,
+  Copy,
+  Download,
   ListPlus,
   MessageCircleQuestion,
   Plus,
@@ -38,7 +47,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { messageDetailAtom, selectedMessageIdAtom } from "../../state/mail.ts";
+import { messageDetailAtom, noticeAtom, selectedMessageIdAtom } from "../../state/mail.ts";
 import {
   createThreadAtom,
   deleteThreadAtom,
@@ -520,8 +529,30 @@ function QueuedList(props: {
   );
 }
 
+const downloadMarkdown = (detail: ThreadDetail) => {
+  const url = URL.createObjectURL(
+    new Blob([threadToMarkdown(detail)], { type: "text/markdown;charset=utf-8" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = exportFileName(detail.thread.title);
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1_000);
+};
+
 function ThreadView(props: { readonly threadId: ThreadId; readonly onBack: () => void }) {
   const result = useAtomValue(threadDetailAtom(props.threadId));
+  const setNotice = useAtomSet(noticeAtom);
+  const copyMarkdown = async (detail: ThreadDetail) => {
+    const copied = await navigator.clipboard.writeText(threadToMarkdown(detail)).then(
+      () => true,
+      () => false,
+    );
+    setNotice({
+      id: Date.now(),
+      text: copied ? "Copied as Markdown" : "Could not copy to the clipboard",
+    });
+  };
   const detail = AsyncResult.getOrElse(result, () => null);
   const send = useAtomSet(sendToThreadAtom, { mode: "promiseExit" });
   const interrupt = useAtomSet(interruptThreadAtom, { mode: "promiseExit" });
@@ -561,6 +592,20 @@ function ThreadView(props: { readonly threadId: ThreadId; readonly onBack: () =>
         <span className="rounded bg-surface px-1.5 py-0.5 text-xs text-muted capitalize">
           {detail.thread.provider}
         </span>
+        <IconButton
+          aria-label="Copy as Markdown"
+          title="Copy as Markdown"
+          onClick={() => void copyMarkdown(detail)}
+        >
+          <Copy className="size-4" />
+        </IconButton>
+        <IconButton
+          aria-label="Download as Markdown"
+          title="Download as Markdown"
+          onClick={() => downloadMarkdown(detail)}
+        >
+          <Download className="size-4" />
+        </IconButton>
         <IconButton
           aria-label="Delete conversation"
           onClick={async () => {
