@@ -27,6 +27,7 @@ import { SuggestionChips } from "../assistant/SuggestionChips.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { HtmlBody, PlainTextBody } from "./EmailBody.tsx";
 import { SnoozeMenu } from "./SnoozeMenu.tsx";
+import { WorkItemLinks } from "./WorkItemLinks.tsx";
 
 function Toolbar(props: { readonly actions: MessageActions; readonly onAsk: () => void }) {
   const { actions } = props;
@@ -167,6 +168,7 @@ function MessageView(props: {
                 <p className="text-xs text-muted">Cc: {formatAddressList(detail.summary.cc)}</p>
               ) : null}
             </div>
+            <WorkItemLinks detail={detail} />
             <SuggestionChips messageId={props.messageId} />
             {detail.html !== null ? (
               <HtmlBody html={detail.html} />
