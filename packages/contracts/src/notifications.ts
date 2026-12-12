@@ -10,7 +10,7 @@ export const NewMailItem = Schema.Struct({
 });
 export type NewMailItem = typeof NewMailItem.Type;
 
-export const AttentionReason = Schema.Literals(["finished", "approval", "failed"]);
+export const AttentionReason = Schema.Literals(["finished", "approval", "question", "failed"]);
 export type AttentionReason = typeof AttentionReason.Type;
 
 export const AppNotification = Schema.Union([
@@ -50,6 +50,8 @@ const attentionBody = (
       return `${name} replied`;
     case "approval":
       return `${name} needs your approval`;
+    case "question":
+      return `${name} has a question`;
     case "failed":
       return notification.message === null
         ? `${name} failed`

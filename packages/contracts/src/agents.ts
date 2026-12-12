@@ -22,6 +22,7 @@ export const ThreadStatus = Schema.Union([
   Schema.TaggedStruct("idle", {}),
   Schema.TaggedStruct("running", {}),
   Schema.TaggedStruct("awaitingApproval", {}),
+  Schema.TaggedStruct("awaitingAnswer", {}),
   Schema.TaggedStruct("error", { message: Schema.String }),
 ]);
 export type ThreadStatus = typeof ThreadStatus.Type;
@@ -63,6 +64,30 @@ export type ToolCallStatus = typeof ToolCallStatus.Type;
 export const ApprovalStatus = Schema.Literals(["pending", "approved", "declined"]);
 export type ApprovalStatus = typeof ApprovalStatus.Type;
 
+export const QuestionOption = Schema.Struct({
+  label: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)),
+  description: Schema.String.check(Schema.isMaxLength(300)),
+});
+export type QuestionOption = typeof QuestionOption.Type;
+
+export const AgentQuestion = Schema.Struct({
+  question: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+  header: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(12)),
+  options: Schema.Array(QuestionOption).check(Schema.isMinLength(2), Schema.isMaxLength(4)),
+  multiSelect: Schema.Boolean,
+});
+export type AgentQuestion = typeof AgentQuestion.Type;
+
+export const QuestionStatus = Schema.Literals(["pending", "answered", "skipped"]);
+export type QuestionStatus = typeof QuestionStatus.Type;
+
+export const QuestionAnswers = Schema.Array(
+  Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2_000))).check(
+    Schema.isMinLength(1),
+  ),
+);
+export type QuestionAnswers = typeof QuestionAnswers.Type;
+
 export const ThreadItem = Schema.Union([
   Schema.TaggedStruct("UserMessage", {
     id: ThreadItemId,
@@ -88,6 +113,13 @@ export const ThreadItem = Schema.Union([
     toolName: Schema.String,
     detail: Schema.String,
     status: ApprovalStatus,
+    createdAt: IsoDateTime,
+  }),
+  Schema.TaggedStruct("Question", {
+    id: ThreadItemId,
+    questions: Schema.Array(AgentQuestion),
+    status: QuestionStatus,
+    answers: Schema.NullOr(QuestionAnswers),
     createdAt: IsoDateTime,
   }),
   Schema.TaggedStruct("Notice", {
@@ -142,6 +174,7 @@ const MAIL_TOOL_LABELS: Readonly<Record<string, string>> = {
   move_messages: "Move messages",
   delete_messages: "Delete messages",
   send_email: "Send email",
+  ask_user: "Ask you",
 };
 
 export const toolLabel = (name: string) => {

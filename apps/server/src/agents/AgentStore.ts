@@ -175,7 +175,7 @@ const make = Effect.gen(function* () {
     const rows = yield* sql<ThreadRow>`SELECT * FROM threads`;
     for (const row of rows) {
       const status = decodeStatus(row.status_json);
-      if (status._tag === "running" || status._tag === "awaitingApproval") {
+      if (status._tag !== "idle" && status._tag !== "error") {
         yield* setStatus(row.id as ThreadId, { _tag: "idle" });
       }
     }
@@ -192,6 +192,8 @@ const make = Effect.gen(function* () {
         yield* putItem(row.thread_id as ThreadId, { ...item, streaming: false });
       } else if (item._tag === "Approval" && item.status === "pending") {
         yield* putItem(row.thread_id as ThreadId, { ...item, status: "declined" });
+      } else if (item._tag === "Question" && item.status === "pending") {
+        yield* putItem(row.thread_id as ThreadId, { ...item, status: "skipped" });
       } else if (item._tag === "ToolCall" && item.status === "running") {
         yield* putItem(row.thread_id as ThreadId, { ...item, status: "failed" });
       }

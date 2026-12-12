@@ -70,4 +70,5 @@ export const sendToThreadAtom = NaiClient.mutation("threads.send");
 export const interruptThreadAtom = NaiClient.mutation("threads.interrupt");
 export const retryThreadAtom = NaiClient.mutation("threads.retry");
 export const respondApprovalAtom = NaiClient.mutation("threads.respond");
+export const answerQuestionAtom = NaiClient.mutation("threads.answer");
 export const deleteThreadAtom = NaiClient.mutation("threads.delete");

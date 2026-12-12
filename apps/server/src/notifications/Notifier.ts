@@ -27,6 +27,8 @@ export const attentionReason = (
   switch (next.status._tag) {
     case "awaitingApproval":
       return before === "awaitingApproval" ? null : "approval";
+    case "awaitingAnswer":
+      return before === "awaitingAnswer" ? null : "question";
     case "error":
       return before === "error" ? null : "failed";
     case "idle":

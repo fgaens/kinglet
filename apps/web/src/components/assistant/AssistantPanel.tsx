@@ -1,9 +1,11 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type {
   AgentProviderKind,
+  AgentQuestion,
   AssistantThread,
   MessageId,
   ProviderStatus,
+  QuestionAnswers,
   RuntimeMode,
   ThreadId,
   ThreadItem,
@@ -17,6 +19,7 @@ import {
   Check,
   ChevronRight,
   CircleAlert,
+  MessageCircleQuestion,
   Plus,
   RotateCcw,
   Send,
@@ -40,6 +43,7 @@ import {
   deleteThreadAtom,
   interruptThreadAtom,
   providersAtom,
+  answerQuestionAtom,
   respondApprovalAtom,
   retryThreadAtom,
   selectedThreadIdAtom,
@@ -66,6 +70,8 @@ const statusLabel = (thread: AssistantThread) => {
       return "Working…";
     case "awaitingApproval":
       return "Needs approval";
+    case "awaitingAnswer":
+      return "Has a question";
     case "error":
       return "Error";
     case "idle":
@@ -96,7 +102,8 @@ function StatusDot(props: { readonly thread: AssistantThread }) {
   const color =
     props.thread.status._tag === "running"
       ? "bg-accent animate-pulse"
-      : props.thread.status._tag === "awaitingApproval"
+      : props.thread.status._tag === "awaitingApproval" ||
+          props.thread.status._tag === "awaitingAnswer"
         ? "bg-warning"
         : props.thread.status._tag === "error"
           ? "bg-danger"
@@ -240,6 +247,138 @@ function ApprovalCard(props: {
   );
 }
 
+const answersFor = (
+  questions: ReadonlyArray<AgentQuestion>,
+  selected: ReadonlyArray<ReadonlyArray<string>>,
+  other: ReadonlyArray<string>,
+) =>
+  questions.map((question, index) => {
+    const typed = (other[index] ?? "").trim();
+    const picked = selected[index] ?? [];
+    if (!question.multiSelect) return typed === "" ? picked.slice(0, 1) : [typed];
+    return typed === "" ? [...picked] : [...picked, typed];
+  });
+
+function QuestionCard(props: {
+  readonly threadId: ThreadId;
+  readonly item: Extract<ThreadItem, { _tag: "Question" }>;
+  readonly onError: (message: string) => void;
+}) {
+  const answer = useAtomSet(answerQuestionAtom, { mode: "promiseExit" });
+  const { item } = props;
+  const [selected, setSelected] = useState<ReadonlyArray<ReadonlyArray<string>>>(() =>
+    item.questions.map(() => []),
+  );
+  const [other, setOther] = useState<ReadonlyArray<string>>(() => item.questions.map(() => ""));
+  const [busy, setBusy] = useState(false);
+  const pending = item.status === "pending";
+  const answers = answersFor(item.questions, selected, other);
+  const complete = answers.every((entry) => entry.length > 0);
+
+  const toggle = (index: number, label: string, multiSelect: boolean) => {
+    setSelected((current) =>
+      current.map((entry, position) => {
+        if (position !== index) return entry;
+        if (!multiSelect) return entry[0] === label ? [] : [label];
+        return entry.includes(label) ? entry.filter((value) => value !== label) : [...entry, label];
+      }),
+    );
+    if (!multiSelect)
+      setOther((current) => current.map((value, position) => (position === index ? "" : value)));
+  };
+
+  const type = (index: number, value: string, multiSelect: boolean) => {
+    setOther((current) => current.map((entry, position) => (position === index ? value : entry)));
+    if (!multiSelect && value !== "")
+      setSelected((current) => current.map((entry, position) => (position === index ? [] : entry)));
+  };
+
+  const submit = async (payload: QuestionAnswers | null) => {
+    setBusy(true);
+    const exit = await answer({
+      payload: { threadId: props.threadId, questionId: item.id, answers: payload },
+    });
+    setBusy(false);
+    if (Exit.isFailure(exit)) props.onError(failureText(exit.cause));
+  };
+
+  return (
+    <div
+      className={`rounded-lg border p-3 text-sm ${pending ? "border-accent bg-accent-soft/40" : "border-border"}`}
+    >
+      <div className="flex items-center gap-2 font-medium">
+        <MessageCircleQuestion className="size-4 text-accent" />
+        <span className="min-w-0 flex-1 truncate">
+          {item.questions.length === 1 ? "Question" : `${item.questions.length} questions`}
+        </span>
+        {pending ? null : (
+          <span className="text-xs text-muted">
+            {item.status === "skipped" ? "Skipped" : "Answered"}
+          </span>
+        )}
+      </div>
+      <div className="mt-2 flex flex-col gap-3">
+        {item.questions.map((question, index) => (
+          <fieldset key={question.question} className="flex flex-col gap-1.5" disabled={!pending}>
+            <legend className="mb-1.5 flex items-baseline gap-2">
+              <span className="rounded bg-surface px-1.5 py-0.5 text-xs text-muted">
+                {question.header}
+              </span>
+              <span>{question.question}</span>
+            </legend>
+            {pending ? (
+              <>
+                {question.options.map((option) => {
+                  const active = (selected[index] ?? []).includes(option.label);
+                  return (
+                    <button
+                      key={option.label}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggle(index, option.label, question.multiSelect)}
+                      className={`flex flex-col items-start rounded-md border px-2.5 py-1.5 text-left transition-colors ${active ? "border-accent bg-accent-soft" : "border-border hover:bg-surface"}`}
+                    >
+                      <span className="flex items-center gap-1.5 font-medium">
+                        {active ? <Check className="size-3.5 text-accent" /> : null}
+                        {option.label}
+                      </span>
+                      {option.description === "" ? null : (
+                        <span className="text-xs text-muted">{option.description}</span>
+                      )}
+                    </button>
+                  );
+                })}
+                <input
+                  aria-label={`Other answer to ${question.header}`}
+                  placeholder="Other…"
+                  value={other[index] ?? ""}
+                  onChange={(event) => type(index, event.target.value, question.multiSelect)}
+                  className="h-8 rounded-md border border-border bg-surface-raised px-2.5 text-sm outline-none focus:border-accent"
+                />
+                {question.multiSelect ? (
+                  <span className="text-xs text-muted">Pick one or more.</span>
+                ) : null}
+              </>
+            ) : (
+              <p className="text-muted">{item.answers?.[index]?.join(", ") ?? "No answer"}</p>
+            )}
+          </fieldset>
+        ))}
+      </div>
+      {pending ? (
+        <div className="mt-3 flex justify-end gap-2">
+          <Button disabled={busy} onClick={() => submit(null)}>
+            Skip
+          </Button>
+          <Button variant="primary" disabled={busy || !complete} onClick={() => submit(answers)}>
+            <Send className="size-3.5" /> Answer
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function Item(props: {
   readonly threadId: ThreadId;
   readonly item: ThreadItem;
@@ -266,6 +405,8 @@ function Item(props: {
       return <ToolCallRow item={item} />;
     case "Approval":
       return <ApprovalCard threadId={props.threadId} item={item} onError={props.onError} />;
+    case "Question":
+      return <QuestionCard threadId={props.threadId} item={item} onError={props.onError} />;
     case "Notice":
       return (
         <p className={`text-xs ${item.level === "error" ? "text-danger" : "text-muted"}`}>
@@ -334,7 +475,9 @@ function ThreadView(props: { readonly threadId: ThreadId; readonly onBack: () =>
     );
   }
   const running =
-    detail.thread.status._tag === "running" || detail.thread.status._tag === "awaitingApproval";
+    detail.thread.status._tag === "running" ||
+    detail.thread.status._tag === "awaitingApproval" ||
+    detail.thread.status._tag === "awaitingAnswer";
   return (
     <>
       <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border px-2">

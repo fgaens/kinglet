@@ -53,10 +53,15 @@ describe("notificationContent", () => {
       message: null,
     } as const;
     expect(
-      (["finished", "approval", "failed"] as const).map(
+      (["finished", "approval", "question", "failed"] as const).map(
         (reason) => notificationContent({ ...base, reason })[0]?.body,
       ),
-    ).toEqual(["Claude replied", "Claude needs your approval", "Claude failed"]);
+    ).toEqual([
+      "Claude replied",
+      "Claude needs your approval",
+      "Claude has a question",
+      "Claude failed",
+    ]);
     expect(
       notificationContent({
         ...base,

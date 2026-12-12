@@ -7,6 +7,7 @@ export const systemPrompt = [
   "Search before you read, and refer to messages by the ids the tools return.",
   "Changing or sending mail asks the user for approval; if they decline, do not retry.",
   "Only send an email when the user asked for it; otherwise give a draft as plain text.",
+  "When you need the user to choose between concrete options, ask with the ask_user tool instead of in prose.",
 ].join("\n");
 
 const people = (list: MessageDetail["summary"]["to"]) =>

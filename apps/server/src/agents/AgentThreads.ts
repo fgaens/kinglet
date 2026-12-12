@@ -1,12 +1,14 @@
 import {
   AgentError,
   type AgentProviderKind,
+  type AgentQuestion,
   type ApprovalDecision,
   type CreateThreadInput,
   type ThreadDetail,
   type ThreadId,
   type ThreadItem,
   type ThreadItemId,
+  type QuestionAnswers,
 } from "@nai/contracts";
 import { Cause, Context, Deferred, Effect, FiberMap, Layer, Option, Stream } from "effect";
 import * as NodeFs from "node:fs";
@@ -28,6 +30,12 @@ interface PendingApproval {
   readonly deferred: Deferred.Deferred<ApprovalDecision>;
 }
 
+interface PendingQuestion {
+  readonly threadId: ThreadId;
+  readonly item: Extract<ThreadItem, { _tag: "Question" }>;
+  readonly deferred: Deferred.Deferred<QuestionAnswers | null>;
+}
+
 const notFound = () => new AgentError({ reason: "notFound", message: "Thread not found" });
 
 const make = Effect.gen(function* () {
@@ -40,6 +48,7 @@ const make = Effect.gen(function* () {
   const usage = yield* AgentUsage;
   const running = yield* FiberMap.make<ThreadId>();
   const approvals = new Map<ThreadItemId, PendingApproval>();
+  const questions = new Map<ThreadItemId, PendingQuestion>();
   const streamingText = new Map<ThreadItemId, string>();
 
   const workspace = NodePath.join(config.homeDir, "agent-workspace");
@@ -94,11 +103,7 @@ const make = Effect.gen(function* () {
         Effect.ensuring(Effect.sync(() => approvals.delete(item.id))),
       );
       yield* put(threadId, { ...item, status: decision === "approve" ? "approved" : "declined" });
-      const current = yield* store.getThread(threadId);
-      if (Option.isSome(current) && current.value.thread.status._tag === "awaitingApproval") {
-        yield* store.setStatus(threadId, { _tag: "running" });
-        yield* events.publish({ _tag: "ThreadsChanged" });
-      }
+      yield* resumeRunning(threadId, "awaitingApproval");
       return decision;
     });
 
@@ -107,6 +112,43 @@ const make = Effect.gen(function* () {
       const stored = yield* requireThread(threadId);
       if (stored.thread.mode === "full-access") return "approve" as const;
       return yield* requestApproval(threadId)(request);
+    });
+
+  const resumeRunning = (threadId: ThreadId, waiting: "awaitingApproval" | "awaitingAnswer") =>
+    Effect.gen(function* () {
+      const current = yield* store.getThread(threadId);
+      if (Option.isSome(current) && current.value.thread.status._tag === waiting) {
+        yield* store.setStatus(threadId, { _tag: "running" });
+        yield* events.publish({ _tag: "ThreadsChanged" });
+      }
+    });
+
+  const ask = (threadId: ThreadId, asked: ReadonlyArray<AgentQuestion>) =>
+    Effect.gen(function* () {
+      yield* requireThread(threadId);
+      const item = {
+        _tag: "Question" as const,
+        id: newItemId(),
+        questions: asked,
+        status: "pending" as const,
+        answers: null,
+        createdAt: now(),
+      };
+      const deferred = yield* Deferred.make<QuestionAnswers | null>();
+      questions.set(item.id, { threadId, item, deferred });
+      yield* put(threadId, item);
+      yield* store.setStatus(threadId, { _tag: "awaitingAnswer" });
+      yield* events.publish({ _tag: "ThreadsChanged" });
+      const answers = yield* Deferred.await(deferred).pipe(
+        Effect.ensuring(Effect.sync(() => questions.delete(item.id))),
+      );
+      yield* put(threadId, {
+        ...item,
+        status: answers === null ? "skipped" : "answered",
+        answers,
+      });
+      yield* resumeRunning(threadId, "awaitingAnswer");
+      return answers;
     });
 
   const runTurn = (stored: StoredThread, prompt: string) =>
@@ -223,6 +265,11 @@ const make = Effect.gen(function* () {
             if (pending.threadId !== threadId) continue;
             yield* store.putItem(threadId, { ...pending.item, status: "declined" });
             yield* Deferred.succeed(pending.deferred, "decline");
+          }
+          for (const pending of questions.values()) {
+            if (pending.threadId !== threadId) continue;
+            yield* store.putItem(threadId, { ...pending.item, status: "skipped" });
+            yield* Deferred.succeed(pending.deferred, null);
           }
         });
 
@@ -425,6 +472,33 @@ const make = Effect.gen(function* () {
     yield* Deferred.succeed(pending.deferred, decision);
   });
 
+  const answer = Effect.fn("AgentThreads.answer")(function* (
+    threadId: ThreadId,
+    questionId: ThreadItemId,
+    answers: QuestionAnswers | null,
+  ) {
+    const pending = questions.get(questionId);
+    if (pending === undefined || pending.threadId !== threadId) {
+      return yield* new AgentError({
+        reason: "notFound",
+        message: "This question is no longer waiting",
+      });
+    }
+    if (answers !== null) {
+      const asked = pending.item.questions;
+      const valid =
+        answers.length === asked.length &&
+        answers.every((answer, index) => asked[index]?.multiSelect === true || answer.length === 1);
+      if (!valid) {
+        return yield* new AgentError({
+          reason: "provider",
+          message: "Answer every question once, or several times only where allowed",
+        });
+      }
+    }
+    yield* Deferred.succeed(pending.deferred, answers);
+  });
+
   const remove = Effect.fn("AgentThreads.delete")(function* (threadId: ThreadId) {
     yield* requireThread(threadId);
     yield* FiberMap.remove(running, threadId);
@@ -451,6 +525,8 @@ const make = Effect.gen(function* () {
     interrupt,
     respond,
     approve,
+    ask,
+    answer,
     delete: remove,
     get,
   };
