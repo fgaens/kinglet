@@ -144,6 +144,7 @@ export const MailEvent = Schema.Union([
     accountId: AccountId,
     mailboxIds: Schema.Array(MailboxId),
   }),
+  Schema.TaggedStruct("TriageChanged", {}),
 ]);
 export type MailEvent = typeof MailEvent.Type;
 

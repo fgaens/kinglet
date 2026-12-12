@@ -26,6 +26,7 @@ import {
   MessageListScope,
 } from "./mail.ts";
 import { ServerInfo } from "./server.ts";
+import { MessageTriage, TriageError, TriageRunInput, TriageRunResult } from "./triage.ts";
 
 export class NaiRpcs extends RpcGroup.make(
   Rpc.make("server.getInfo", { success: ServerInfo }),
@@ -57,6 +58,12 @@ export class NaiRpcs extends RpcGroup.make(
   Rpc.make("messages.delete", { payload: { messageIds: MessageIds }, error: MailError }),
   Rpc.make("mail.send", { payload: { draft: Draft }, success: SendResult, error: ComposeError }),
   Rpc.make("mail.events", { success: MailEvent, stream: true }),
+  Rpc.make("triage.list", { success: Schema.Array(MessageTriage) }),
+  Rpc.make("triage.run", {
+    payload: TriageRunInput,
+    success: TriageRunResult,
+    error: TriageError,
+  }),
   Rpc.make("agents.providers", { success: Schema.Array(ProviderStatus) }),
   Rpc.make("threads.list", { success: Schema.Array(AssistantThread) }),
   Rpc.make("threads.create", {

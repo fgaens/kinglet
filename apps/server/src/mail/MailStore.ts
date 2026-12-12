@@ -14,6 +14,7 @@ import {
   type MessageId,
   type MessageListScope,
   type MessageSummary,
+  type MessageTriage,
 } from "@nai/contracts";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
@@ -536,6 +537,67 @@ const make = Effect.gen(function* () {
       ? Effect.void
       : sql`DELETE FROM messages WHERE ${sql.in("id", ids)}`.pipe(Effect.asVoid, orDie);
 
+  const inboxFilter = sql`m.mailbox_id IN (SELECT id FROM mailboxes WHERE role = 'inbox')`;
+
+  const untriagedInbox = (limit: number) =>
+    sql<MessageRow>`
+      SELECT m.* FROM messages m LEFT JOIN message_triage t ON t.message_id = m.id
+      WHERE ${inboxFilter} AND t.message_id IS NULL
+      ORDER BY m.date DESC, m.uid DESC LIMIT ${limit}
+    `.pipe(
+      Effect.map((rows) => rows.map(toMessage)),
+      orDie,
+    );
+
+  const countUntriagedInbox = sql<{ readonly n: number }>`
+    SELECT count(*) AS n FROM messages m LEFT JOIN message_triage t ON t.message_id = m.id
+    WHERE ${inboxFilter} AND t.message_id IS NULL
+  `.pipe(
+    Effect.map((rows) => rows[0]?.n ?? 0),
+    orDie,
+  );
+
+  const saveTriage = (entries: ReadonlyArray<MessageTriage>) =>
+    sql
+      .withTransaction(
+        Effect.forEach(
+          entries,
+          (entry) => sql`
+            INSERT INTO message_triage (message_id, category, reason, provider, triaged_at)
+            SELECT ${entry.messageId}, ${entry.category}, ${entry.reason}, ${entry.provider}, ${entry.triagedAt}
+            WHERE EXISTS (SELECT 1 FROM messages WHERE id = ${entry.messageId})
+            ON CONFLICT (message_id) DO UPDATE SET
+              category = excluded.category,
+              reason = excluded.reason,
+              provider = excluded.provider,
+              triaged_at = excluded.triaged_at
+          `,
+          { discard: true },
+        ),
+      )
+      .pipe(orDie);
+
+  const listTriage = sql<{
+    readonly message_id: string;
+    readonly category: string;
+    readonly reason: string;
+    readonly provider: string;
+    readonly triaged_at: string;
+  }>`
+    SELECT t.* FROM message_triage t JOIN messages m ON m.id = t.message_id WHERE ${inboxFilter}
+  `.pipe(
+    Effect.map((rows) =>
+      rows.map((row): MessageTriage => ({
+        messageId: row.message_id as MessageTriage["messageId"],
+        category: row.category as MessageTriage["category"],
+        reason: row.reason,
+        provider: row.provider as MessageTriage["provider"],
+        triagedAt: row.triaged_at as IsoDateTime,
+      })),
+    ),
+    orDie,
+  );
+
   const findMailboxByRole = (accountId: AccountId, role: MailboxRole) =>
     listMailboxes(accountId).pipe(
       Effect.map((mailboxes) =>
@@ -587,6 +649,10 @@ const make = Effect.gen(function* () {
     getMessages,
     deleteMessages,
     findMailboxByRole,
+    untriagedInbox,
+    countUntriagedInbox,
+    saveTriage,
+    listTriage,
     adjustCounts,
     getBody,
     saveBody,
