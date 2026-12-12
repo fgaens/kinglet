@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { MessageId } from "@nai/contracts";
+import type { MessageId } from "@kinglet/contracts";
 import { AsyncResult } from "effect/reactivity";
 import {
   Archive,

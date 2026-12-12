@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { AccountId, FollowUpId, IsoDateTime } from "@nai/contracts";
+import type { AccountId, FollowUpId, IsoDateTime } from "@kinglet/contracts";
 import { Effect, type Scope } from "effect";
 import { describe, expect } from "vitest";
 import { MailStore } from "../src/mail/MailStore.ts";

@@ -125,7 +125,7 @@ importers:
       '@effect/sql-sqlite-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)
-      '@nai/contracts':
+      '@kinglet/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
       effect:
@@ -162,7 +162,7 @@ importers:
       '@effect/platform-browser':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)
-      '@nai/contracts':
+      '@kinglet/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
       dompurify:

@@ -1,4 +1,4 @@
-import type { AgentProviderKind } from "@nai/contracts";
+import type { AgentProviderKind } from "@kinglet/contracts";
 import { Effect, Stream } from "effect";
 import type {
   AgentProviderAdapter,

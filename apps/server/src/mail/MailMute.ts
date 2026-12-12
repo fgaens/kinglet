@@ -4,7 +4,7 @@ import {
   type IsoDateTime,
   type MessageId,
   type MutedConversation,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Semaphore, Stream } from "effect";
 import * as NodeCrypto from "node:crypto";
 import { MailActions } from "./MailActions.ts";
@@ -113,7 +113,7 @@ const make = Effect.gen(function* () {
 });
 
 export class MailMute extends Context.Service<MailMute, Effect.Success<typeof make>>()(
-  "nai/mail/MailMute",
+  "kinglet/mail/MailMute",
 ) {
   static readonly layer = Layer.effect(MailMute, make);
 }

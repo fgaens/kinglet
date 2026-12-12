@@ -1,4 +1,4 @@
-import { clampPercent, type IsoDateTime, type UsageWindow } from "@nai/contracts";
+import { clampPercent, type IsoDateTime, type UsageWindow } from "@kinglet/contracts";
 import type { UsageProbe } from "../AgentProvider.ts";
 
 const SESSION_MINS = 5 * 60;

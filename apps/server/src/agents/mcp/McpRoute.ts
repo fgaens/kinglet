@@ -41,7 +41,7 @@ export const McpRoute = Layer.unwrap(
       name: MCP_SERVER_NAME,
       version: config.version,
       instructions:
-        "Tools for the user's mailbox in nai. Search before reading, and refer to messages by their id.",
+        "Tools for the user's mailbox in Kinglet. Search before reading, and refer to messages by their id.",
       path: MCP_PATH,
       protocols: [
         McpProtocol.v2025_03_26,

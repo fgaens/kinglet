@@ -16,13 +16,14 @@ import { RpcHandlersLive } from "../../src/rpc/handlers.ts";
 import { SecretStore } from "../../src/secrets/SecretStore.ts";
 import type { FakeMailServer } from "./FakeMailServer.ts";
 
-export const makeTempHome = () => NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "nai-test-"));
+export const makeTempHome = () =>
+  NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-test-"));
 
 export const testConfig = (home: string, webDistDir: Option.Option<string> = Option.none()) =>
   Layer.succeed(
     ServerConfig,
     ServerConfig.make({
-      naiHome: Option.some(home),
+      kingletHome: Option.some(home),
       host: "127.0.0.1",
       port: 0,
       webDistDir,
@@ -60,7 +61,7 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
     Layer.provideMerge(MailFeatures),
     Layer.provideMerge(MailCore),
     Layer.provideMerge(Layer.mergeAll(SecretStore.layer, providers)),
-    Layer.provideMerge(makeSqlLayer(NodePath.join(home, "userdata", "nai.sqlite"))),
+    Layer.provideMerge(makeSqlLayer(NodePath.join(home, "userdata", "kinglet.sqlite"))),
     Layer.provideMerge(testConfig(home, Option.fromNullishOr(options.webDistDir))),
     Layer.provideMerge(NodeServices.layer),
   );

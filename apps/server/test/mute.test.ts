@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { ConversationId } from "@nai/contracts";
+import type { ConversationId } from "@kinglet/contracts";
 import { Effect } from "effect";
 import { describe, expect } from "vitest";
 import { FakeMailServer } from "./support/FakeMailServer.ts";

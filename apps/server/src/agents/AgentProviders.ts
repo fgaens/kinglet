@@ -1,4 +1,4 @@
-import type { AgentProviderKind } from "@nai/contracts";
+import type { AgentProviderKind } from "@kinglet/contracts";
 import { Context, Layer } from "effect";
 import type { AgentProviderAdapter } from "./AgentProvider.ts";
 import { ClaudeAdapter } from "./claude/ClaudeAdapter.ts";
@@ -10,7 +10,7 @@ export class AgentProviders extends Context.Service<
     readonly all: ReadonlyArray<AgentProviderAdapter>;
     readonly forKind: (kind: AgentProviderKind) => AgentProviderAdapter;
   }
->()("nai/agents/AgentProviders") {
+>()("kinglet/agents/AgentProviders") {
   static readonly fromAdapters = (adapters: ReadonlyArray<AgentProviderAdapter>) =>
     Layer.succeed(
       AgentProviders,

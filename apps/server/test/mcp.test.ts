@@ -1,6 +1,6 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import type { RuntimeMode, ThreadId } from "@nai/contracts";
+import type { RuntimeMode, ThreadId } from "@kinglet/contracts";
 import { Context, Effect, Fiber, Layer, type Scope, Stream } from "effect";
 import { McpClient, McpProtocol } from "effect/ai";
 import { FetchHttpClient, HttpRouter } from "effect/http";
@@ -70,7 +70,7 @@ const withMcp = <A, E>(body: (harness: Harness) => Effect.Effect<A, E, Scope.Sco
 const connect = (endpoint: Pick<McpEndpoint, "url" | "headers">) =>
   Layer.build(
     McpClient.layerHttp({
-      name: "nai-test",
+      name: "kinglet-test",
       version: "1.0.0",
       url: endpoint.url,
       protocol: McpProtocol.v2025_06_18,
@@ -117,7 +117,7 @@ describe("mail MCP tools", () => {
     withMcp(({ client, start }) =>
       Effect.gen(function* () {
         const { endpoint } = yield* start("approval-required");
-        expect(endpoint.name).toBe("nai");
+        expect(endpoint.name).toBe("kinglet");
         const mcp = yield* connect(endpoint);
         const names = (yield* mcp.listTools()).map((tool) => tool.name);
         expect(names).toEqual(

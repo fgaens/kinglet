@@ -1,5 +1,5 @@
 import { useAtom } from "@effect/atom-react";
-import { snoozeOptions } from "@nai/contracts";
+import { snoozeOptions } from "@kinglet/contracts";
 import { AlarmClockOff, Clock } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { MessageActions } from "../../hooks/useMessageActions.ts";

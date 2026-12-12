@@ -1,4 +1,4 @@
-import type { MailboxRole, MessageFlags } from "@nai/contracts";
+import type { MailboxRole, MessageFlags } from "@kinglet/contracts";
 import { Effect, PubSub, Redacted, Stream } from "effect";
 import {
   MailProviderError,

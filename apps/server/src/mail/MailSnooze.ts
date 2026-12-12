@@ -4,7 +4,7 @@ import {
   type IsoDateTime,
   type MailboxId,
   type MessageId,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Context, Effect, Layer, Schedule } from "effect";
 import { MailActions } from "./MailActions.ts";
 import { MailEvents } from "./MailEvents.ts";
@@ -81,7 +81,7 @@ const make = Effect.gen(function* () {
 });
 
 export class MailSnooze extends Context.Service<MailSnooze, Effect.Success<typeof make>>()(
-  "nai/mail/MailSnooze",
+  "kinglet/mail/MailSnooze",
 ) {
   static readonly layer = Layer.effect(MailSnooze, make);
 }

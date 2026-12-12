@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { Account, AccountId } from "@nai/contracts";
+import type { Account, AccountId } from "@kinglet/contracts";
 import { Effect } from "effect";
 import { describe, expect } from "vitest";
 import { MailProviderError } from "../src/mail/MailProvider.ts";

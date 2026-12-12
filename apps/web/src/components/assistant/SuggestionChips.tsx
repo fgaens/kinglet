@@ -4,7 +4,7 @@ import {
   type MessageId,
   type RuntimeMode,
   type AgentProviderKind,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { Sparkles } from "lucide-react";
 import { useState } from "react";

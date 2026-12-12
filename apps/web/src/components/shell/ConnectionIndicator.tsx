@@ -1,5 +1,5 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { connectionStateAtom, NaiClient, type ConnectionState } from "../../rpc/client.ts";
+import { connectionStateAtom, KingletClient, type ConnectionState } from "../../rpc/client.ts";
 
 const labels: Record<ConnectionState, string> = {
   connecting: "Connecting",
@@ -14,7 +14,7 @@ const dotClass: Record<ConnectionState, string> = {
 };
 
 export function ConnectionIndicator() {
-  useAtomMount(NaiClient.runtime);
+  useAtomMount(KingletClient.runtime);
   const state = useAtomValue(connectionStateAtom);
   return (
     <div className="flex items-center gap-2 text-xs text-muted" role="status" aria-live="polite">

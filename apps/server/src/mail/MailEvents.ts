@@ -1,4 +1,4 @@
-import type { MailEvent } from "@nai/contracts";
+import type { MailEvent } from "@kinglet/contracts";
 import { Context, Effect, Layer, PubSub, Stream } from "effect";
 
 export class MailEvents extends Context.Service<
@@ -7,7 +7,7 @@ export class MailEvents extends Context.Service<
     readonly publish: (event: MailEvent) => Effect.Effect<void>;
     readonly stream: Stream.Stream<MailEvent>;
   }
->()("nai/mail/MailEvents") {
+>()("kinglet/mail/MailEvents") {
   static readonly layer = Layer.effect(
     MailEvents,
     Effect.gen(function* () {

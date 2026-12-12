@@ -7,7 +7,7 @@ import {
   type FollowUpId,
   type IsoDateTime,
   type SendResult,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Context, Effect, Layer, Option } from "effect";
 import * as NodeCrypto from "node:crypto";
 import { buildMime } from "./compose/buildMime.ts";
@@ -151,7 +151,7 @@ const make = Effect.gen(function* () {
 });
 
 export class MailComposer extends Context.Service<MailComposer, Effect.Success<typeof make>>()(
-  "nai/mail/MailComposer",
+  "kinglet/mail/MailComposer",
 ) {
   static readonly layer = Layer.effect(MailComposer, make);
 }

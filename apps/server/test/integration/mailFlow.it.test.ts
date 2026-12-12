@@ -1,4 +1,4 @@
-import { NaiRpcs, type MessageListScope } from "@nai/contracts";
+import { KingletRpcs, type MessageListScope } from "@kinglet/contracts";
 import { Effect, Layer, ManagedRuntime, Schedule } from "effect";
 import { RpcTest } from "effect/rpc";
 import { ImapFlow } from "imapflow";
@@ -48,7 +48,7 @@ describe.skipIf(!integrationEnabled)("mail flow against GreenMail", () => {
   it("adds an account, reads mail, and receives new mail over IDLE", async () => {
     await append("Welcome");
     const program = Effect.gen(function* () {
-      const client = yield* RpcTest.makeClient(NaiRpcs);
+      const client = yield* RpcTest.makeClient(KingletRpcs);
       yield* client["accounts.addImap"]({
         preset: "custom",
         email: "bob@example.com",

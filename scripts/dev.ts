@@ -2,7 +2,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 import * as NodePath from "node:path";
 
 const root = NodePath.resolve(import.meta.dirname, "..");
-const env = { ...process.env, NAI_HOME: process.env.NAI_HOME ?? NodePath.join(root, ".nai-dev") };
+const env = {
+  ...process.env,
+  KINGLET_HOME: process.env.KINGLET_HOME ?? NodePath.join(root, ".kinglet-dev"),
+};
 
 const run = (name: string, color: number, cwd: string, args: ReadonlyArray<string>) => {
   const child = spawn("pnpm", args, {

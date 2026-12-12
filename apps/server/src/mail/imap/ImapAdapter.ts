@@ -76,7 +76,7 @@ export const clientOptions = (target: ConnectTarget): ImapFlowOptions => {
     doSTARTTLS: imap.security === "starttls" ? true : imap.security === "none" ? false : undefined,
     auth: { user: username, pass: Redacted.value(target.credentials.password) },
     logger: false,
-    clientInfo: { name: "nai" },
+    clientInfo: { name: "kinglet" },
     connectionTimeout: 20_000,
     greetingTimeout: 15_000,
     socketTimeout: 5 * 60_000,

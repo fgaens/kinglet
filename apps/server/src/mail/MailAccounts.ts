@@ -1,4 +1,4 @@
-import { AccountError, type AccountId, type AddImapAccountInput } from "@nai/contracts";
+import { AccountError, type AccountId, type AddImapAccountInput } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Redacted } from "effect";
 import { SecretStore } from "../secrets/SecretStore.ts";
 import { MailEvents } from "./MailEvents.ts";
@@ -86,7 +86,7 @@ const make = Effect.gen(function* () {
 });
 
 export class MailAccounts extends Context.Service<MailAccounts, Effect.Success<typeof make>>()(
-  "nai/mail/MailAccounts",
+  "kinglet/mail/MailAccounts",
 ) {
   static readonly layer = Layer.effect(MailAccounts, make);
 }

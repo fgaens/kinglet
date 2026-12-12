@@ -1,9 +1,9 @@
-import type { AppNotification } from "@nai/contracts";
+import type { AppNotification } from "@kinglet/contracts";
 import { Effect, Stream } from "effect";
 import { Atom } from "effect/reactivity";
-import { NaiClient } from "../rpc/client.ts";
+import { KingletClient } from "../rpc/client.ts";
 
-const STORAGE_KEY = "nai.notifications";
+const STORAGE_KEY = "kinglet.notifications";
 
 export const notificationsSupported = typeof window !== "undefined" && "Notification" in window;
 
@@ -28,10 +28,10 @@ export const onAppNotification = (listener: Listener) => {
   };
 };
 
-export const notificationEventsAtom = NaiClient.runtime
+export const notificationEventsAtom = KingletClient.runtime
   .atom(
     Effect.gen(function* () {
-      const client = yield* NaiClient;
+      const client = yield* KingletClient;
       yield* client("notifications.events", undefined).pipe(
         Stream.runForEach((notification) =>
           Effect.sync(() => {

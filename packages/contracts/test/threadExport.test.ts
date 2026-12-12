@@ -12,7 +12,7 @@ const items: ReadonlyArray<ThreadItem> = [
   {
     _tag: "ToolCall",
     id: id("2"),
-    name: "mcp__nai__search_messages",
+    name: "mcp__kinglet__search_messages",
     input: '{"query":"lunch"}',
     status: "completed",
     output: '{"messages":[{"subject":"Lunch on Thursday?"}]}',
@@ -21,7 +21,7 @@ const items: ReadonlyArray<ThreadItem> = [
   {
     _tag: "ToolCall",
     id: id("3"),
-    name: "mcp__nai__ask_user",
+    name: "mcp__kinglet__ask_user",
     input: "{}",
     status: "completed",
     output: null,
@@ -55,7 +55,7 @@ const items: ReadonlyArray<ThreadItem> = [
   {
     _tag: "Approval",
     id: id("6"),
-    toolName: "mcp__nai__send_email",
+    toolName: "mcp__kinglet__send_email",
     detail: "To: linus@example.com",
     status: "declined",
     createdAt: at,
@@ -148,7 +148,7 @@ describe("threadToMarkdown headings", () => {
         {
           _tag: "ToolCall",
           id: id("3"),
-          name: "mcp__nai__search_messages",
+          name: "mcp__kinglet__search_messages",
           input: "{}",
           status: "completed",
           output: null,

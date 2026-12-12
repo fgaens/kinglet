@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { IsoDateTime, MessageListScope } from "@nai/contracts";
+import type { IsoDateTime, MessageListScope } from "@kinglet/contracts";
 import { Effect, type Scope } from "effect";
 import { describe, expect } from "vitest";
 import { MailSnooze } from "../src/mail/MailSnooze.ts";

@@ -34,7 +34,7 @@ const runTurn = async (text) => {
     item: {
       type: "mcpToolCall",
       id: "tool_1",
-      server: "nai",
+      server: "kinglet",
       tool: "list_messages",
       arguments: { limit: 1 },
       status: "inProgress",
@@ -44,7 +44,7 @@ const runTurn = async (text) => {
     item: {
       type: "mcpToolCall",
       id: "tool_1",
-      server: "nai",
+      server: "kinglet",
       tool: "list_messages",
       arguments: { limit: 1 },
       status: "completed",

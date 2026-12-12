@@ -31,7 +31,7 @@ export function AppShell(props: {
       >
         <div className="flex h-12 items-center gap-2 px-4">
           <img src="/icon.svg" alt="" className="size-6" />
-          <span className="font-semibold tracking-tight">nai</span>
+          <span className="font-semibold tracking-tight">Kinglet</span>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">{props.sidebar(setActive)}</div>
         <div className="flex items-center justify-between border-t border-border px-4 py-1.5">

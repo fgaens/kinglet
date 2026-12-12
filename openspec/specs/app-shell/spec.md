@@ -1,7 +1,7 @@
 # app-shell Specification
 
 ## Purpose
-Defines the frame of the nai web client: the mail layout every screen lives in and how the client
+Defines the frame of the Kinglet web client: the mail layout every screen lives in and how the client
 shows its connection to the server.
 
 ## Requirements

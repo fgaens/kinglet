@@ -1,5 +1,5 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import { FOLLOW_UP_CHOICES, parseAddressList, type ComposeError } from "@nai/contracts";
+import { FOLLOW_UP_CHOICES, parseAddressList, type ComposeError } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Send } from "lucide-react";

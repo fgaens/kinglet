@@ -35,7 +35,7 @@ import { ServerInfo } from "./server.ts";
 import { Snooze } from "./snooze.ts";
 import { MessageTriage, TriageError, TriageRunInput, TriageRunResult } from "./triage.ts";
 
-export class NaiRpcs extends RpcGroup.make(
+export class KingletRpcs extends RpcGroup.make(
   Rpc.make("server.getInfo", { success: ServerInfo }),
   Rpc.make("accounts.list", { success: Schema.Array(Account) }),
   Rpc.make("accounts.addImap", {

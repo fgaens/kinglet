@@ -1,5 +1,5 @@
 import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
-import { notificationContent, type NotificationTarget } from "@nai/contracts";
+import { notificationContent, type NotificationTarget } from "@kinglet/contracts";
 import { useEffect } from "react";
 import { assistantOpenAtom, selectedThreadIdAtom } from "../state/agents.ts";
 import { listViewAtom, selectedMessageIdAtom, selectedScopeAtom } from "../state/mail.ts";

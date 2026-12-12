@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import * as NodeNet from "node:net";
 import { ImapFlow } from "imapflow";
 
-export const integrationEnabled = process.env["NAI_IT"] === "1";
+export const integrationEnabled = process.env["KINGLET_IT"] === "1";
 
 export interface GreenMail {
   readonly imapPort: number;

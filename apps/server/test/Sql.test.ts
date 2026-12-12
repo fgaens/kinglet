@@ -15,8 +15,8 @@ const countMigrations = Effect.gen(function* () {
 
 it.effect("runs each migration once across restarts", () =>
   Effect.gen(function* () {
-    const dir = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "nai-sql-"));
-    const file = NodePath.join(dir, "nai.sqlite");
+    const dir = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-sql-"));
+    const file = NodePath.join(dir, "kinglet.sqlite");
     const first = yield* countMigrations.pipe(Effect.provide(makeSqlLayer(file)));
     const second = yield* countMigrations.pipe(Effect.provide(makeSqlLayer(file)));
     expect(first).toBeGreaterThan(0);

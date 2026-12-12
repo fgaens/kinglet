@@ -4,7 +4,7 @@ import type {
   ImapAccountConfig,
   MailboxRole,
   MessageFlags,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Data, type Effect, type Redacted, type Scope, type Stream } from "effect";
 
 export class MailProviderError extends Data.TaggedError("MailProviderError")<{

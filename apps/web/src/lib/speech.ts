@@ -1,5 +1,5 @@
 import { useAtom } from "@effect/atom-react";
-import { speechChunks } from "@nai/contracts";
+import { speechChunks } from "@kinglet/contracts";
 import { Atom } from "effect/reactivity";
 import { useCallback } from "react";
 

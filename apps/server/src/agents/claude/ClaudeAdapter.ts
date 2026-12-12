@@ -6,7 +6,7 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { ProviderStatus } from "@nai/contracts";
+import type { ProviderStatus } from "@kinglet/contracts";
 import { Effect, Stream } from "effect";
 import * as NodeOs from "node:os";
 import {
@@ -21,7 +21,7 @@ import { claudeEvents, type ClaudeStreamState } from "./claudeEvents.ts";
 import { claudeUsageProbe } from "./claudeUsage.ts";
 
 const label = "Claude";
-const executable = findExecutable("claude", process.env["NAI_CLAUDE_PATH"]);
+const executable = findExecutable("claude", process.env["KINGLET_CLAUDE_PATH"]);
 
 const status = cached(
   30_000,

@@ -9,7 +9,7 @@ import { SecretStore } from "../src/secrets/SecretStore.ts";
 it.effect("stores secrets in owner-only files", () =>
   Effect.gen(function* () {
     const dir = NodePath.join(
-      NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "nai-secrets-")),
+      NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-secrets-")),
       "secrets",
     );
     const store = yield* SecretStore.make(dir);
@@ -26,7 +26,7 @@ it.effect("stores secrets in owner-only files", () =>
 it.effect("rejects keys that could escape the directory", () =>
   Effect.gen(function* () {
     const store = yield* SecretStore.make(
-      NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "nai-secrets-")),
+      NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-secrets-")),
     );
     const exit = yield* store.get("../etc/passwd").pipe(Effect.exit);
     expect(exit._tag).toBe("Failure");

@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# nai
+# Kinglet
 
 An AI-native mail client. Bring your own agent subscription (Claude Code, Codex) and your own mail
 accounts (Gmail, Outlook, iCloud, any IMAP server).
@@ -9,7 +9,7 @@ accounts (Gmail, Outlook, iCloud, any IMAP server).
 
 ```sh
 pnpm install
-pnpm dev          # server on :4870 + web on :5173 (data in ./.nai-dev)
+pnpm dev          # server on :4870 + web on :5173 (data in ./.kinglet-dev)
 pnpm test
 pnpm typecheck
 pnpm lint

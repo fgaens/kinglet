@@ -4,7 +4,7 @@ import {
   type IsoDateTime,
   type ProviderUsage,
   type UsageWindow,
-} from "@nai/contracts";
+} from "@kinglet/contracts";
 import { Context, Effect, Layer, Schedule, Semaphore } from "effect";
 import { AgentEvents } from "./AgentEvents.ts";
 import type { AgentProviderAdapter } from "./AgentProvider.ts";
@@ -87,7 +87,7 @@ const make = Effect.gen(function* () {
 });
 
 export class AgentUsage extends Context.Service<AgentUsage, Effect.Success<typeof make>>()(
-  "nai/agents/AgentUsage",
+  "kinglet/agents/AgentUsage",
 ) {
   static readonly layer = Layer.effect(AgentUsage, make);
 }

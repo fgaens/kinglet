@@ -27,7 +27,7 @@ export function NotificationToggle() {
     if (permission === "granted") return apply(true);
     setNotice({
       id: Date.now(),
-      text: "Notifications are blocked. Allow them for nai in your browser settings.",
+      text: "Notifications are blocked. Allow them for Kinglet in your browser settings.",
     });
   };
 
