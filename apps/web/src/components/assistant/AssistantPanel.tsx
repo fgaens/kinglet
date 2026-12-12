@@ -50,6 +50,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { dictationSupported, useDictation } from "../../lib/dictation.ts";
 import { speechSupported, useSpeech } from "../../lib/speech.ts";
 import { messageDetailAtom, noticeAtom, selectedMessageIdAtom } from "../../state/mail.ts";
 import {
@@ -71,6 +72,7 @@ import {
 import { SuggestionChips } from "./SuggestionChips.tsx";
 import { UsageMeter, UsageOverview } from "./UsageOverview.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
+import { DictationPreview, MicButton } from "../ui/MicButton.tsx";
 import { Select } from "../ui/Field.tsx";
 
 const failureText = (cause: Cause.Cause<{ readonly message: string }>) => {
@@ -141,10 +143,13 @@ function Composer(props: {
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDictation(field, text, setText);
   const queueing = props.running && props.queueWhileRunning === true;
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     if (text.trim() === "" || busy || (props.running && !queueing)) return;
+    dictation.stop();
     setBusy(true);
     const ok = await props.onSend(text.trim());
     setBusy(false);
@@ -159,8 +164,10 @@ function Composer(props: {
   return (
     <form onSubmit={submit} className="flex flex-col gap-2 border-t border-border p-3">
       {props.children}
+      <DictationPreview text={dictation.interim} />
       <div className="flex items-end gap-2">
         <textarea
+          ref={field}
           aria-label="Message the assistant"
           className={composerClass}
           rows={2}
@@ -170,6 +177,13 @@ function Composer(props: {
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}
         />
+        {dictationSupported ? (
+          <MicButton
+            listening={dictation.listening}
+            onToggle={dictation.toggle}
+            className="shrink-0"
+          />
+        ) : null}
         {queueing ? (
           <Button
             type="submit"
