@@ -108,6 +108,8 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
         threads.respond(threadId, approvalId, decision),
       "threads.answer": ({ threadId, questionId, answers }) =>
         threads.answer(threadId, questionId, answers),
+      "threads.unqueue": ({ threadId, queuedId }) => threads.unqueue(threadId, queuedId),
+      "threads.sendQueued": ({ threadId, queuedId }) => threads.sendQueued(threadId, queuedId),
       "threads.delete": ({ threadId }) => threads.delete(threadId),
       "agent.events": () => agentEvents.stream,
       "usage.get": () => usage.snapshot,

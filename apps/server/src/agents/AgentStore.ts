@@ -1,6 +1,7 @@
 import {
   AgentProviderKind,
   AssistantThread,
+  QueuedMessage,
   RuntimeMode,
   ThreadItem,
   ThreadStatus,
@@ -9,7 +10,7 @@ import {
   type ThreadId,
   type ThreadItemId,
 } from "@nai/contracts";
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Context, Effect, Layer, Option, Schema, Semaphore } from "effect";
 import { SqlClient } from "effect/sql";
 import * as NodeCrypto from "node:crypto";
 import { emptyUsage, parseUsageState, publicUsage, type UsageState } from "./threadUsage.ts";
@@ -23,6 +24,7 @@ interface ThreadRow {
   readonly status_json: string;
   readonly provider_session_id: string | null;
   readonly usage_json: string;
+  readonly queue_json: string;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -36,6 +38,10 @@ const decodeStatus = Schema.decodeUnknownSync(Schema.fromJsonString(ThreadStatus
 const decodeItem = Schema.decodeUnknownSync(Schema.fromJsonString(ThreadItem));
 const decodeProvider = Schema.decodeUnknownSync(AgentProviderKind);
 const decodeMode = Schema.decodeUnknownSync(RuntimeMode);
+const decodeQueue = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(QueuedMessage)));
+
+const parseQueue = (json: string): ReadonlyArray<QueuedMessage> =>
+  Option.getOrElse(decodeQueue(json), () => []);
 
 const toThread = (row: ThreadRow): StoredThread => ({
   thread: {
@@ -46,6 +52,7 @@ const toThread = (row: ThreadRow): StoredThread => ({
     contextMessageId: row.context_message_id as MessageId | null,
     status: decodeStatus(row.status_json),
     usage: publicUsage(parseUsageState(row.usage_json)),
+    queued: parseQueue(row.queue_json),
     createdAt: row.created_at as IsoDateTime,
     updatedAt: row.updated_at as IsoDateTime,
   },
@@ -98,6 +105,7 @@ const make = Effect.gen(function* () {
         contextMessageId: input.contextMessageId,
         status: { _tag: "idle" },
         usage: publicUsage(emptyUsage),
+        queued: [],
         createdAt: at,
         updatedAt: at,
       };
@@ -133,6 +141,50 @@ const make = Effect.gen(function* () {
       Effect.asVoid,
       orDie,
     );
+
+  const queueLock = Semaphore.makeUnsafe(1);
+
+  const readQueue = (id: ThreadId) =>
+    sql<{ readonly queue_json: string }>`SELECT queue_json FROM threads WHERE id = ${id}`.pipe(
+      Effect.map((rows) => parseQueue(rows[0]?.queue_json ?? "[]")),
+    );
+
+  const writeQueue = (id: ThreadId, queue: ReadonlyArray<QueuedMessage>) =>
+    sql`UPDATE threads SET queue_json = ${JSON.stringify(queue)} WHERE id = ${id}`.pipe(
+      Effect.asVoid,
+    );
+
+  const updateQueue = <A>(
+    id: ThreadId,
+    update: (queue: ReadonlyArray<QueuedMessage>) => readonly [A, ReadonlyArray<QueuedMessage>],
+  ) =>
+    queueLock
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const [result, next] = update(yield* readQueue(id));
+          yield* writeQueue(id, next);
+          return result;
+        }),
+      )
+      .pipe(orDie);
+
+  const enqueue = (id: ThreadId, text: string) =>
+    updateQueue(id, (queue) => {
+      const message: QueuedMessage = { id: newItemId(), text, createdAt: now() };
+      return [message, [...queue, message]] as const;
+    });
+
+  const unqueue = (id: ThreadId, queuedId: ThreadItemId) =>
+    updateQueue(id, (queue) => {
+      const found = queue.find((message) => message.id === queuedId);
+      return [
+        Option.fromNullishOr(found),
+        queue.filter((message) => message.id !== queuedId),
+      ] as const;
+    });
+
+  const popQueued = (id: ThreadId) =>
+    updateQueue(id, (queue) => [Option.fromNullishOr(queue[0]), queue.slice(1)] as const);
 
   const deleteThread = (id: ThreadId) =>
     sql`DELETE FROM threads WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
@@ -209,6 +261,9 @@ const make = Effect.gen(function* () {
     setProvider,
     getUsageState,
     setUsageState,
+    enqueue,
+    unqueue,
+    popQueued,
     deleteThread,
     listItems,
     putItem,

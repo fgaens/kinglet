@@ -167,4 +167,8 @@ export const migrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE threads ADD COLUMN usage_json TEXT NOT NULL DEFAULT '{}'`;
   }),
+  "0009_thread_queue": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE threads ADD COLUMN queue_json TEXT NOT NULL DEFAULT '[]'`;
+  }),
 };
