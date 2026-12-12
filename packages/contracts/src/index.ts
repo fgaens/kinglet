@@ -11,6 +11,7 @@ export * from "./notifications.ts";
 export * from "./replies.ts";
 export * from "./server.ts";
 export * from "./snooze.ts";
+export * from "./speech.ts";
 export * from "./suggestions.ts";
 export * from "./threadExport.ts";
 export * from "./triage.ts";

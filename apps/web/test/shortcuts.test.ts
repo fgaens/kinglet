@@ -20,6 +20,8 @@ const actions = () =>
     reply: vi.fn(),
     compose: vi.fn(),
     ask: vi.fn(),
+    readingAloud: false,
+    toggleReadAloud: vi.fn(),
   }) satisfies MessageActions;
 
 const press = (key: string, target: EventTarget | null = document.body, modifiers = {}) => ({
@@ -39,9 +41,11 @@ describe("shortcutFor", () => {
     shortcutFor(press("a"), a)?.();
     shortcutFor(press("b"), a)?.();
     shortcutFor(press("m"), a)?.();
+    shortcutFor(press("v"), a)?.();
     expect(a.archive).toHaveBeenCalledOnce();
     expect(a.openSnooze).toHaveBeenCalledOnce();
     expect(a.toggleMute).toHaveBeenCalledOnce();
+    expect(a.toggleReadAloud).toHaveBeenCalledOnce();
     expect(a.trash).toHaveBeenCalledOnce();
     expect(a.reply).toHaveBeenCalledWith("replyAll");
     expect(shortcutFor(press("x"), a)).toBeNull();

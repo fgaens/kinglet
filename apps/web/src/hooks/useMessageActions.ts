@@ -2,6 +2,7 @@ import { RegistryContext, useAtom, useAtomSet, useAtomValue } from "@effect/atom
 import {
   type IsoDateTime,
   formatAddressInput,
+  emailSpeech,
   replyDraft,
   type AccountId,
   type MessageSummary,
@@ -35,6 +36,7 @@ import {
   unsnoozeAtom,
 } from "../state/mail.ts";
 import { assistantOpenAtom } from "../state/agents.ts";
+import { useSpeech } from "../lib/speech.ts";
 
 const failureText = (cause: Cause.Cause<{ readonly message: string }>) => {
   const error = Cause.findErrorOption(cause);
@@ -179,6 +181,20 @@ export function useMessageActions() {
     });
   };
 
+  const speech = useSpeech();
+  const readingKey = selectedId === null ? null : `message:${selectedId}`;
+
+  const toggleReadAloud = () => {
+    if (selectedId === null || readingKey === null) return;
+    if (speech.speaking === readingKey) return speech.stop();
+    const result = registry.get(messageDetailAtom(selectedId));
+    if (!AsyncResult.isSuccess(result)) {
+      notify("The message is still loading");
+      return;
+    }
+    speech.speak(readingKey, emailSpeech(result.value));
+  };
+
   const reply = (mode: ReplyMode) => {
     if (selectedId === null) return;
     const result = registry.get(messageDetailAtom(selectedId));
@@ -220,6 +236,8 @@ export function useMessageActions() {
     reply,
     compose,
     ask: () => setAssistantOpen(true),
+    readingAloud: readingKey !== null && speech.speaking === readingKey,
+    toggleReadAloud,
   };
 }
 

@@ -14,10 +14,14 @@ import {
   Reply,
   ReplyAll,
   Sparkles,
+  Square,
   Trash2,
+  Volume2,
 } from "lucide-react";
+import { useEffect } from "react";
 import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { displayName, formatAddressList, formatBytes, formatFullDate } from "../../lib/format.ts";
+import { speechSupported, useSpeech } from "../../lib/speech.ts";
 import { messageDetailAtom, selectedMessageIdAtom } from "../../state/mail.ts";
 import { SuggestionChips } from "../assistant/SuggestionChips.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
@@ -77,6 +81,21 @@ function Toolbar(props: { readonly actions: MessageActions; readonly onAsk: () =
       >
         {actions.muted ? <Bell className="size-4 text-accent" /> : <BellOff className="size-4" />}
       </IconButton>
+      {speechSupported ? (
+        <IconButton
+          aria-label={actions.readingAloud ? "Stop reading (v)" : "Read aloud (v)"}
+          title={actions.readingAloud ? "Stop reading (v)" : "Read aloud (v)"}
+          aria-pressed={actions.readingAloud}
+          disabled={current === null}
+          onClick={actions.toggleReadAloud}
+        >
+          {actions.readingAloud ? (
+            <Square className="size-3.5 fill-current text-accent" />
+          ) : (
+            <Volume2 className="size-4" />
+          )}
+        </IconButton>
+      ) : null}
       <IconButton
         aria-label={current?.flags.flagged ? "Unflag (s)" : "Flag (s)"}
         title={current?.flags.flagged ? "Unflag (s)" : "Flag (s)"}
@@ -110,6 +129,8 @@ function MessageView(props: {
 }) {
   const result = useAtomValue(messageDetailAtom(props.messageId));
   const detail = AsyncResult.getOrElse(result, () => null);
+  const { stopKey } = useSpeech();
+  useEffect(() => () => stopKey(`message:${props.messageId}`), [props.messageId, stopKey]);
   return (
     <>
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">

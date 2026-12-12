@@ -10,12 +10,14 @@ import type {
   ThreadDetail,
   ThreadId,
   ThreadItem,
+  ThreadItemId,
   ThreadUsage,
 } from "@nai/contracts";
 import {
   exportFileName,
   formatCost,
   formatTokens,
+  speakableText,
   threadToMarkdown,
   toolLabel,
 } from "@nai/contracts";
@@ -36,6 +38,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Volume2,
   Wrench,
   X,
 } from "lucide-react";
@@ -47,6 +50,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { speechSupported, useSpeech } from "../../lib/speech.ts";
 import { messageDetailAtom, noticeAtom, selectedMessageIdAtom } from "../../state/mail.ts";
 import {
   createThreadAtom,
@@ -403,6 +407,32 @@ function QuestionCard(props: {
   );
 }
 
+function ReadAloudButton(props: { readonly itemId: ThreadItemId; readonly text: string }) {
+  const { speaking, toggle } = useSpeech();
+  if (!speechSupported) return null;
+  const key = `reply:${props.itemId}`;
+  const active = speaking === key;
+  return (
+    <div
+      className={`mt-1 ${active ? "" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"}`}
+    >
+      <IconButton
+        aria-label={active ? "Stop reading" : "Read aloud"}
+        title={active ? "Stop reading" : "Read aloud"}
+        aria-pressed={active}
+        className="size-6"
+        onClick={() => toggle(key, speakableText(props.text))}
+      >
+        {active ? (
+          <Square className="size-3 fill-current text-accent" />
+        ) : (
+          <Volume2 className="size-3.5" />
+        )}
+      </IconButton>
+    </div>
+  );
+}
+
 function Item(props: {
   readonly threadId: ThreadId;
   readonly item: ThreadItem;
@@ -418,11 +448,13 @@ function Item(props: {
       );
     case "AssistantMessage":
       return (
-        <div className="text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <div className="group text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
           {item.text}
           {item.streaming ? (
             <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-accent align-middle" />
-          ) : null}
+          ) : (
+            <ReadAloudButton itemId={item.id} text={item.text} />
+          )}
         </div>
       );
     case "ToolCall":
