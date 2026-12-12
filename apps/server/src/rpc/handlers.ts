@@ -14,6 +14,7 @@ import { MailMute } from "../mail/MailMute.ts";
 import { MailSnooze } from "../mail/MailSnooze.ts";
 import { MailStore, sortMailboxes } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
+import { Notifier } from "../notifications/Notifier.ts";
 
 export const RpcHandlersLive = NaiRpcs.toLayer(
   Effect.gen(function* () {
@@ -31,6 +32,7 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
     const agentEvents = yield* AgentEvents;
     const usage = yield* AgentUsage;
     const triage = yield* MailTriage;
+    const notifier = yield* Notifier;
 
     return NaiRpcs.of({
       "server.getInfo": () =>
@@ -108,6 +110,7 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
       "agent.events": () => agentEvents.stream,
       "usage.get": () => usage.snapshot,
       "usage.refresh": () => usage.refresh,
+      "notifications.events": () => notifier.stream,
     });
   }),
 );

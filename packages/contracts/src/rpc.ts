@@ -13,6 +13,7 @@ import {
 } from "./agents.ts";
 import { ComposeError, Draft, FlagUpdate, MessageIds, MoveTarget, SendResult } from "./compose.ts";
 import { AccountId, MailboxId, MessageId, ThreadId, ThreadItemId } from "./ids.ts";
+import { AppNotification } from "./notifications.ts";
 import { ProviderUsage } from "./usage.ts";
 import { IsoDateTime } from "./baseSchemas.ts";
 import {
@@ -113,4 +114,5 @@ export class NaiRpcs extends RpcGroup.make(
   Rpc.make("agent.events", { success: AgentEvent, stream: true }),
   Rpc.make("usage.get", { success: Schema.Array(ProviderUsage) }),
   Rpc.make("usage.refresh", { success: Schema.Array(ProviderUsage) }),
+  Rpc.make("notifications.events", { success: AppNotification, stream: true }),
 ) {}

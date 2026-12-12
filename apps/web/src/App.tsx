@@ -7,6 +7,7 @@ import { Reader } from "./components/mail/Reader.tsx";
 import { Sidebar } from "./components/mail/Sidebar.tsx";
 import { AppShell } from "./components/shell/AppShell.tsx";
 import { Notice } from "./components/shell/Notice.tsx";
+import { useDesktopNotifications } from "./hooks/useDesktopNotifications.ts";
 import { useMailShortcuts } from "./hooks/useMailShortcuts.ts";
 import { useMessageActions } from "./hooks/useMessageActions.ts";
 import { agentEventsAtom, assistantOpenAtom } from "./state/agents.ts";
@@ -15,6 +16,7 @@ import { listViewAtom, mailEventsAtom } from "./state/mail.ts";
 export function App() {
   useAtomMount(mailEventsAtom);
   useAtomMount(agentEventsAtom);
+  useDesktopNotifications();
   const [assistantOpen, setAssistantOpen] = useAtom(assistantOpenAtom);
   const actions = useMessageActions();
   const listView = useAtomValue(listViewAtom);

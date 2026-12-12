@@ -10,6 +10,7 @@ import { AgentMcp } from "../../src/agents/AgentMcp.ts";
 import { ServerConfig } from "../../src/config/ServerConfig.ts";
 import { MailCore, MailFeatures } from "../../src/mail/MailLayer.ts";
 import { MailProviders } from "../../src/mail/MailProviders.ts";
+import { Notifier } from "../../src/notifications/Notifier.ts";
 import { makeSqlLayer } from "../../src/persistence/Sql.ts";
 import { RpcHandlersLive } from "../../src/rpc/handlers.ts";
 import { SecretStore } from "../../src/secrets/SecretStore.ts";
@@ -54,6 +55,7 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
         }),
       );
   return RpcHandlersLive.pipe(
+    Layer.provideMerge(Notifier.layer),
     Layer.provideMerge(agentLayer(AgentProviders.fromAdapters(options.agents ?? []), mcp)),
     Layer.provideMerge(MailFeatures),
     Layer.provideMerge(MailCore),

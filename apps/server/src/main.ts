@@ -7,10 +7,12 @@ import { McpRoute } from "./agents/mcp/McpRoute.ts";
 import { ServerConfig } from "./config/ServerConfig.ts";
 import { RpcRoute, StaticRoute } from "./http/HttpApp.ts";
 import { MailLive } from "./mail/MailLayer.ts";
+import { Notifier } from "./notifications/Notifier.ts";
 import { SqlLive } from "./persistence/Sql.ts";
 import { RpcHandlersLive } from "./rpc/handlers.ts";
 
 const AppServices = RpcHandlersLive.pipe(
+  Layer.provideMerge(Notifier.layer),
   Layer.provideMerge(AgentLive),
   Layer.provideMerge(MailLive),
   Layer.provideMerge(SqlLive),

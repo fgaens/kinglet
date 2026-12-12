@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { ConnectionIndicator } from "./ConnectionIndicator.tsx";
+import { NotificationToggle } from "./NotificationToggle.tsx";
 
 export type Pane = "sidebar" | "list" | "reader" | "assistant";
 
@@ -33,8 +34,9 @@ export function AppShell(props: {
           <span className="font-semibold tracking-tight">nai</span>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">{props.sidebar(setActive)}</div>
-        <div className="border-t border-border px-4 py-2">
+        <div className="flex items-center justify-between border-t border-border px-4 py-1.5">
           <ConnectionIndicator />
+          <NotificationToggle />
         </div>
       </aside>
       <section
