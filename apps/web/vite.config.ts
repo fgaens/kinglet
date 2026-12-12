@@ -1,0 +1,18 @@
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+const serverPort = process.env.NAI_PORT ?? "4870";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  server: {
+    port: Number(process.env.NAI_WEB_PORT ?? 5173),
+    proxy: {
+      "/ws": { target: `ws://127.0.0.1:${serverPort}`, ws: true },
+      "/api": { target: `http://127.0.0.1:${serverPort}` },
+      "/oauth": { target: `http://127.0.0.1:${serverPort}` },
+    },
+  },
+  build: { target: "es2024" },
+});

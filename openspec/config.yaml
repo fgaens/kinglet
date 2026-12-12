@@ -1,0 +1,33 @@
+schema: spec-driven
+
+context: |
+  Product: nai, an AI-native desktop/web email client. Reference project for stack, agent
+  integrations and the usage-limit overview: T3 Code (github.com/pingdotgg/t3code).
+  Mail providers: Gmail (Gmail API, OAuth), Outlook/Microsoft 365 (Microsoft Graph, OAuth),
+  Apple iCloud Mail (IMAP/SMTP, app-specific password), generic IMAP/SMTP (Fastmail, Yahoo, ...).
+  Agents: "bring your own subscription" - the server drives the user's installed agent CLIs
+  (Claude Code via the Claude Agent SDK, Codex via `codex app-server`) and exposes mail
+  capabilities to them through an MCP server.
+
+  Stack (mirrors T3 Code, scaled down):
+  - pnpm workspace monorepo, TypeScript (ESM, `.ts` imports), Node >= 24
+  - apps/server: Effect 4 services (`Context.Service`, `Effect.fn("Service.op")`, `Layer`),
+    effect/rpc over WebSocket (RpcServer + RpcSerialization.layerJson), effect/sql with
+    @effect/sql-sqlite-node + migrations, NodeHttpServer
+  - packages/contracts: Effect Schema wire contracts + RpcGroup shared by server and clients;
+    no heavy runtime logic
+  - apps/web: React 19, Vite, Tailwind CSS 4, Base UI primitives, effect atoms for state
+  - apps/desktop: Electron shell that bundles the server
+  - tests: vitest + @effect/vitest
+
+  Conventions: no code comments unless they state a constraint the code can't show;
+  inferred types over annotations, no `any`; complexity lives at adapter boundaries
+  (mail providers, agent providers); orchestration stays pure and the UI stays dumb;
+  conventional commits `type(scope): description`.
+
+rules:
+  proposal:
+    - Keep proposals focused on one feature increment; list Non-goals
+  tasks:
+    - Group tasks per package (contracts, server, web, desktop)
+    - End with a verification task (typecheck, tests, manual smoke)

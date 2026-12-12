@@ -1,0 +1,33 @@
+import { NodeHttpServer, NodeServices } from "@effect/platform-node";
+import { Effect, Layer } from "effect";
+import { HttpRouter } from "effect/http";
+import { createServer } from "node:http";
+import { ServerConfig } from "./config/ServerConfig.ts";
+import { RpcRoute, StaticRoute } from "./http/HttpApp.ts";
+import { SqlLive } from "./persistence/Sql.ts";
+import { RpcHandlersLive } from "./rpc/handlers.ts";
+
+const AppServices = Layer.mergeAll(RpcHandlersLive).pipe(Layer.provideMerge(SqlLive));
+
+const Routes = Layer.mergeAll(RpcRoute, StaticRoute).pipe(Layer.provide(AppServices));
+
+const HttpServerLive = Layer.unwrap(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig;
+    return NodeHttpServer.layer(createServer, { host: config.host, port: config.port });
+  }),
+);
+
+const StartupLog = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig;
+    yield* Effect.log(`nai ${config.version} listening on http://${config.host}:${config.port}`);
+  }),
+);
+
+export const MainLayer = HttpRouter.serve(Routes).pipe(
+  Layer.provideMerge(StartupLog),
+  Layer.provide(HttpServerLive),
+  Layer.provide(ServerConfig.layer),
+  Layer.provide(NodeServices.layer),
+);
