@@ -54,7 +54,7 @@ export class FakeMailServer {
   readonly sent: Array<SentMessage> = [];
   smtpError: MailProviderError | null = null;
   beforeSourceReturned: Effect.Effect<void> = Effect.void;
-  private readonly signals = Effect.runSync(PubSub.unbounded<void>());
+  private readonly signals = Effect.runSync(PubSub.unbounded<void>({ replay: 1 }));
 
   constructor() {
     this.addFolder("INBOX", "inbox");
