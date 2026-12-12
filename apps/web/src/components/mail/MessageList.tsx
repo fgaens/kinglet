@@ -1,7 +1,7 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { Account, MessageSummary, MessageTriage } from "@nai/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { Flag, Menu, Paperclip, SquarePen } from "lucide-react";
+import { Clock, Flag, Menu, Paperclip, SquarePen } from "lucide-react";
 import { useState } from "react";
 import { displayName, formatListDate } from "../../lib/format.ts";
 import {
@@ -14,6 +14,7 @@ import {
   scopeKey,
   selectedMessageIdAtom,
   selectedScopeAtom,
+  snoozesAtom,
   triageAtom,
   triageFilterAtom,
 } from "../../state/mail.ts";
@@ -34,6 +35,7 @@ function MessageRow(props: {
   readonly selected: boolean;
   readonly accountColor: string | null;
   readonly triage: MessageTriage | undefined;
+  readonly snoozedUntil: string | undefined;
   readonly onOpen: () => void;
 }) {
   const { message } = props;
@@ -64,9 +66,16 @@ function MessageRow(props: {
           {message.flags.flagged ? (
             <Flag className="size-3.5 shrink-0 text-warning" aria-label="Flagged" />
           ) : null}
-          <time className="shrink-0 text-xs text-muted tabular-nums">
-            {formatListDate(message.date)}
-          </time>
+          {props.snoozedUntil === undefined ? (
+            <time className="shrink-0 text-xs text-muted tabular-nums">
+              {formatListDate(message.date)}
+            </time>
+          ) : (
+            <time className="flex shrink-0 items-center gap-1 text-xs text-accent tabular-nums">
+              <Clock className="size-3" aria-label="Snoozed until" />
+              {formatListDate(props.snoozedUntil)}
+            </time>
+          )}
         </div>
         <div className="flex min-w-0 items-center gap-2">
           <span
@@ -100,14 +109,17 @@ export function MessageList(props: {
   const loadOlder = useAtomSet(loadOlderAtom, { mode: "promiseExit" });
   const triageList = AsyncResult.getOrElse(useAtomValue(triageAtom), () => []);
   const filter = useAtomValue(triageFilterAtom);
+  const snoozes = AsyncResult.getOrElse(useAtomValue(snoozesAtom), () => []);
   const [loadingOlder, setLoadingOlder] = useState(false);
 
   const title =
     scope._tag === "allInboxes"
       ? "All inboxes"
-      : (mailboxes.find((m) => m.id === scope.mailboxId)?.name ?? "Folder");
+      : scope._tag === "snoozed"
+        ? "Snoozed"
+        : (mailboxes.find((m) => m.id === scope.mailboxId)?.name ?? "Folder");
   const colorFor = (accountId: Account["id"]) =>
-    scope._tag === "allInboxes" && accounts.length > 1
+    scope._tag !== "mailbox" && accounts.length > 1
       ? (accountColors[accounts.findIndex((a) => a.id === accountId) % accountColors.length] ??
         null)
       : null;
@@ -115,7 +127,12 @@ export function MessageList(props: {
   const list = AsyncResult.getOrElse(result, () => null);
   const inboxView =
     scope._tag === "allInboxes" ||
-    mailboxes.find((m) => m.id === scope.mailboxId)?.role === "inbox";
+    (scope._tag === "mailbox" && mailboxes.find((m) => m.id === scope.mailboxId)?.role === "inbox");
+  const snoozeTimes = new Map(
+    scope._tag === "snoozed"
+      ? snoozes.map((entry) => [entry.messageId as string, entry.until])
+      : [],
+  );
   const triage = new Map(triageList.map((entry) => [entry.messageId as string, entry]));
   const activeFilter = inboxView ? filter : null;
   const visible =
@@ -185,6 +202,7 @@ export function MessageList(props: {
                 selected={message.id === selectedId}
                 accountColor={colorFor(message.accountId)}
                 triage={triage.get(message.id)}
+                snoozedUntil={snoozeTimes.get(message.id)}
                 onOpen={() => {
                   setSelectedId(message.id);
                   props.onOpenMessage();

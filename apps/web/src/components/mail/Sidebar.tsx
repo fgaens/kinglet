@@ -4,6 +4,7 @@ import { AsyncResult } from "effect/reactivity";
 import {
   Archive,
   CircleAlert,
+  Clock,
   File,
   Folder,
   Inbox,
@@ -22,6 +23,7 @@ import {
   openMailboxAtom,
   selectedMessageIdAtom,
   selectedScopeAtom,
+  snoozesAtom,
   syncNowAtom,
 } from "../../state/mail.ts";
 import { IconButton } from "../ui/Button.tsx";
@@ -40,8 +42,7 @@ const roleIcons: Record<MailboxRole, LucideIcon> = {
 };
 
 const sameScope = (a: MessageListScope, b: MessageListScope) =>
-  a._tag === b._tag &&
-  (a._tag === "allInboxes" || (b._tag === "mailbox" && a.mailboxId === b.mailboxId));
+  a._tag === "mailbox" ? b._tag === "mailbox" && a.mailboxId === b.mailboxId : a._tag === b._tag;
 
 function NavItem(props: {
   readonly icon: LucideIcon;
@@ -119,6 +120,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
   const setSelectedMessage = useAtomSet(selectedMessageIdAtom);
   const openMailbox = useAtomSet(openMailboxAtom);
   const [adding, setAdding] = useState(false);
+  const snoozed = AsyncResult.getOrElse(useAtomValue(snoozesAtom), () => []).length;
 
   const accountList = AsyncResult.getOrElse(accounts, () => []);
   const mailboxList = AsyncResult.getOrElse(mailboxes, () => []);
@@ -141,6 +143,13 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
         count={inboxUnread}
         active={scope._tag === "allInboxes"}
         onClick={() => select({ _tag: "allInboxes" })}
+      />
+      <NavItem
+        icon={Clock}
+        label="Snoozed"
+        count={snoozed}
+        active={scope._tag === "snoozed"}
+        onClick={() => select({ _tag: "snoozed" })}
       />
       {accountList.map((account) => (
         <AccountSection

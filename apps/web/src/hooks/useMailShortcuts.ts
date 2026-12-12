@@ -27,6 +27,8 @@ export const shortcutFor = (
       return actions.toggleFlag;
     case "u":
       return actions.toggleRead;
+    case "b":
+      return actions.openSnooze;
     case "r":
       return () => actions.reply("reply");
     case "a":

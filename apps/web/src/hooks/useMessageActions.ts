@@ -1,5 +1,6 @@
 import { RegistryContext, useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
+  type IsoDateTime,
   formatAddressInput,
   replyDraft,
   type AccountId,
@@ -25,6 +26,10 @@ import {
   selectedMessageIdAtom,
   selectedScopeAtom,
   setFlagsAtom,
+  snoozeAtom,
+  snoozeMenuOpenAtom,
+  snoozesAtom,
+  unsnoozeAtom,
 } from "../state/mail.ts";
 import { assistantOpenAtom } from "../state/agents.ts";
 
@@ -50,6 +55,10 @@ export function useMessageActions() {
   const setFlags = useAtomSet(setFlagsAtom, { mode: "promiseExit" });
   const move = useAtomSet(moveMessagesAtom, { mode: "promiseExit" });
   const remove = useAtomSet(deleteMessagesAtom, { mode: "promiseExit" });
+  const snoozeMessages = useAtomSet(snoozeAtom, { mode: "promiseExit" });
+  const unsnoozeMessages = useAtomSet(unsnoozeAtom, { mode: "promiseExit" });
+  const setSnoozeMenuOpen = useAtomSet(snoozeMenuOpenAtom);
+  const snoozes = AsyncResult.getOrElse(useAtomValue(snoozesAtom), () => []);
 
   const messages = list?.messages ?? [];
   const index = messages.findIndex((message) => message.id === selectedId);
@@ -88,6 +97,21 @@ export function useMessageActions() {
   const archive = () => moveTo({ _tag: "role", role: "archive" });
 
   const trash = () => removeFromView(() => remove({ payload: { messageIds: [current!.id] } }));
+
+  const snooze = (until: Date) =>
+    removeFromView(() =>
+      snoozeMessages({
+        payload: { messageIds: [current!.id], until: until.toISOString() as IsoDateTime },
+      }),
+    );
+
+  const unsnooze = async () => {
+    if (current === null) return;
+    const run = () => unsnoozeMessages({ payload: { messageIds: [current.id] } });
+    if (scope._tag === "snoozed") return removeFromView(run);
+    const exit = await run();
+    if (Exit.isFailure(exit)) notify(failureText(exit.cause));
+  };
 
   const toggle = async (flag: "seen" | "flagged") => {
     if (current === null) return;
@@ -147,6 +171,12 @@ export function useMessageActions() {
 
   return {
     current,
+    snoozedUntil: snoozes.find((entry) => entry.messageId === current?.id)?.until ?? null,
+    snooze,
+    unsnooze,
+    openSnooze: () => {
+      if (current !== null) setSnoozeMenuOpen(true);
+    },
     next: () => step(1),
     previous: () => step(-1),
     archive,

@@ -10,7 +10,7 @@ import { Atom, Reactivity } from "effect/reactivity";
 import { NaiClient } from "../rpc/client.ts";
 
 export const scopeKey = (scope: MessageListScope) =>
-  scope._tag === "mailbox" ? `messages:${scope.mailboxId}` : "messages:allInboxes";
+  scope._tag === "mailbox" ? `messages:${scope.mailboxId}` : `messages:${scope._tag}`;
 
 export const accountsAtom = NaiClient.query("accounts.list", undefined, {
   reactivityKeys: ["accounts"],
@@ -52,7 +52,13 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
     case "MailboxesChanged":
       return ["mailboxes"];
     case "MessagesChanged":
-      return [...event.mailboxIds.map((id) => `messages:${id}`), "messages:allInboxes", "triage"];
+      return [
+        ...event.mailboxIds.map((id) => `messages:${id}`),
+        "messages:allInboxes",
+        "messages:snoozed",
+        "snoozes",
+        "triage",
+      ];
     case "TriageChanged":
       return ["triage"];
   }
@@ -103,3 +109,11 @@ export const triageAtom = NaiClient.query("triage.list", undefined, {
 export const runTriageAtom = NaiClient.mutation("triage.run");
 
 export const triageFilterAtom = Atom.make<TriageCategory | null>(null).pipe(Atom.keepAlive);
+
+export const snoozesAtom = NaiClient.query("snooze.list", undefined, {
+  reactivityKeys: ["snoozes"],
+});
+
+export const snoozeAtom = NaiClient.mutation("messages.snooze");
+export const unsnoozeAtom = NaiClient.mutation("messages.unsnooze");
+export const snoozeMenuOpenAtom = Atom.make(false).pipe(Atom.keepAlive);
