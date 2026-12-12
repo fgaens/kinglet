@@ -4,12 +4,14 @@ import { AgentProviders } from "./AgentProviders.ts";
 import { AgentStore } from "./AgentStore.ts";
 import { AgentMcp } from "./AgentMcp.ts";
 import { AgentThreads } from "./AgentThreads.ts";
+import { AgentUsage } from "./AgentUsage.ts";
 
 export const agentLayer = <R>(
   providers: Layer.Layer<AgentProviders>,
   mcp: Layer.Layer<AgentMcp, never, R>,
 ) =>
   AgentThreads.layer.pipe(
+    Layer.provideMerge(AgentUsage.layer),
     Layer.provideMerge(Layer.mergeAll(AgentStore.layer, AgentEvents.layer, providers, mcp)),
   );
 

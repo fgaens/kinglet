@@ -1,5 +1,6 @@
 import { NaiRpcs, type IsoDateTime } from "@nai/contracts";
 import { Effect } from "effect";
+import { AgentUsage } from "../agents/AgentUsage.ts";
 import { AgentEvents } from "../agents/AgentEvents.ts";
 import { AgentThreads } from "../agents/AgentThreads.ts";
 import { ServerConfig } from "../config/ServerConfig.ts";
@@ -21,6 +22,7 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
     const actions = yield* MailActions;
     const threads = yield* AgentThreads;
     const agentEvents = yield* AgentEvents;
+    const usage = yield* AgentUsage;
 
     return NaiRpcs.of({
       "server.getInfo": () =>
@@ -83,6 +85,8 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
         threads.respond(threadId, approvalId, decision),
       "threads.delete": ({ threadId }) => threads.delete(threadId),
       "agent.events": () => agentEvents.stream,
+      "usage.get": () => usage.snapshot,
+      "usage.refresh": () => usage.refresh,
     });
   }),
 );

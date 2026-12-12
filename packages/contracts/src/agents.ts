@@ -105,6 +105,7 @@ export const AgentEvent = Schema.Union([
     itemId: ThreadItemId,
     text: Schema.String,
   }),
+  Schema.TaggedStruct("UsageChanged", {}),
 ]);
 export type AgentEvent = typeof AgentEvent.Type;
 

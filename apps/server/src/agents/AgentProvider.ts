@@ -3,6 +3,7 @@ import type {
   ApprovalDecision,
   ProviderStatus,
   RuntimeMode,
+  UsageWindow,
 } from "@nai/contracts";
 import { Data, type Effect, type Stream } from "effect";
 
@@ -33,6 +34,7 @@ export type RuntimeEvent =
       readonly output: string | null;
       readonly failed: boolean;
     }
+  | { readonly _tag: "UsageUpdated"; readonly windows: ReadonlyArray<UsageWindow> }
   | { readonly _tag: "TurnCompleted"; readonly usage: TokenUsage | null }
   | { readonly _tag: "Error"; readonly message: string };
 
@@ -57,9 +59,16 @@ export interface TurnInput {
   readonly requestApproval: (request: ApprovalRequest) => Effect.Effect<ApprovalDecision>;
 }
 
+export interface UsageProbe {
+  readonly plan: string | null;
+  readonly windows: ReadonlyArray<UsageWindow>;
+  readonly unavailable: string | null;
+}
+
 export interface AgentProviderAdapter {
   readonly kind: AgentProviderKind;
   readonly label: string;
   readonly status: Effect.Effect<ProviderStatus>;
+  readonly usage: Effect.Effect<UsageProbe, AgentProviderError>;
   readonly runTurn: (input: TurnInput) => Stream.Stream<RuntimeEvent, AgentProviderError>;
 }

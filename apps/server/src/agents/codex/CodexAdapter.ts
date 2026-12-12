@@ -1,14 +1,17 @@
 import type { ApprovalDecision, ProviderStatus } from "@nai/contracts";
 import { Cause, Effect, Queue, Stream } from "effect";
+import * as NodeOs from "node:os";
 import {
   AgentProviderError,
   type AgentProviderAdapter,
   type ApprovalRequest,
   type RuntimeEvent,
   type TurnInput,
+  type UsageProbe,
 } from "../AgentProvider.ts";
 import { cached, findExecutable, firstVersion, runCommand } from "../cli.ts";
 import { codexNotification, type CodexTurnState } from "./codexEvents.ts";
+import { codexUsageProbe } from "./codexUsage.ts";
 import { CodexRpc, CodexRpcError } from "./CodexRpc.ts";
 
 const label = "Codex";
@@ -192,7 +195,57 @@ export const makeCodexAdapter = (
       ),
     );
 
-  return { kind: "codex", label, status, runTurn };
+  const usage = Effect.gen(function* () {
+    const found = yield* launch;
+    if (found === null) {
+      return {
+        plan: null,
+        windows: [],
+        unavailable: "Install the Codex CLI to use Codex",
+      } satisfies UsageProbe;
+    }
+    const rpc = yield* Effect.acquireRelease(
+      Effect.sync(
+        () =>
+          new CodexRpc(found.command, [...found.args, "app-server"], NodeOs.tmpdir(), {
+            onNotification: () => undefined,
+            onRequest: async (method) => {
+              throw new CodexRpcError(-32601, `nai does not support ${method}`);
+            },
+            onExit: () => undefined,
+          }),
+      ),
+      (client) => Effect.sync(() => client.close()),
+    );
+    const call = (method: string, params: unknown) =>
+      Effect.tryPromise({
+        try: () => rpc.request(method, params),
+        catch: (cause) =>
+          fail(cause instanceof Error ? cause.message : `Codex ${method} failed`, cause),
+      });
+    yield* call("initialize", {
+      clientInfo: { name: "nai", title: "nai", version: "0.1.0" },
+      capabilities: { experimentalApi: true },
+    });
+    rpc.notify("initialized");
+    const account = asRecord(yield* call("account/read", {}));
+    if (account["account"] === null || account["account"] === undefined) {
+      return {
+        plan: null,
+        windows: [],
+        unavailable: "Sign in to Codex with ChatGPT to see plan limits",
+      } satisfies UsageProbe;
+    }
+    return codexUsageProbe(yield* call("account/rateLimits/read", null));
+  }).pipe(
+    Effect.scoped,
+    Effect.timeout("20 seconds"),
+    Effect.mapError((error) =>
+      error instanceof AgentProviderError ? error : fail("Codex did not report usage in time"),
+    ),
+  );
+
+  return { kind: "codex", label, status, usage, runTurn };
 };
 
 export const codexLaunch = findExecutable("codex", process.env["NAI_CODEX_PATH"]).pipe(

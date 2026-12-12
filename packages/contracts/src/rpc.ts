@@ -12,6 +12,7 @@ import {
 } from "./agents.ts";
 import { ComposeError, Draft, FlagUpdate, MessageIds, MoveTarget, SendResult } from "./compose.ts";
 import { AccountId, MailboxId, MessageId, ThreadId, ThreadItemId } from "./ids.ts";
+import { ProviderUsage } from "./usage.ts";
 import {
   Account,
   AccountError,
@@ -79,4 +80,6 @@ export class NaiRpcs extends RpcGroup.make(
   }),
   Rpc.make("threads.delete", { payload: { threadId: ThreadId }, error: AgentError }),
   Rpc.make("agent.events", { success: AgentEvent, stream: true }),
+  Rpc.make("usage.get", { success: Schema.Array(ProviderUsage) }),
+  Rpc.make("usage.refresh", { success: Schema.Array(ProviderUsage) }),
 ) {}

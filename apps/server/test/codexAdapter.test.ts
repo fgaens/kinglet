@@ -46,8 +46,22 @@ describe("Codex app-server adapter", () => {
         "ToolStarted",
         "ToolCompleted",
         "MessageCompleted",
+        "UsageUpdated",
         "TurnCompleted",
       ]);
+      expect(events).toContainEqual({
+        _tag: "UsageUpdated",
+        windows: [
+          {
+            id: "primary",
+            kind: "session",
+            label: "Session",
+            usedPercent: 55,
+            resetsAt: null,
+            windowDurationMins: 300,
+          },
+        ],
+      });
       expect(events).toContainEqual({
         _tag: "ToolCompleted",
         callId: "tool_1",
@@ -119,6 +133,26 @@ describe("Codex app-server adapter", () => {
       yield* Effect.sleep("500 millis");
       yield* Fiber.interrupt(fiber);
       expect(sent().map((message) => message.method)).toContain("turn/interrupt");
+    });
+  });
+
+  it.live("reads plan limits from the app-server", () => {
+    const { adapter } = setup();
+    return Effect.gen(function* () {
+      delete process.env["FAKE_CODEX_ACCOUNT"];
+      const usage = yield* adapter.usage;
+      expect(usage.plan).toBe("plus");
+      expect(usage.unavailable).toBeNull();
+      expect(usage.windows.map((w) => [w.id, w.kind, w.label, w.usedPercent])).toEqual([
+        ["primary", "session", "Session", 42],
+        ["secondary", "weekly", "Weekly", 10],
+      ]);
+      expect(usage.windows[0]?.resetsAt).toBe(new Date(1796000000 * 1000).toISOString());
+      process.env["FAKE_CODEX_ACCOUNT"] = "none";
+      const signedOut = yield* adapter.usage;
+      delete process.env["FAKE_CODEX_ACCOUNT"];
+      expect(signedOut.windows).toEqual([]);
+      expect(signedOut.unavailable).toContain("Sign in to Codex");
     });
   });
 });

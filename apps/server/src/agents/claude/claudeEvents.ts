@@ -1,5 +1,6 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { AgentProviderError, type RuntimeEvent } from "../AgentProvider.ts";
+import { claudeRateLimitWindow } from "./claudeUsage.ts";
 
 export interface ClaudeStreamState {
   currentMessageId: string | null;
@@ -91,6 +92,10 @@ export const claudeEvents = (
         }
       }
       return events;
+    }
+    case "rate_limit_event": {
+      const window = claudeRateLimitWindow(message.rate_limit_info);
+      return window === null ? [] : [{ _tag: "UsageUpdated", windows: [window] }];
     }
     case "result": {
       if (message.subtype === "success" && !message.is_error) {

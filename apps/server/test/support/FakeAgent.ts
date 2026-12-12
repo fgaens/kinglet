@@ -5,6 +5,7 @@ import type {
   AgentProviderError,
   RuntimeEvent,
   TurnInput,
+  UsageProbe,
 } from "../../src/agents/AgentProvider.ts";
 
 export type Script = (
@@ -29,6 +30,12 @@ export class FakeAgent {
   script: Script;
   installed = true;
   authenticated = true;
+  usageProbe: Effect.Effect<UsageProbe, AgentProviderError> = Effect.succeed({
+    plan: null,
+    windows: [],
+    unavailable: null,
+  });
+  usageCalls = 0;
 
   constructor(kind: AgentProviderKind, script: Script) {
     this.kind = kind;
@@ -45,6 +52,10 @@ export class FakeAgent {
         version: "1.0.0",
         message: this.installed ? (this.authenticated ? null : "Sign in first") : "Not installed",
       })),
+      usage: Effect.suspend(() => {
+        this.usageCalls++;
+        return this.usageProbe;
+      }),
       runTurn: (input) =>
         Stream.suspend(() => {
           this.turns.push(input);

@@ -43,7 +43,9 @@ import {
   sendToThreadAtom,
   threadDetailAtom,
   threadsAtom,
+  usageOpenAtom,
 } from "../../state/agents.ts";
+import { UsageMeter, UsageOverview } from "./UsageOverview.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { Select } from "../ui/Field.tsx";
 
@@ -468,11 +470,13 @@ function ThreadList(props: { readonly onOpen: (id: ThreadId) => void }) {
 export function AssistantPanel(props: { readonly onClose: () => void }) {
   const statuses = AsyncResult.getOrElse(useAtomValue(providersAtom), () => null);
   const [selected, setSelected] = useAtom(selectedThreadIdAtom);
+  const usageOpen = useAtomValue(usageOpenAtom);
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
         <Sparkles className="size-4 text-accent" />
         <h2 className="flex-1 text-sm font-semibold">Assistant</h2>
+        <UsageMeter />
         {selected === null ? null : (
           <IconButton aria-label="New conversation" onClick={() => setSelected(null)}>
             <Plus className="size-4" />
@@ -482,6 +486,7 @@ export function AssistantPanel(props: { readonly onClose: () => void }) {
           <X className="size-4" />
         </IconButton>
       </header>
+      {usageOpen ? <UsageOverview /> : null}
       {statuses === null ? (
         <p className="p-4 text-sm text-muted">Checking agents…</p>
       ) : selected !== null ? (

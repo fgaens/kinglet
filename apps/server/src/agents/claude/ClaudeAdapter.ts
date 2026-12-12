@@ -4,17 +4,21 @@ import {
   type McpServerConfig,
   type Options,
   type SDKMessage,
+  type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ProviderStatus } from "@nai/contracts";
 import { Effect, Stream } from "effect";
+import * as NodeOs from "node:os";
 import {
   AgentProviderError,
   type AgentProviderAdapter,
   type RuntimeEvent,
   type TurnInput,
+  type UsageProbe,
 } from "../AgentProvider.ts";
 import { cached, findExecutable, firstVersion, runCommand } from "../cli.ts";
 import { claudeEvents, type ClaudeStreamState } from "./claudeEvents.ts";
+import { claudeUsageProbe } from "./claudeUsage.ts";
 
 const label = "Claude";
 const executable = findExecutable("claude", process.env["NAI_CLAUDE_PATH"]);
@@ -131,4 +135,77 @@ const runTurn = (input: TurnInput) =>
     }),
   );
 
-export const ClaudeAdapter: AgentProviderAdapter = { kind: "claude", label, status, runTurn };
+const idlePrompt = (signal: AbortSignal): AsyncIterable<SDKUserMessage> => ({
+  [Symbol.asyncIterator]: () => ({
+    next: () =>
+      new Promise<IteratorResult<SDKUserMessage>>((resolve) =>
+        signal.addEventListener("abort", () => resolve({ done: true, value: undefined }), {
+          once: true,
+        }),
+      ),
+  }),
+});
+
+const usage = Effect.gen(function* () {
+  const current = yield* status;
+  if (!current.installed || !current.authenticated) {
+    return { plan: null, windows: [], unavailable: current.message } satisfies UsageProbe;
+  }
+  const path = yield* executable;
+  const probe = yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const abortController = new AbortController();
+      const running = query({
+        prompt: idlePrompt(abortController.signal),
+        options: {
+          cwd: NodeOs.tmpdir(),
+          tools: [],
+          settingSources: [],
+          abortController,
+          stderr: () => undefined,
+          ...(path === null ? {} : { pathToClaudeCodeExecutable: path }),
+        },
+      });
+      return { running, abortController };
+    }),
+    ({ running, abortController }) =>
+      Effect.sync(() => {
+        abortController.abort();
+        running.close();
+      }),
+  );
+  const response = yield* Effect.tryPromise({
+    try: async () => {
+      await probe.running.initializationResult();
+      return probe.running.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+        skipBehaviors: true,
+      });
+    },
+    catch: (cause) =>
+      new AgentProviderError({
+        reason: "protocol",
+        message: cause instanceof Error ? cause.message : "Claude did not report usage",
+        cause,
+      }),
+  });
+  return claudeUsageProbe(response);
+}).pipe(
+  Effect.scoped,
+  Effect.timeout("20 seconds"),
+  Effect.mapError((error) =>
+    error instanceof AgentProviderError
+      ? error
+      : new AgentProviderError({
+          reason: "protocol",
+          message: "Claude did not report usage in time",
+        }),
+  ),
+);
+
+export const ClaudeAdapter: AgentProviderAdapter = {
+  kind: "claude",
+  label,
+  status,
+  usage,
+  runTurn,
+};

@@ -1,4 +1,5 @@
 import type { TokenUsage, RuntimeEvent } from "../AgentProvider.ts";
+import { codexUsageWindows } from "./codexUsage.ts";
 
 export interface CodexTurnState {
   threadId: string | null;
@@ -115,6 +116,12 @@ export const codexNotification = (
         default:
           return none;
       }
+    }
+    case "account/rateLimits/updated": {
+      const windows = codexUsageWindows(params["rateLimits"]);
+      return windows.length === 0
+        ? none
+        : { _tag: "events", events: [{ _tag: "UsageUpdated", windows }] };
     }
     case "thread/tokenUsage/updated": {
       const last = asRecord(asRecord(params["tokenUsage"])["last"]);

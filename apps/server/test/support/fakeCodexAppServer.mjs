@@ -53,6 +53,12 @@ const runTurn = async (text) => {
   });
   const final = decision === null ? "Hi there" : `Hi ${decision}`;
   notify("item/completed", { item: { type: "agentMessage", id: "msg_1", text: final } });
+  send({
+    method: "account/rateLimits/updated",
+    params: {
+      rateLimits: { limitId: "codex", primary: { usedPercent: 55, windowDurationMins: 300 } },
+    },
+  });
   notify("thread/tokenUsage/updated", {
     tokenUsage: { last: { inputTokens: 12, outputTokens: 3 } },
   });
@@ -78,6 +84,26 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({ id: message.id, result: { turn: { id: turnId, status: "inProgress" } } });
       void runTurn(message.params.input[0].text);
       return;
+    case "account/read":
+      return send({
+        id: message.id,
+        result:
+          process.env.FAKE_CODEX_ACCOUNT === "none"
+            ? { account: null, requiresOpenaiAuth: true }
+            : { account: { type: "chatgpt", email: "jane@example.com", planType: "plus" } },
+      });
+    case "account/rateLimits/read":
+      return send({
+        id: message.id,
+        result: {
+          rateLimits: {
+            limitId: "codex",
+            planType: "plus",
+            primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: 1796000000 },
+            secondary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: 1796500000 },
+          },
+        },
+      });
     case "turn/interrupt":
       send({ id: message.id, result: {} });
       notify("turn/completed", { turn: { id: turnId, status: "interrupted", error: null } });

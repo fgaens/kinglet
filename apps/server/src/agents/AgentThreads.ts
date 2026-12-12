@@ -16,6 +16,7 @@ import { AgentEvents } from "./AgentEvents.ts";
 import { AgentMcp } from "./AgentMcp.ts";
 import type { ApprovalRequest, RuntimeEvent } from "./AgentProvider.ts";
 import { AgentProviders } from "./AgentProviders.ts";
+import { AgentUsage } from "./AgentUsage.ts";
 import { AgentStore, newItemId, now, type StoredThread } from "./AgentStore.ts";
 import { messageContext, systemPrompt, threadTitle } from "./prompts.ts";
 
@@ -34,6 +35,7 @@ const make = Effect.gen(function* () {
   const mail = yield* MailStore;
   const config = yield* ServerConfig;
   const mcp = yield* AgentMcp;
+  const usage = yield* AgentUsage;
   const running = yield* FiberMap.make<ThreadId>();
   const approvals = new Map<ThreadItemId, PendingApproval>();
   const streamingText = new Map<ThreadItemId, string>();
@@ -176,6 +178,8 @@ const make = Effect.gen(function* () {
                 toolItems.set(event.callId, done);
                 return yield* put(threadId, done);
               }
+              case "UsageUpdated":
+                return yield* usage.update(stored.thread.provider, event.windows);
               case "TurnCompleted":
                 return;
               case "Error":

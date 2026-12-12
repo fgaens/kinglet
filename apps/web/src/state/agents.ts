@@ -17,6 +17,14 @@ export const threadDetailAtom = Atom.family((threadId: ThreadId) =>
   NaiClient.query("threads.get", { threadId }, { reactivityKeys: [threadKey(threadId)] }),
 );
 
+export const usageAtom = NaiClient.query("usage.get", undefined, {
+  reactivityKeys: ["usage"],
+});
+
+export const refreshUsageAtom = NaiClient.mutation("usage.refresh");
+
+export const usageOpenAtom = Atom.make(false).pipe(Atom.keepAlive);
+
 export const selectedThreadIdAtom = Atom.make<ThreadId | null>(null).pipe(Atom.keepAlive);
 export const assistantOpenAtom = Atom.make(false).pipe(Atom.keepAlive);
 
@@ -28,6 +36,8 @@ const handle = (event: AgentEvent) => {
       return Reactivity.invalidate(["threads"]);
     case "ThreadChanged":
       return Reactivity.invalidate([threadKey(event.threadId)]);
+    case "UsageChanged":
+      return Reactivity.invalidate(["usage"]);
     case "TextDelta":
       return Effect.gen(function* () {
         if (pendingDelta.has(event.threadId)) return;
