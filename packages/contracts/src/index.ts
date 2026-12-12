@@ -7,5 +7,6 @@ export * from "./mail.ts";
 export * from "./mailPresets.ts";
 export * from "./replies.ts";
 export * from "./server.ts";
+export * from "./suggestions.ts";
 export * from "./rpc.ts";
 export * from "./usage.ts";
