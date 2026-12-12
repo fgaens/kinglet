@@ -41,6 +41,8 @@ export const shortcutFor = (
       return actions.compose;
     case ".":
       return actions.ask;
+    case "v":
+      return actions.toggleReadAloud;
     default:
       return null;
   }
