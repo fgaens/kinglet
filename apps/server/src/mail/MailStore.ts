@@ -496,6 +496,10 @@ const make = Effect.gen(function* () {
     sql
       .withTransaction(
         Effect.gen(function* () {
+          const exists = yield* sql<{
+            readonly n: number;
+          }>`SELECT count(*) AS n FROM messages WHERE id = ${id}`;
+          if ((exists[0]?.n ?? 0) === 0) return;
           yield* sql`INSERT OR REPLACE INTO message_bodies ${sql.insert({
             message_id: id,
             text: body.text,

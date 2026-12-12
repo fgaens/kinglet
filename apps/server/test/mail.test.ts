@@ -1,10 +1,43 @@
 import { it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { describe, expect } from "vitest";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, subjects, withApp } from "./support/mailClient.ts";
 
 describe("mail accounts", () => {
+  it.live("keeps syncing when a message is moved while its body is being fetched", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Moved away");
+    const fetching = Deferred.makeUnsafe<void>();
+    const release = Deferred.makeUnsafe<void>();
+    fake.beforeSourceReturned = Deferred.succeed(fetching, undefined).pipe(
+      Effect.andThen(Deferred.await(release)),
+    );
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        yield* client["accounts.addImap"](input);
+        const scope = yield* inboxScope(client);
+        yield* Deferred.await(fetching);
+        const listed = yield* client["messages.list"]({ scope, limit: 10 });
+        yield* client["messages.move"]({
+          messageIds: listed.messages.map((message) => message.id),
+          target: { _tag: "role", role: "archive" },
+        });
+        fake.beforeSourceReturned = Effect.void;
+        yield* Deferred.succeed(release, undefined);
+        fake.deliver("INBOX", "Next mail");
+        fake.signal();
+        yield* eventually(
+          subjects(client, scope).pipe(
+            Effect.map((names) => (names.includes("Next mail") ? names : undefined)),
+          ),
+        );
+        const accounts = yield* client["accounts.list"]();
+        expect(accounts[0]?.syncStatus._tag).not.toBe("error");
+      }),
+    );
+  });
+
   it.live("rejects a wrong password without saving the account", () => {
     const fake = new FakeMailServer();
     return withApp(fake, (client) =>
