@@ -24,3 +24,7 @@ pnpm test:it      # integration tests against GreenMail (needs Docker)
 | `apps/web`           | React 19 + Vite + Tailwind 4 client                             |
 | `packages/contracts` | Schema + RPC contracts shared by server and clients             |
 | `openspec/`          | Specs and change proposals                                      |
+
+## License
+
+[MIT](LICENSE)
