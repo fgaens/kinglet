@@ -7,6 +7,7 @@ export * from "./followUps.ts";
 export * from "./ids.ts";
 export * from "./mail.ts";
 export * from "./mailPresets.ts";
+export * from "./notifications.ts";
 export * from "./replies.ts";
 export * from "./server.ts";
 export * from "./snooze.ts";

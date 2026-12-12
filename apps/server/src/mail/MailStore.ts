@@ -562,6 +562,25 @@ const make = Effect.gen(function* () {
       ? Effect.void
       : sql`DELETE FROM messages WHERE ${sql.in("id", ids)}`.pipe(Effect.asVoid, orDie);
 
+  const inboxWatermarks = sql<{ readonly id: string; readonly max_uid: number | null }>`
+    SELECT b.id, max(m.uid) AS max_uid FROM mailboxes b
+    LEFT JOIN messages m ON m.mailbox_id = b.id
+    WHERE b.role = 'inbox' GROUP BY b.id
+  `.pipe(
+    Effect.map(
+      (rows) => new Map(rows.map((row) => [row.id as MailboxId, row.max_uid ?? 0] as const)),
+    ),
+    orDie,
+  );
+
+  const inboxMessagesAbove = (mailboxId: MailboxId, uid: number) =>
+    sql<MessageRow>`
+      SELECT * FROM messages WHERE mailbox_id = ${mailboxId} AND uid > ${uid} ORDER BY uid
+    `.pipe(
+      Effect.map((rows) => rows.map(toMessage)),
+      orDie,
+    );
+
   const inboxFilter = sql`m.mailbox_id IN (SELECT id FROM mailboxes WHERE role = 'inbox')`;
 
   const untriagedInbox = (limit: number) =>
@@ -923,6 +942,8 @@ const make = Effect.gen(function* () {
     unsnooze,
     listSnoozes,
     takeDueSnoozes,
+    inboxWatermarks,
+    inboxMessagesAbove,
     untriagedInbox,
     countUntriagedInbox,
     saveTriage,
