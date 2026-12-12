@@ -52,6 +52,11 @@ export interface FlagChange {
   readonly remove?: ReadonlyArray<keyof MessageFlags>;
 }
 
+export interface SmtpEnvelope {
+  readonly from: string;
+  readonly to: ReadonlyArray<string>;
+}
+
 export interface MailConnection {
   readonly listFolders: Effect.Effect<ReadonlyArray<RemoteFolder>, MailProviderError>;
   readonly folderState: (path: string) => Effect.Effect<FolderState, MailProviderError>;
@@ -81,6 +86,20 @@ export interface MailConnection {
     uids: ReadonlyArray<number>,
     change: FlagChange,
   ) => Effect.Effect<void, MailProviderError>;
+  readonly move: (
+    path: string,
+    uids: ReadonlyArray<number>,
+    destination: string,
+  ) => Effect.Effect<void, MailProviderError>;
+  readonly expunge: (
+    path: string,
+    uids: ReadonlyArray<number>,
+  ) => Effect.Effect<void, MailProviderError>;
+  readonly append: (
+    path: string,
+    raw: Uint8Array,
+    flags: ReadonlyArray<keyof MessageFlags>,
+  ) => Effect.Effect<void, MailProviderError>;
 }
 
 export type AccountCredentials = {
@@ -99,4 +118,9 @@ export interface MailProviderAdapter {
     target: ConnectTarget,
   ) => Effect.Effect<MailConnection, MailProviderError, Scope.Scope>;
   readonly watchInbox: (target: ConnectTarget) => Stream.Stream<void, MailProviderError>;
+  readonly send: (
+    target: ConnectTarget,
+    envelope: SmtpEnvelope,
+    raw: Uint8Array,
+  ) => Effect.Effect<void, MailProviderError>;
 }

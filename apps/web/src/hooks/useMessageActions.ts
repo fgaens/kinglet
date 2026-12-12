@@ -1,0 +1,159 @@
+import { RegistryContext, useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
+import {
+  formatAddressInput,
+  replyDraft,
+  type AccountId,
+  type MessageSummary,
+  type MoveTarget,
+  type ReplyMode,
+} from "@nai/contracts";
+import { Cause, Exit } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { useContext } from "react";
+import {
+  accountsAtom,
+  composeAtom,
+  deleteMessagesAtom,
+  listLimitAtom,
+  mailboxesAtom,
+  messageDetailAtom,
+  messageListAtom,
+  messageListKey,
+  moveMessagesAtom,
+  noticeAtom,
+  scopeKey,
+  selectedMessageIdAtom,
+  selectedScopeAtom,
+  setFlagsAtom,
+} from "../state/mail.ts";
+
+const failureText = (cause: Cause.Cause<{ readonly message: string }>) => {
+  const error = Cause.findErrorOption(cause);
+  return error._tag === "Some" ? error.value.message : "Something went wrong";
+};
+
+export function useMessageActions() {
+  const registry = useContext(RegistryContext);
+  const scope = useAtomValue(selectedScopeAtom);
+  const limit = useAtomValue(listLimitAtom(scopeKey(scope)));
+  const list = AsyncResult.getOrElse(
+    useAtomValue(messageListAtom(messageListKey(scope, limit))),
+    () => null,
+  );
+  const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);
+  const mailboxes = AsyncResult.getOrElse(useAtomValue(mailboxesAtom), () => []);
+  const [selectedId, setSelectedId] = useAtom(selectedMessageIdAtom);
+  const setCompose = useAtomSet(composeAtom);
+  const setNotice = useAtomSet(noticeAtom);
+  const setFlags = useAtomSet(setFlagsAtom, { mode: "promiseExit" });
+  const move = useAtomSet(moveMessagesAtom, { mode: "promiseExit" });
+  const remove = useAtomSet(deleteMessagesAtom, { mode: "promiseExit" });
+
+  const messages = list?.messages ?? [];
+  const index = messages.findIndex((message) => message.id === selectedId);
+  const current: MessageSummary | null = messages[index] ?? null;
+
+  const notify = (text: string) => setNotice({ id: Date.now(), text });
+
+  const step = (offset: number) => {
+    if (messages.length === 0) return;
+    const next = index === -1 ? 0 : Math.min(Math.max(index + offset, 0), messages.length - 1);
+    const target = messages[next];
+    if (target !== undefined) setSelectedId(target.id);
+  };
+
+  const neighbourOf = (message: MessageSummary) => {
+    const at = messages.findIndex((entry) => entry.id === message.id);
+    return messages[at + 1] ?? messages[at - 1] ?? null;
+  };
+
+  const removeFromView = async (
+    run: () => Promise<Exit.Exit<void, { readonly message: string }>>,
+  ) => {
+    if (current === null) return;
+    const neighbour = neighbourOf(current);
+    const exit = await run();
+    if (Exit.isFailure(exit)) {
+      notify(failureText(exit.cause));
+      return;
+    }
+    setSelectedId(neighbour?.id ?? null);
+  };
+
+  const moveTo = (target: MoveTarget) =>
+    removeFromView(() => move({ payload: { messageIds: [current!.id], target } }));
+
+  const archive = () => moveTo({ _tag: "role", role: "archive" });
+
+  const trash = () => removeFromView(() => remove({ payload: { messageIds: [current!.id] } }));
+
+  const toggle = async (flag: "seen" | "flagged") => {
+    if (current === null) return;
+    const exit = await setFlags({
+      payload: { messageIds: [current.id], flags: { [flag]: !current.flags[flag] } },
+    });
+    if (Exit.isFailure(exit)) notify(failureText(exit.cause));
+  };
+
+  const defaultAccount = (): AccountId | null => {
+    if (current !== null) return current.accountId;
+    if (scope._tag === "mailbox") {
+      const mailbox = mailboxes.find((entry) => entry.id === scope.mailboxId);
+      if (mailbox !== undefined) return mailbox.accountId;
+    }
+    return accounts[0]?.id ?? null;
+  };
+
+  const compose = () => {
+    const accountId = defaultAccount();
+    if (accountId === null) {
+      notify("Add an account before writing mail");
+      return;
+    }
+    setCompose({
+      accountId,
+      to: "",
+      cc: "",
+      bcc: "",
+      subject: "",
+      text: "",
+      replyToMessageId: null,
+    });
+  };
+
+  const reply = (mode: ReplyMode) => {
+    if (selectedId === null) return;
+    const result = registry.get(messageDetailAtom(selectedId));
+    if (!AsyncResult.isSuccess(result)) {
+      notify("The message is still loading");
+      return;
+    }
+    const detail = result.value;
+    const account = accounts.find((entry) => entry.id === detail.summary.accountId);
+    if (account === undefined) return;
+    const draft = replyDraft(detail, mode, account.email);
+    setCompose({
+      accountId: account.id,
+      to: formatAddressInput(draft.to),
+      cc: formatAddressInput(draft.cc),
+      bcc: "",
+      subject: draft.subject,
+      text: draft.text,
+      replyToMessageId: mode === "forward" ? null : detail.summary.id,
+    });
+  };
+
+  return {
+    current,
+    next: () => step(1),
+    previous: () => step(-1),
+    archive,
+    trash,
+    toggleFlag: () => toggle("flagged"),
+    toggleRead: () => toggle("seen"),
+    reply,
+    compose,
+  };
+}
+
+export type MessageActions = ReturnType<typeof useMessageActions>;

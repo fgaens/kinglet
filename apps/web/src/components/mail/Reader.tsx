@@ -1,13 +1,93 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { MessageId } from "@nai/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { ArrowLeft, Paperclip } from "lucide-react";
+import {
+  Archive,
+  ArrowLeft,
+  Flag,
+  Forward,
+  Mail,
+  MailOpen,
+  Paperclip,
+  Reply,
+  ReplyAll,
+  Trash2,
+} from "lucide-react";
+import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { displayName, formatAddressList, formatBytes, formatFullDate } from "../../lib/format.ts";
 import { messageDetailAtom, selectedMessageIdAtom } from "../../state/mail.ts";
 import { IconButton } from "../ui/Button.tsx";
 import { HtmlBody, PlainTextBody } from "./EmailBody.tsx";
 
-function MessageView(props: { readonly messageId: MessageId; readonly onBack: () => void }) {
+function Toolbar(props: { readonly actions: MessageActions }) {
+  const { actions } = props;
+  const current = actions.current;
+  return (
+    <div className="flex shrink-0 items-center gap-0.5" role="toolbar" aria-label="Message actions">
+      <IconButton aria-label="Reply (r)" title="Reply (r)" onClick={() => actions.reply("reply")}>
+        <Reply className="size-4" />
+      </IconButton>
+      <IconButton
+        aria-label="Reply all (a)"
+        title="Reply all (a)"
+        onClick={() => actions.reply("replyAll")}
+      >
+        <ReplyAll className="size-4" />
+      </IconButton>
+      <IconButton
+        aria-label="Forward (f)"
+        title="Forward (f)"
+        onClick={() => actions.reply("forward")}
+      >
+        <Forward className="size-4" />
+      </IconButton>
+      <span className="mx-1 h-5 w-px bg-border" />
+      <IconButton
+        aria-label="Archive (e)"
+        title="Archive (e)"
+        disabled={current === null}
+        onClick={actions.archive}
+      >
+        <Archive className="size-4" />
+      </IconButton>
+      <IconButton
+        aria-label="Delete (#)"
+        title="Delete (#)"
+        disabled={current === null}
+        onClick={actions.trash}
+      >
+        <Trash2 className="size-4" />
+      </IconButton>
+      <IconButton
+        aria-label={current?.flags.flagged ? "Unflag (s)" : "Flag (s)"}
+        title={current?.flags.flagged ? "Unflag (s)" : "Flag (s)"}
+        aria-pressed={current?.flags.flagged ?? false}
+        disabled={current === null}
+        onClick={actions.toggleFlag}
+      >
+        <Flag className={`size-4 ${current?.flags.flagged ? "fill-warning text-warning" : ""}`} />
+      </IconButton>
+      <IconButton
+        aria-label={current?.flags.seen === false ? "Mark read (u)" : "Mark unread (u)"}
+        title={current?.flags.seen === false ? "Mark read (u)" : "Mark unread (u)"}
+        disabled={current === null}
+        onClick={actions.toggleRead}
+      >
+        {current?.flags.seen === false ? (
+          <MailOpen className="size-4" />
+        ) : (
+          <Mail className="size-4" />
+        )}
+      </IconButton>
+    </div>
+  );
+}
+
+function MessageView(props: {
+  readonly messageId: MessageId;
+  readonly actions: MessageActions;
+  readonly onBack: () => void;
+}) {
   const result = useAtomValue(messageDetailAtom(props.messageId));
   const detail = AsyncResult.getOrElse(result, () => null);
   return (
@@ -23,6 +103,7 @@ function MessageView(props: { readonly messageId: MessageId; readonly onBack: ()
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">
           {detail?.summary.subject || "(no subject)"}
         </h1>
+        <Toolbar actions={props.actions} />
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6">
         {detail === null ? (
@@ -73,7 +154,7 @@ function MessageView(props: { readonly messageId: MessageId; readonly onBack: ()
   );
 }
 
-export function Reader(props: { readonly onBack: () => void }) {
+export function Reader(props: { readonly actions: MessageActions; readonly onBack: () => void }) {
   const messageId = useAtomValue(selectedMessageIdAtom);
   if (messageId === null) {
     return (
@@ -82,5 +163,12 @@ export function Reader(props: { readonly onBack: () => void }) {
       </div>
     );
   }
-  return <MessageView key={messageId} messageId={messageId} onBack={props.onBack} />;
+  return (
+    <MessageView
+      key={messageId}
+      messageId={messageId}
+      actions={props.actions}
+      onBack={props.onBack}
+    />
+  );
 }

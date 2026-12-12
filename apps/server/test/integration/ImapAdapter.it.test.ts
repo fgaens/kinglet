@@ -1,6 +1,7 @@
 import { Effect, Fiber, Redacted, Stream } from "effect";
 import { ImapFlow } from "imapflow";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildMime } from "../../src/mail/compose/buildMime.ts";
 import { ImapAdapter } from "../../src/mail/imap/ImapAdapter.ts";
 import type { ConnectTarget } from "../../src/mail/MailProvider.ts";
 import { parseMessage } from "../../src/mail/parseMessage.ts";
@@ -11,7 +12,7 @@ describe.skipIf(!integrationEnabled)("ImapAdapter against GreenMail", () => {
   let server: GreenMail;
 
   beforeAll(async () => {
-    server = await startGreenMail(["jane:secret@example.com"]);
+    server = await startGreenMail(["jane:secret@example.com", "bob:secret@example.com"]);
   }, 60_000);
 
   afterAll(() => server?.stop());
@@ -25,19 +26,27 @@ describe.skipIf(!integrationEnabled)("ImapAdapter against GreenMail", () => {
     credentials: { _tag: "password", password: Redacted.make(password) },
   });
 
-  const append = async (subject: string) => {
+  const withClient = async <A>(user: string, run: (client: ImapFlow) => Promise<A>) => {
     const client = new ImapFlow({
       host: "127.0.0.1",
       port: server.imapPort,
       secure: false,
       doSTARTTLS: false,
-      auth: { user: "jane", pass: "secret" },
+      auth: { user, pass: "secret" },
       logger: false,
     });
     await client.connect();
-    await client.append("INBOX", rawMessage(subject, `Body of ${subject}`));
-    await client.logout();
+    try {
+      return await run(client);
+    } finally {
+      await client.logout();
+    }
   };
+
+  const append = (subject: string) =>
+    withClient("jane", async (client) => {
+      await client.append("INBOX", rawMessage(subject, `Body of ${subject}`));
+    });
 
   it("classifies a rejected password as auth", async () => {
     const exit = await Effect.runPromiseExit(Effect.scoped(ImapAdapter.connect(target("wrong"))));
@@ -91,4 +100,80 @@ describe.skipIf(!integrationEnabled)("ImapAdapter against GreenMail", () => {
     );
     expect(exit._tag).toBe("Success");
   }, 30_000);
+
+  it("sends over SMTP, saves to Sent, moves and expunges", async () => {
+    await withClient("jane", async (client) => {
+      await client.mailboxCreate("Sent");
+      await client.mailboxCreate("Archive");
+    });
+    const mime = await buildMime({
+      from: { name: "Jane", address: "jane@example.com" },
+      to: [{ name: "Bob", address: "bob@example.com" }],
+      cc: [],
+      bcc: [],
+      subject: "Lunch?",
+      text: "Noon?",
+      inReplyTo: null,
+      references: [],
+    });
+    await Effect.runPromise(ImapAdapter.send(target(), mime.envelope, mime.raw));
+    const bobSubjects = await withClient("bob", async (client) => {
+      const lock = await client.getMailboxLock("INBOX");
+      try {
+        const subjects: Array<string> = [];
+        for await (const message of client.fetch("1:*", { envelope: true })) {
+          subjects.push(message.envelope?.subject ?? "");
+        }
+        return subjects;
+      } finally {
+        lock.release();
+      }
+    });
+    expect(bobSubjects).toContain("Lunch?");
+
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const connection = yield* ImapAdapter.connect(target());
+          yield* connection.append("Sent", mime.raw, ["seen"]);
+          const sent = yield* connection.fetchNewest("Sent", 10);
+          const inbox = yield* connection.fetchNewest("INBOX", 10);
+          const first = inbox[0];
+          if (first === undefined) throw new Error("empty inbox");
+          yield* connection.move("INBOX", [first.uid], "Archive");
+          const archived = yield* connection.fetchNewest("Archive", 10);
+          const inboxAfter = yield* connection.fetchNewest("INBOX", 10);
+          yield* connection.expunge(
+            "Archive",
+            archived.map((header) => header.uid),
+          );
+          const archiveAfter = yield* connection.fetchNewest("Archive", 10);
+          return { sent, inbox, archived, inboxAfter, archiveAfter, moved: first.subject };
+        }),
+      ),
+    );
+    expect(result.sent[0]?.messageId).toBe(mime.messageIdHeader);
+    expect(result.sent[0]?.flags.seen).toBe(true);
+    expect(result.archived.map((header) => header.subject)).toEqual([result.moved]);
+    expect(result.inboxAfter).toHaveLength(result.inbox.length - 1);
+    expect(result.archiveAfter).toHaveLength(0);
+  });
+
+  it("classifies a rejected SMTP login as auth", async () => {
+    const mime = await buildMime({
+      from: { name: "", address: "jane@example.com" },
+      to: [{ name: "", address: "bob@example.com" }],
+      cc: [],
+      bcc: [],
+      subject: "Nope",
+      text: "",
+      inReplyTo: null,
+      references: [],
+    });
+    const exit = await Effect.runPromiseExit(
+      ImapAdapter.send(target("wrong"), mime.envelope, mime.raw),
+    );
+    expect(exit._tag).toBe("Failure");
+    if (exit._tag === "Failure") expect(JSON.stringify(exit.cause)).toContain('"auth"');
+  });
 });

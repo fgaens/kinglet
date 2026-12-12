@@ -18,7 +18,8 @@
     "@nai/contracts": "workspace:*",
     "effect": "catalog:",
     "imapflow": "catalog:",
-    "mailparser": "catalog:"
+    "mailparser": "catalog:",
+    "nodemailer": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

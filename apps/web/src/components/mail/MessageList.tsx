@@ -1,7 +1,7 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { Account, MessageSummary } from "@nai/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { Flag, Menu, Paperclip } from "lucide-react";
+import { Flag, Menu, Paperclip, SquarePen } from "lucide-react";
 import { useState } from "react";
 import { displayName, formatListDate } from "../../lib/format.ts";
 import {
@@ -80,6 +80,7 @@ function MessageRow(props: {
 export function MessageList(props: {
   readonly onShowFolders: () => void;
   readonly onOpenMessage: () => void;
+  readonly onCompose: () => void;
 }) {
   const scope = useAtomValue(selectedScopeAtom);
   const [limit, setLimit] = useAtom(listLimitAtom(scopeKey(scope)));
@@ -128,6 +129,14 @@ export function MessageList(props: {
           {title === "INBOX" ? "Inbox" : title}
         </h1>
         {result.waiting ? <span className="text-xs text-muted">Updating…</span> : null}
+        <IconButton
+          aria-label="New message (c)"
+          title="New message (c)"
+          className="-mr-2"
+          onClick={props.onCompose}
+        >
+          <SquarePen className="size-4" />
+        </IconButton>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {list === null ? (

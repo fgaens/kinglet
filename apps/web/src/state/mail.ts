@@ -1,4 +1,4 @@
-import type { MailEvent, MessageId, MessageListScope } from "@nai/contracts";
+import type { AccountId, MailEvent, MessageId, MessageListScope } from "@nai/contracts";
 import { Effect, Stream } from "effect";
 import { Atom, Reactivity } from "effect/reactivity";
 import { NaiClient } from "../rpc/client.ts";
@@ -67,3 +67,23 @@ export const loadOlderAtom = NaiClient.mutation("messages.loadOlder");
 export const addAccountAtom = NaiClient.mutation("accounts.addImap");
 export const removeAccountAtom = NaiClient.mutation("accounts.remove");
 export const syncNowAtom = NaiClient.mutation("accounts.syncNow");
+export const sendMailAtom = NaiClient.mutation("mail.send");
+export const setFlagsAtom = NaiClient.mutation("messages.setFlags");
+export const moveMessagesAtom = NaiClient.mutation("messages.move");
+export const deleteMessagesAtom = NaiClient.mutation("messages.delete");
+
+export interface ComposeState {
+  readonly accountId: AccountId;
+  readonly to: string;
+  readonly cc: string;
+  readonly bcc: string;
+  readonly subject: string;
+  readonly text: string;
+  readonly replyToMessageId: MessageId | null;
+}
+
+export const composeAtom = Atom.make<ComposeState | null>(null).pipe(Atom.keepAlive);
+
+export const noticeAtom = Atom.make<{ readonly id: number; readonly text: string } | null>(
+  null,
+).pipe(Atom.keepAlive);

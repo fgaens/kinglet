@@ -16,6 +16,7 @@ import {
   normalizeMessageId,
   roleFor,
 } from "./mapping.ts";
+import { sendSmtp } from "../smtp/SmtpSender.ts";
 
 const unreachableCodes = new Set([
   "ECONNREFUSED",
@@ -232,10 +233,31 @@ const makeConnection = (client: ImapFlow): MailConnection => ({
         await client.messageFlagsRemove(range, change.remove.map(imapFlag), { uid: true });
       }
     }),
+
+  move: (path, uids, destination) =>
+    withLock(client, path, async () => {
+      if (uids.length === 0) return;
+      const result = await client.messageMove(uids.join(","), destination, { uid: true });
+      if (result === false) throw new Error(`Could not move messages to ${destination}`);
+    }),
+
+  expunge: (path, uids) =>
+    withLock(client, path, async () => {
+      if (uids.length === 0) return;
+      const deleted = await client.messageDelete(uids.join(","), { uid: true });
+      if (!deleted) throw new Error("Could not delete messages");
+    }),
+
+  append: (path, raw, flags) =>
+    attempt(async () => {
+      const result = await client.append(path, Buffer.from(raw), flags.map(imapFlag));
+      if (result === false) throw new Error(`Could not save the message to ${path}`);
+    }),
 });
 
 export const ImapAdapter: MailProviderAdapter = {
   kind: "imap",
+  send: sendSmtp,
   connect: (target) => openClient(target).pipe(Effect.map(makeConnection)),
   watchInbox: (target) =>
     Stream.unwrap(

@@ -405,7 +405,10 @@ const make = Effect.gen(function* () {
       )
       .pipe(orDie);
 
-  const setLocalFlags = (messageId: MessageId, flags: Partial<MessageFlags>) =>
+  const setLocalFlags = (
+    messageId: MessageId,
+    flags: { readonly [K in keyof MessageFlags]?: boolean | undefined },
+  ) =>
     Effect.gen(function* () {
       const updates: Record<string, number> = {};
       for (const [key, value] of Object.entries(flags)) {
@@ -482,6 +485,35 @@ const make = Effect.gen(function* () {
       orDie,
     );
 
+  const getMessages = (ids: ReadonlyArray<MessageId>) =>
+    ids.length === 0
+      ? Effect.succeed([] as ReadonlyArray<StoredMessage>)
+      : sql<MessageRow>`SELECT * FROM messages WHERE ${sql.in("id", ids)}`.pipe(
+          Effect.map((rows) => rows.map(toMessage)),
+          orDie,
+        );
+
+  const deleteMessages = (ids: ReadonlyArray<MessageId>) =>
+    ids.length === 0
+      ? Effect.void
+      : sql`DELETE FROM messages WHERE ${sql.in("id", ids)}`.pipe(Effect.asVoid, orDie);
+
+  const findMailboxByRole = (accountId: AccountId, role: MailboxRole) =>
+    listMailboxes(accountId).pipe(
+      Effect.map((mailboxes) =>
+        Option.fromNullishOr(mailboxes.find((mailbox) => mailbox.role === role)),
+      ),
+    );
+
+  const adjustCounts = (
+    mailboxId: MailboxId,
+    delta: { readonly total: number; readonly unread: number },
+  ) =>
+    sql`UPDATE mailboxes SET total = max(total + ${delta.total}, 0), unread = max(unread + ${delta.unread}, 0) WHERE id = ${mailboxId}`.pipe(
+      Effect.asVoid,
+      orDie,
+    );
+
   const toDetail = (message: StoredMessage, body: StoredBody): MessageDetail => ({
     summary: message.summary,
     messageIdHeader: message.messageIdHeader,
@@ -513,6 +545,10 @@ const make = Effect.gen(function* () {
     listMessages,
     countMessages,
     getMessage,
+    getMessages,
+    deleteMessages,
+    findMailboxByRole,
+    adjustCounts,
     getBody,
     saveBody,
     messagesWithoutBody,

@@ -5,7 +5,16 @@ import {
   type MailConnection,
   type MailProviderAdapter,
   type RemoteHeader,
+  type SmtpEnvelope,
 } from "../../src/mail/MailProvider.ts";
+
+export interface SentMessage {
+  readonly envelope: SmtpEnvelope;
+  readonly raw: string;
+}
+
+const headerValue = (raw: string, name: string) =>
+  new RegExp(`^${name}:\\s*(.*)$`, "im").exec(raw)?.[1]?.trim() ?? null;
 
 export interface FakeMessage {
   uid: number;
@@ -42,6 +51,8 @@ export class FakeMailServer {
   unreachable = false;
   connects = 0;
   readonly seenFlagsSet: Array<number> = [];
+  readonly sent: Array<SentMessage> = [];
+  smtpError: MailProviderError | null = null;
   private readonly signals = Effect.runSync(PubSub.unbounded<void>());
 
   constructor() {
@@ -80,6 +91,12 @@ export class FakeMailServer {
         hasAttachments: false,
       },
     });
+    return uid;
+  }
+
+  private place(folder: FakeFolder, message: Omit<FakeMessage, "uid">) {
+    const uid = folder.nextUid++;
+    folder.messages.push({ ...message, uid, header: { ...message.header, uid } });
     return uid;
   }
 
@@ -177,6 +194,45 @@ export class FakeMailServer {
             }
           }),
         ),
+      move: (path, uids, destination) =>
+        Effect.all([this.folder(path), this.folder(destination)]).pipe(
+          Effect.map(([source, target]) => {
+            const moving = source.messages.filter((m) => uids.includes(m.uid));
+            source.messages = source.messages.filter((m) => !uids.includes(m.uid));
+            for (const message of moving) this.place(target, message);
+          }),
+        ),
+      expunge: (path, uids) =>
+        this.folder(path).pipe(
+          Effect.map((folder) => {
+            folder.messages = folder.messages.filter((m) => !uids.includes(m.uid));
+          }),
+        ),
+      append: (path, raw, flags) =>
+        this.folder(path).pipe(
+          Effect.map((folder) => {
+            const source = new TextDecoder().decode(raw);
+            const flagSet = { ...noFlags };
+            for (const flag of flags) flagSet[flag] = true;
+            this.place(folder, {
+              source,
+              header: {
+                uid: 0,
+                messageId: headerValue(source, "Message-ID"),
+                inReplyTo: headerValue(source, "In-Reply-To"),
+                subject: headerValue(source, "Subject") ?? "",
+                from: [],
+                to: [],
+                cc: [],
+                replyTo: [],
+                date: new Date(),
+                flags: flagSet,
+                size: raw.length,
+                hasAttachments: false,
+              },
+            });
+          }),
+        ),
     };
   }
 
@@ -204,5 +260,11 @@ export class FakeMailServer {
         return Effect.succeed(this.connection());
       }),
     watchInbox: () => Stream.fromPubSub(this.signals),
+    send: (_target, envelope, raw) =>
+      Effect.suspend(() => {
+        if (this.smtpError !== null) return Effect.fail(this.smtpError);
+        this.sent.push({ envelope, raw: new TextDecoder().decode(raw) });
+        return Effect.void;
+      }),
   };
 }

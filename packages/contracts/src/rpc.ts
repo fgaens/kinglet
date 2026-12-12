@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
+import { ComposeError, Draft, FlagUpdate, MessageIds, MoveTarget, SendResult } from "./compose.ts";
 import { AccountId, MailboxId, MessageId } from "./ids.ts";
 import {
   Account,
@@ -35,5 +36,15 @@ export class NaiRpcs extends RpcGroup.make(
     success: MessageDetail,
     error: MailError,
   }),
+  Rpc.make("messages.setFlags", {
+    payload: { messageIds: MessageIds, flags: FlagUpdate },
+    error: MailError,
+  }),
+  Rpc.make("messages.move", {
+    payload: { messageIds: MessageIds, target: MoveTarget },
+    error: MailError,
+  }),
+  Rpc.make("messages.delete", { payload: { messageIds: MessageIds }, error: MailError }),
+  Rpc.make("mail.send", { payload: { draft: Draft }, success: SendResult, error: ComposeError }),
   Rpc.make("mail.events", { success: MailEvent, stream: true }),
 ) {}

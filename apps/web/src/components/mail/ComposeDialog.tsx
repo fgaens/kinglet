@@ -1,0 +1,178 @@
+import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
+import { parseAddressList, type ComposeError } from "@nai/contracts";
+import { Cause, Exit } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { Send } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import {
+  accountsAtom,
+  composeAtom,
+  noticeAtom,
+  sendMailAtom,
+  type ComposeState,
+} from "../../state/mail.ts";
+import { Button } from "../ui/Button.tsx";
+import { Dialog } from "../ui/Dialog.tsx";
+import { Field, Input, Select } from "../ui/Field.tsx";
+
+const textArea =
+  "min-h-64 w-full resize-y rounded-md border border-border bg-surface-raised p-2.5 font-[inherit] text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent/20";
+
+function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: () => void }) {
+  const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);
+  const send = useAtomSet(sendMailAtom, { mode: "promiseExit" });
+  const setNotice = useAtomSet(noticeAtom);
+  const [draft, setDraft] = useState(props.initial);
+  const [showCopies, setShowCopies] = useState(props.initial.cc !== "" || props.initial.bcc !== "");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const replying = props.initial.replyToMessageId !== null;
+
+  const update = (patch: Partial<ComposeState>) => setDraft((value) => ({ ...value, ...patch }));
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const to = parseAddressList(draft.to);
+    const cc = parseAddressList(draft.cc);
+    const bcc = parseAddressList(draft.bcc);
+    const invalid = [...to.invalid, ...cc.invalid, ...bcc.invalid];
+    if (invalid.length > 0) {
+      setError(`Invalid address: ${invalid.join(", ")}`);
+      return;
+    }
+    if (to.addresses.length + cc.addresses.length + bcc.addresses.length === 0) {
+      setError("Add at least one recipient");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const exit = await send({
+      payload: {
+        draft: {
+          accountId: draft.accountId,
+          to: to.addresses,
+          cc: cc.addresses,
+          bcc: bcc.addresses,
+          subject: draft.subject,
+          text: draft.text,
+          replyToMessageId: draft.replyToMessageId,
+        },
+      },
+    });
+    setBusy(false);
+    if (Exit.isFailure(exit)) {
+      const failure = Cause.findErrorOption(exit.cause);
+      setError(
+        failure._tag === "Some"
+          ? (failure.value as ComposeError).message
+          : "Sending failed. Check your connection and try again.",
+      );
+      return;
+    }
+    setNotice({ id: Date.now(), text: "Message sent" });
+    props.onClose();
+  };
+
+  return (
+    <form className="flex flex-col gap-3" onSubmit={submit}>
+      <Field label="From">
+        <Select
+          value={draft.accountId}
+          disabled={replying}
+          onChange={(event) =>
+            update({ accountId: event.target.value as ComposeState["accountId"] })
+          }
+        >
+          {accounts.map((account) => (
+            <option key={account.id} value={account.id}>
+              {account.displayName === ""
+                ? account.email
+                : `${account.displayName} <${account.email}>`}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="To">
+        <div className="flex gap-2">
+          <Input
+            className="flex-1"
+            value={draft.to}
+            placeholder="name@example.com, …"
+            autoFocus={draft.to === ""}
+            onChange={(event) => update({ to: event.target.value })}
+          />
+          {showCopies ? null : (
+            <Button variant="ghost" onClick={() => setShowCopies(true)}>
+              Cc/Bcc
+            </Button>
+          )}
+        </div>
+      </Field>
+      {showCopies ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Cc">
+            <Input value={draft.cc} onChange={(event) => update({ cc: event.target.value })} />
+          </Field>
+          <Field label="Bcc">
+            <Input value={draft.bcc} onChange={(event) => update({ bcc: event.target.value })} />
+          </Field>
+        </div>
+      ) : null}
+      <Field label="Subject">
+        <Input
+          value={draft.subject}
+          onChange={(event) => update({ subject: event.target.value })}
+        />
+      </Field>
+      <textarea
+        aria-label="Message"
+        className={textArea}
+        value={draft.text}
+        autoFocus={draft.to !== ""}
+        onChange={(event) => update({ text: event.target.value })}
+        onFocus={(event) => {
+          if (replying && event.target.selectionStart === event.target.value.length) {
+            event.target.setSelectionRange(0, 0);
+          }
+        }}
+      />
+      {error === null ? null : (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button onClick={props.onClose}>Discard</Button>
+        <Button type="submit" variant="primary" disabled={busy}>
+          <Send className="size-4" />
+          {busy ? "Sending…" : "Send"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+export function ComposeDialog() {
+  const [compose, setCompose] = useAtom(composeAtom);
+  const close = () => setCompose(null);
+  return (
+    <Dialog
+      open={compose !== null}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      title={
+        compose === null
+          ? "New message"
+          : compose.replyToMessageId !== null
+            ? "Reply"
+            : compose.subject.startsWith("Fwd:")
+              ? "Forward"
+              : "New message"
+      }
+      width="max-w-2xl"
+    >
+      {compose === null ? null : <ComposeForm initial={compose} onClose={close} />}
+    </Dialog>
+  );
+}

@@ -2,6 +2,8 @@ import { NaiRpcs, type IsoDateTime } from "@nai/contracts";
 import { Effect } from "effect";
 import { ServerConfig } from "../config/ServerConfig.ts";
 import { MailAccounts } from "../mail/MailAccounts.ts";
+import { MailActions } from "../mail/MailActions.ts";
+import { MailComposer } from "../mail/MailComposer.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailStore, sortMailboxes } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
@@ -13,6 +15,8 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
     const store = yield* MailStore;
     const sync = yield* MailSync;
     const events = yield* MailEvents;
+    const composer = yield* MailComposer;
+    const actions = yield* MailActions;
 
     return NaiRpcs.of({
       "server.getInfo": () =>
@@ -60,6 +64,10 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
         }),
       "messages.loadOlder": ({ scope }) => sync.loadOlder(scope),
       "messages.get": ({ messageId }) => sync.getDetail(messageId),
+      "messages.setFlags": ({ messageIds, flags }) => actions.setFlags(messageIds, flags),
+      "messages.move": ({ messageIds, target }) => actions.move(messageIds, target),
+      "messages.delete": ({ messageIds }) => actions.delete(messageIds),
+      "mail.send": ({ draft }) => composer.send(draft),
       "mail.events": () => events.stream,
     });
   }),

@@ -4,8 +4,7 @@ import * as NodeFs from "node:fs";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
 import { ServerConfig } from "../../src/config/ServerConfig.ts";
-import { MailAccounts } from "../../src/mail/MailAccounts.ts";
-import { MailCore } from "../../src/mail/MailLayer.ts";
+import { MailCore, MailFeatures } from "../../src/mail/MailLayer.ts";
 import { MailProviders } from "../../src/mail/MailProviders.ts";
 import { makeSqlLayer } from "../../src/persistence/Sql.ts";
 import { RpcHandlersLive } from "../../src/rpc/handlers.ts";
@@ -48,7 +47,7 @@ export const makeTestApp = (
         }),
       );
   return RpcHandlersLive.pipe(
-    Layer.provideMerge(MailAccounts.layer),
+    Layer.provideMerge(MailFeatures),
     Layer.provideMerge(MailCore),
     Layer.provideMerge(Layer.mergeAll(SecretStore.layer, providers)),
     Layer.provideMerge(makeSqlLayer(NodePath.join(home, "userdata", "nai.sqlite"))),

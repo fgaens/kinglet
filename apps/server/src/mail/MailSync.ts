@@ -8,7 +8,6 @@ import {
   type MessageListScope,
 } from "@nai/contracts";
 import { Context, Effect, FiberMap, Layer, Option, Queue, RcMap, Schedule, Stream } from "effect";
-import { SqlClient } from "effect/sql";
 import { SecretStore } from "../secrets/SecretStore.ts";
 import { MailEvents } from "./MailEvents.ts";
 import { MailProviderError, type ConnectTarget, type MailConnection } from "./MailProvider.ts";
@@ -21,7 +20,7 @@ export const OLDER_PAGE = 100;
 export const BODY_PREFETCH = 50;
 export const POLL_INTERVAL = "5 minutes";
 
-const toMailError = (error: MailProviderError) =>
+export const toMailError = (error: MailProviderError) =>
   new MailError({ reason: error.reason, message: error.message });
 
 const now = () => new Date().toISOString() as IsoDateTime;
@@ -31,7 +30,6 @@ const make = Effect.gen(function* () {
   const events = yield* MailEvents;
   const secrets = yield* SecretStore;
   const providers = yield* MailProviders;
-  const sql = yield* SqlClient.SqlClient;
   const workers = yield* FiberMap.make<AccountId>();
   const triggers = new Map<AccountId, Queue.Queue<void>>();
 
@@ -288,9 +286,7 @@ const make = Effect.gen(function* () {
         Effect.andThen(
           Effect.gen(function* () {
             yield* store.setLocalFlags(messageId, { seen: true });
-            yield* sql`UPDATE mailboxes SET unread = max(unread - 1, 0) WHERE id = ${mailbox.id}`.pipe(
-              Effect.orDie,
-            );
+            yield* store.adjustCounts(mailbox.id, { total: 0, unread: -1 });
             yield* events.publish({
               _tag: "MessagesChanged",
               accountId: mailbox.accountId,
