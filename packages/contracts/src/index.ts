@@ -12,6 +12,7 @@ export * from "./replies.ts";
 export * from "./server.ts";
 export * from "./snooze.ts";
 export * from "./suggestions.ts";
+export * from "./threadExport.ts";
 export * from "./triage.ts";
 export * from "./rpc.ts";
 export * from "./usage.ts";
