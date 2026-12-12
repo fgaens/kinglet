@@ -1,7 +1,9 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   busiestWindow,
+  describePace,
   formatResetsIn,
+  usagePace,
   usageTone,
   type ProviderUsage,
   type UsageTone,
@@ -30,10 +32,27 @@ const toneText: Record<UsageTone, string> = {
 
 const percent = (value: number) => `${Math.round(value)}%`;
 
+const paceText = (window: UsageWindow, now: Date) => {
+  const pace = usagePace(window, now);
+  return pace === null ? null : describePace(pace, now);
+};
+
 const windowSummary = (window: UsageWindow, now: Date) =>
-  [`${window.label} ${percent(window.usedPercent)}`, formatResetsIn(window.resetsAt, now)]
+  [
+    `${window.label} ${percent(window.usedPercent)}`,
+    paceText(window, now),
+    formatResetsIn(window.resetsAt, now),
+  ]
     .filter((part) => part !== null)
     .join(" · ");
+
+const runsOutEarly = (windows: ReadonlyArray<UsageWindow>, now: Date) =>
+  windows.some((window) => usagePace(window, now)?.runsOutAt != null);
+
+const meterTone = (windows: ReadonlyArray<UsageWindow>, window: UsageWindow, now: Date) => {
+  const tone = usageTone(window.usedPercent);
+  return tone === "ok" && runsOutEarly(windows, now) ? "warn" : tone;
+};
 
 export function UsageMeter() {
   const usage = AsyncResult.getOrElse(useAtomValue(usageAtom), () => []);
@@ -59,7 +78,7 @@ export function UsageMeter() {
       onClick={() => setOpen(!open)}
     >
       {meters.map(({ entry, window }) => {
-        const tone = usageTone(window.usedPercent);
+        const tone = meterTone(entry.windows, window, now);
         return (
           <span
             key={entry.provider}
@@ -85,17 +104,36 @@ export function UsageMeter() {
 function WindowRow(props: { readonly window: UsageWindow; readonly now: Date }) {
   const { window } = props;
   const tone = usageTone(window.usedPercent);
-  const resets = formatResetsIn(window.resetsAt, props.now);
+  const pace = usagePace(window, props.now);
+  const details = [
+    pace === null ? null : describePace(pace, props.now),
+    formatResetsIn(window.resetsAt, props.now),
+  ].filter((part) => part !== null);
   return (
     <li className="flex flex-col gap-1">
       <div className="flex items-baseline gap-2 text-xs">
         <span className="flex-1">{window.label}</span>
         <span className={`tabular-nums ${toneText[tone]}`}>{percent(window.usedPercent)}</span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-border">
-        <div className={`h-full ${toneBar[tone]}`} style={{ width: `${window.usedPercent}%` }} />
+      <div className="relative h-1.5 rounded-full bg-border">
+        <div
+          className={`h-full rounded-full ${toneBar[tone]}`}
+          style={{ width: `${window.usedPercent}%` }}
+        />
+        {pace === null ? null : (
+          <div
+            aria-hidden
+            title="Even pace"
+            className="absolute -top-0.5 h-2.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground/70"
+            style={{ left: `${pace.expectedPercent}%` }}
+          />
+        )}
       </div>
-      {resets === null ? null : <span className="text-[11px] text-muted">{resets}</span>}
+      {details.length === 0 ? null : (
+        <span className={`text-[11px] ${pace?.runsOutAt != null ? "text-warning" : "text-muted"}`}>
+          {details.join(" · ")}
+        </span>
+      )}
     </li>
   );
 }
