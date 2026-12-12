@@ -70,7 +70,7 @@ describe("Codex app-server adapter", () => {
       });
       expect(events.at(-1)).toEqual({
         _tag: "TurnCompleted",
-        usage: { inputTokens: 12, outputTokens: 3 },
+        usage: { inputTokens: 12, outputTokens: 3, costUsd: null, cumulative: false },
       });
       const start = sent().find((message) => message.method === "thread/start");
       expect(start?.params).toMatchObject({

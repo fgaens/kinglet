@@ -16,6 +16,8 @@ export class AgentProviderError extends Data.TaggedError("AgentProviderError")<{
 export interface TokenUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
+  readonly costUsd: number | null;
+  readonly cumulative: boolean;
 }
 
 export type RuntimeEvent =

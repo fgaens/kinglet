@@ -69,7 +69,10 @@ describe("claudeEvents", () => {
       { _tag: "MessageCompleted", messageId: "msg_1", text: "Hello" },
       { _tag: "ToolStarted", callId: "tu_1", name: "mcp__nai__archive", input: '{"id":"m1"}' },
       { _tag: "ToolCompleted", callId: "tu_1", output: "done", failed: false },
-      { _tag: "TurnCompleted", usage: { inputTokens: 10, outputTokens: 2 } },
+      {
+        _tag: "TurnCompleted",
+        usage: { inputTokens: 10, outputTokens: 2, costUsd: null, cumulative: false },
+      },
     ]);
   });
 

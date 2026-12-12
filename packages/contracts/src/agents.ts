@@ -26,6 +26,24 @@ export const ThreadStatus = Schema.Union([
 ]);
 export type ThreadStatus = typeof ThreadStatus.Type;
 
+export const ThreadUsage = Schema.Struct({
+  inputTokens: Schema.Int,
+  outputTokens: Schema.Int,
+  costUsd: Schema.NullOr(Schema.Number),
+  turns: Schema.Int,
+});
+export type ThreadUsage = typeof ThreadUsage.Type;
+
+export const formatTokens = (count: number) =>
+  count < 1000
+    ? `${count}`
+    : count < 1_000_000
+      ? `${(count / 1000).toFixed(count < 100_000 ? 1 : 0)}k`
+      : `${(count / 1_000_000).toFixed(1)}M`;
+
+export const formatCost = (usd: number) =>
+  usd < 0.01 ? "<$0.01" : `$${usd.toFixed(usd < 10 ? 2 : 0)}`;
+
 export const AssistantThread = Schema.Struct({
   id: ThreadId,
   provider: AgentProviderKind,
@@ -33,6 +51,7 @@ export const AssistantThread = Schema.Struct({
   title: Schema.String,
   contextMessageId: Schema.NullOr(MessageId),
   status: ThreadStatus,
+  usage: ThreadUsage,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });

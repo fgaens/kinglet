@@ -7,8 +7,9 @@ import type {
   RuntimeMode,
   ThreadId,
   ThreadItem,
+  ThreadUsage,
 } from "@nai/contracts";
-import { toolLabel } from "@nai/contracts";
+import { formatCost, formatTokens, toolLabel } from "@nai/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -71,6 +72,25 @@ const statusLabel = (thread: AssistantThread) => {
       return null;
   }
 };
+
+const usageLabel = (usage: ThreadUsage) => {
+  if (usage.turns === 0) return null;
+  const tokens = `${formatTokens(usage.inputTokens + usage.outputTokens)} tokens`;
+  return usage.costUsd === null ? tokens : `${tokens} · ${formatCost(usage.costUsd)}`;
+};
+
+const usageTitle = (usage: ThreadUsage) =>
+  `${usage.inputTokens.toLocaleString()} in · ${usage.outputTokens.toLocaleString()} out · ${usage.turns} ${usage.turns === 1 ? "turn" : "turns"}`;
+
+function UsageText(props: { readonly usage: ThreadUsage }) {
+  const label = usageLabel(props.usage);
+  if (label === null) return null;
+  return (
+    <span className="shrink-0 text-xs text-muted tabular-nums" title={usageTitle(props.usage)}>
+      {label}
+    </span>
+  );
+}
 
 function StatusDot(props: { readonly thread: AssistantThread }) {
   const color =
@@ -322,6 +342,7 @@ function ThreadView(props: { readonly threadId: ThreadId; readonly onBack: () =>
           <ArrowLeft className="size-4" />
         </IconButton>
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{detail.thread.title}</span>
+        <UsageText usage={detail.thread.usage} />
         <span className="rounded bg-surface px-1.5 py-0.5 text-xs text-muted capitalize">
           {detail.thread.provider}
         </span>
@@ -503,6 +524,7 @@ function ThreadList(props: { readonly onOpen: (id: ThreadId) => void }) {
           >
             <StatusDot thread={thread} />
             <span className="min-w-0 flex-1 truncate text-sm">{thread.title}</span>
+            <UsageText usage={thread.usage} />
             <span className="shrink-0 text-xs text-muted">
               {statusLabel(thread) ?? thread.provider}
             </span>

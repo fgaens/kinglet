@@ -12,6 +12,7 @@ import {
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import * as NodeCrypto from "node:crypto";
+import { emptyUsage, parseUsageState, publicUsage, type UsageState } from "./threadUsage.ts";
 
 interface ThreadRow {
   readonly id: string;
@@ -21,6 +22,7 @@ interface ThreadRow {
   readonly context_message_id: string | null;
   readonly status_json: string;
   readonly provider_session_id: string | null;
+  readonly usage_json: string;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -43,6 +45,7 @@ const toThread = (row: ThreadRow): StoredThread => ({
     title: row.title,
     contextMessageId: row.context_message_id as MessageId | null,
     status: decodeStatus(row.status_json),
+    usage: publicUsage(parseUsageState(row.usage_json)),
     createdAt: row.created_at as IsoDateTime,
     updatedAt: row.updated_at as IsoDateTime,
   },
@@ -94,6 +97,7 @@ const make = Effect.gen(function* () {
         title: input.title,
         contextMessageId: input.contextMessageId,
         status: { _tag: "idle" },
+        usage: publicUsage(emptyUsage),
         createdAt: at,
         updatedAt: at,
       };
@@ -114,6 +118,18 @@ const make = Effect.gen(function* () {
 
   const setProvider = (id: ThreadId, provider: AgentProviderKind) =>
     sql`UPDATE threads SET provider = ${provider}, provider_session_id = NULL, updated_at = ${now()} WHERE id = ${id}`.pipe(
+      Effect.asVoid,
+      orDie,
+    );
+
+  const getUsageState = (id: ThreadId) =>
+    sql<{ readonly usage_json: string }>`SELECT usage_json FROM threads WHERE id = ${id}`.pipe(
+      Effect.map((rows) => parseUsageState(rows[0]?.usage_json ?? "{}")),
+      orDie,
+    );
+
+  const setUsageState = (id: ThreadId, state: UsageState) =>
+    sql`UPDATE threads SET usage_json = ${JSON.stringify(state)} WHERE id = ${id}`.pipe(
       Effect.asVoid,
       orDie,
     );
@@ -189,6 +205,8 @@ const make = Effect.gen(function* () {
     setStatus,
     setProviderSession,
     setProvider,
+    getUsageState,
+    setUsageState,
     deleteThread,
     listItems,
     putItem,

@@ -19,6 +19,7 @@ import type { ApprovalRequest, RuntimeEvent } from "./AgentProvider.ts";
 import { AgentProviders } from "./AgentProviders.ts";
 import { AgentUsage } from "./AgentUsage.ts";
 import { AgentStore, newItemId, now, type StoredThread } from "./AgentStore.ts";
+import { accumulateUsage } from "./threadUsage.ts";
 import { conversationHistory, messageContext, systemPrompt, threadTitle } from "./prompts.ts";
 
 interface PendingApproval {
@@ -181,8 +182,20 @@ const make = Effect.gen(function* () {
               }
               case "UsageUpdated":
                 return yield* usage.update(stored.thread.provider, event.windows);
-              case "TurnCompleted":
-                return;
+              case "TurnCompleted": {
+                if (event.usage === null) return;
+                const current = yield* store.getThread(threadId);
+                const sessionId = Option.match(current, {
+                  onNone: () => null,
+                  onSome: (value) => value.providerSessionId,
+                });
+                const state = yield* store.getUsageState(threadId);
+                yield* store.setUsageState(
+                  threadId,
+                  accumulateUsage(state, sessionId, event.usage),
+                );
+                return yield* events.publish({ _tag: "ThreadsChanged" });
+              }
               case "Error":
                 return yield* put(threadId, {
                   _tag: "Notice",
