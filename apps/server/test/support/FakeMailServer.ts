@@ -53,6 +53,7 @@ export class FakeMailServer {
   readonly seenFlagsSet: Array<number> = [];
   readonly sent: Array<SentMessage> = [];
   smtpError: MailProviderError | null = null;
+  beforeSourceReturned: Effect.Effect<void> = Effect.void;
   private readonly signals = Effect.runSync(PubSub.unbounded<void>());
 
   constructor() {
@@ -181,6 +182,7 @@ export class FakeMailServer {
                   .map((m) => [m.uid, new TextEncoder().encode(m.source)] as const),
               ),
           ),
+          Effect.tap(() => this.beforeSourceReturned),
         ),
       setFlags: (path, uids, change) =>
         this.folder(path).pipe(

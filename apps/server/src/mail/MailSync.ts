@@ -180,7 +180,21 @@ const make = Effect.gen(function* () {
       yield* Effect.forkScoped(watchInbox(accountId, queue));
       let failures = 0;
       while (true) {
-        const result = yield* syncPass(accountId).pipe(Effect.result);
+        const result = yield* syncPass(accountId).pipe(
+          Effect.catchDefect((defect) =>
+            Effect.logError("Sync pass crashed", defect).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new MailProviderError({
+                    reason: "protocol",
+                    message: "Sync failed unexpectedly",
+                  }),
+                ),
+              ),
+            ),
+          ),
+          Effect.result,
+        );
         let wait = Effect.sleep(POLL_INTERVAL);
         if (result._tag === "Failure") {
           failures++;
