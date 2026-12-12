@@ -17,6 +17,7 @@ import {
   ChevronRight,
   CircleAlert,
   Plus,
+  RotateCcw,
   Send,
   Sparkles,
   Square,
@@ -39,6 +40,7 @@ import {
   interruptThreadAtom,
   providersAtom,
   respondApprovalAtom,
+  retryThreadAtom,
   selectedThreadIdAtom,
   sendToThreadAtom,
   threadDetailAtom,
@@ -253,6 +255,38 @@ function Item(props: {
   }
 }
 
+function RetryBar(props: {
+  readonly thread: AssistantThread;
+  readonly onError: (message: string | null) => void;
+}) {
+  const retry = useAtomSet(retryThreadAtom, { mode: "promiseExit" });
+  const statuses = AsyncResult.getOrElse(useAtomValue(providersAtom), () => []);
+  const [busy, setBusy] = useState(false);
+  const others = statuses.filter(
+    (status) => usable(status) && status.kind !== props.thread.provider,
+  );
+  const run = async (provider: AgentProviderKind) => {
+    setBusy(true);
+    props.onError(null);
+    const exit = await retry({ payload: { threadId: props.thread.id, provider } });
+    setBusy(false);
+    if (Exit.isFailure(exit)) props.onError(failureText(exit.cause));
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2">
+      <span className="mr-auto text-xs text-muted">This turn failed.</span>
+      <Button variant="ghost" disabled={busy} onClick={() => run(props.thread.provider)}>
+        <RotateCcw className="size-3.5" /> Retry
+      </Button>
+      {others.map((status) => (
+        <Button key={status.kind} disabled={busy} onClick={() => run(status.kind)}>
+          Retry with {status.label}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
 function ThreadView(props: { readonly threadId: ThreadId; readonly onBack: () => void }) {
   const result = useAtomValue(threadDetailAtom(props.threadId));
   const detail = AsyncResult.getOrElse(result, () => null);
@@ -312,6 +346,9 @@ function ThreadView(props: { readonly threadId: ThreadId; readonly onBack: () =>
           <div ref={bottom} />
         </div>
       </div>
+      {detail.thread.status._tag === "error" ? (
+        <RetryBar thread={detail.thread} onError={setError} />
+      ) : null}
       {error === null ? null : <p className="px-3 pt-2 text-xs text-danger">{error}</p>}
       <Composer
         placeholder="Reply…"

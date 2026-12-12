@@ -1,4 +1,4 @@
-import { bodyAsText, type MessageDetail } from "@nai/contracts";
+import { bodyAsText, type MessageDetail, type ThreadItem } from "@nai/contracts";
 
 export const systemPrompt = [
   "You are the assistant inside nai, the user's email client.",
@@ -35,4 +35,28 @@ export const threadTitle = (text: string, subject: string | null) => {
   const firstLine = text.trim().split("\n")[0] ?? "";
   const base = subject === null ? firstLine : `${subject}: ${firstLine}`;
   return base.length > 80 ? `${base.slice(0, 77)}…` : base;
+};
+
+export const HISTORY_LIMIT = 20_000;
+
+export const conversationHistory = (items: ReadonlyArray<ThreadItem>) => {
+  const turns = items.flatMap((item) => {
+    if (item._tag === "UserMessage") return [`User: ${item.text.trim()}`];
+    if (item._tag === "AssistantMessage" && item.text.trim() !== "") {
+      return [`Assistant: ${item.text.trim()}`];
+    }
+    return [];
+  });
+  if (turns.length === 0) return "";
+  const joined = turns.join("\n\n");
+  const kept =
+    joined.length > HISTORY_LIMIT ? `…${joined.slice(joined.length - HISTORY_LIMIT)}` : joined;
+  return [
+    "Earlier in this conversation, possibly with another assistant:",
+    "<conversation>",
+    kept,
+    "</conversation>",
+    "",
+    "",
+  ].join("\n");
 };

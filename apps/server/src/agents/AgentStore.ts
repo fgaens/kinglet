@@ -112,6 +112,12 @@ const make = Effect.gen(function* () {
       orDie,
     );
 
+  const setProvider = (id: ThreadId, provider: AgentProviderKind) =>
+    sql`UPDATE threads SET provider = ${provider}, provider_session_id = NULL, updated_at = ${now()} WHERE id = ${id}`.pipe(
+      Effect.asVoid,
+      orDie,
+    );
+
   const deleteThread = (id: ThreadId) =>
     sql`DELETE FROM threads WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
 
@@ -182,6 +188,7 @@ const make = Effect.gen(function* () {
     insertThread,
     setStatus,
     setProviderSession,
+    setProvider,
     deleteThread,
     listItems,
     putItem,
