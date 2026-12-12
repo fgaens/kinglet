@@ -1,0 +1,158 @@
+import * as Schema from "effect/Schema";
+import { IsoDateTime } from "./baseSchemas.ts";
+import { AccountId, MailboxId, MessageId } from "./ids.ts";
+import { PresetId, ServerEndpoint } from "./mailPresets.ts";
+
+export const ProviderKind = Schema.Literals(["imap"]);
+export type ProviderKind = typeof ProviderKind.Type;
+
+export const SyncStatus = Schema.Union([
+  Schema.TaggedStruct("idle", { lastSyncedAt: Schema.NullOr(IsoDateTime) }),
+  Schema.TaggedStruct("syncing", {}),
+  Schema.TaggedStruct("error", { message: Schema.String, at: IsoDateTime }),
+]);
+export type SyncStatus = typeof SyncStatus.Type;
+
+export const ImapAccountConfig = Schema.Struct({
+  imap: ServerEndpoint,
+  smtp: ServerEndpoint,
+  username: Schema.String,
+});
+export type ImapAccountConfig = typeof ImapAccountConfig.Type;
+
+export const Account = Schema.Struct({
+  id: AccountId,
+  provider: ProviderKind,
+  preset: PresetId,
+  email: Schema.String,
+  displayName: Schema.String,
+  config: ImapAccountConfig,
+  syncStatus: SyncStatus,
+  createdAt: IsoDateTime,
+});
+export type Account = typeof Account.Type;
+
+export const AddImapAccountInput = Schema.Struct({
+  preset: PresetId,
+  email: Schema.String.check(Schema.isMinLength(3)),
+  displayName: Schema.String,
+  username: Schema.String,
+  password: Schema.String.check(Schema.isMinLength(1)),
+  imap: ServerEndpoint,
+  smtp: ServerEndpoint,
+});
+export type AddImapAccountInput = typeof AddImapAccountInput.Type;
+
+export const MailboxRole = Schema.Literals([
+  "inbox",
+  "sent",
+  "drafts",
+  "trash",
+  "junk",
+  "archive",
+  "all",
+  "flagged",
+  "other",
+]);
+export type MailboxRole = typeof MailboxRole.Type;
+
+export const Mailbox = Schema.Struct({
+  id: MailboxId,
+  accountId: AccountId,
+  path: Schema.String,
+  name: Schema.String,
+  role: MailboxRole,
+  unread: Schema.Int,
+  total: Schema.Int,
+});
+export type Mailbox = typeof Mailbox.Type;
+
+export const Address = Schema.Struct({
+  name: Schema.String,
+  address: Schema.String,
+});
+export type Address = typeof Address.Type;
+
+export const MessageFlags = Schema.Struct({
+  seen: Schema.Boolean,
+  flagged: Schema.Boolean,
+  answered: Schema.Boolean,
+  draft: Schema.Boolean,
+});
+export type MessageFlags = typeof MessageFlags.Type;
+
+export const MessageSummary = Schema.Struct({
+  id: MessageId,
+  accountId: AccountId,
+  mailboxId: MailboxId,
+  subject: Schema.String,
+  from: Schema.Array(Address),
+  to: Schema.Array(Address),
+  cc: Schema.Array(Address),
+  date: IsoDateTime,
+  flags: MessageFlags,
+  hasAttachments: Schema.Boolean,
+  snippet: Schema.String,
+  size: Schema.Int,
+});
+export type MessageSummary = typeof MessageSummary.Type;
+
+export const AttachmentInfo = Schema.Struct({
+  filename: Schema.String,
+  contentType: Schema.String,
+  size: Schema.Int,
+  contentId: Schema.NullOr(Schema.String),
+  inline: Schema.Boolean,
+});
+export type AttachmentInfo = typeof AttachmentInfo.Type;
+
+export const MessageDetail = Schema.Struct({
+  summary: MessageSummary,
+  messageIdHeader: Schema.NullOr(Schema.String),
+  inReplyTo: Schema.NullOr(Schema.String),
+  references: Schema.Array(Schema.String),
+  replyTo: Schema.Array(Address),
+  text: Schema.NullOr(Schema.String),
+  html: Schema.NullOr(Schema.String),
+  attachments: Schema.Array(AttachmentInfo),
+});
+export type MessageDetail = typeof MessageDetail.Type;
+
+export const MessageListScope = Schema.Union([
+  Schema.TaggedStruct("mailbox", { mailboxId: MailboxId }),
+  Schema.TaggedStruct("allInboxes", {}),
+]);
+export type MessageListScope = typeof MessageListScope.Type;
+
+export const MessageListInput = Schema.Struct({
+  scope: MessageListScope,
+  limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5000 })),
+});
+export type MessageListInput = typeof MessageListInput.Type;
+
+export const MessageListResult = Schema.Struct({
+  messages: Schema.Array(MessageSummary),
+  hasMoreLocal: Schema.Boolean,
+  hasMoreRemote: Schema.Boolean,
+});
+export type MessageListResult = typeof MessageListResult.Type;
+
+export const MailEvent = Schema.Union([
+  Schema.TaggedStruct("AccountsChanged", {}),
+  Schema.TaggedStruct("MailboxesChanged", { accountId: AccountId }),
+  Schema.TaggedStruct("MessagesChanged", {
+    accountId: AccountId,
+    mailboxIds: Schema.Array(MailboxId),
+  }),
+]);
+export type MailEvent = typeof MailEvent.Type;
+
+export class AccountError extends Schema.TaggedError<AccountError>()("AccountError", {
+  reason: Schema.Literals(["unreachable", "auth", "protocol", "duplicate", "notFound"]),
+  message: Schema.String,
+}) {}
+
+export class MailError extends Schema.TaggedError<MailError>()("MailError", {
+  reason: Schema.Literals(["unreachable", "auth", "protocol", "notFound"]),
+  message: Schema.String,
+}) {}

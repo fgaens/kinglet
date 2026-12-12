@@ -1,0 +1,102 @@
+import type {
+  Account,
+  Address,
+  ImapAccountConfig,
+  MailboxRole,
+  MessageFlags,
+} from "@nai/contracts";
+import { Data, type Effect, type Redacted, type Scope, type Stream } from "effect";
+
+export class MailProviderError extends Data.TaggedError("MailProviderError")<{
+  readonly reason: "unreachable" | "auth" | "protocol" | "notFound";
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+export interface RemoteFolder {
+  readonly path: string;
+  readonly name: string;
+  readonly delimiter: string;
+  readonly role: MailboxRole;
+}
+
+export interface FolderState {
+  readonly uidValidity: string;
+  readonly uidNext: number;
+  readonly exists: number;
+  readonly unseen: number;
+}
+
+export interface RemoteHeader {
+  readonly uid: number;
+  readonly messageId: string | null;
+  readonly inReplyTo: string | null;
+  readonly subject: string;
+  readonly from: ReadonlyArray<Address>;
+  readonly to: ReadonlyArray<Address>;
+  readonly cc: ReadonlyArray<Address>;
+  readonly replyTo: ReadonlyArray<Address>;
+  readonly date: Date;
+  readonly flags: MessageFlags;
+  readonly size: number;
+  readonly hasAttachments: boolean;
+}
+
+export interface RemoteFlags {
+  readonly uid: number;
+  readonly flags: MessageFlags;
+}
+
+export interface FlagChange {
+  readonly add?: ReadonlyArray<keyof MessageFlags>;
+  readonly remove?: ReadonlyArray<keyof MessageFlags>;
+}
+
+export interface MailConnection {
+  readonly listFolders: Effect.Effect<ReadonlyArray<RemoteFolder>, MailProviderError>;
+  readonly folderState: (path: string) => Effect.Effect<FolderState, MailProviderError>;
+  readonly fetchNewest: (
+    path: string,
+    count: number,
+  ) => Effect.Effect<ReadonlyArray<RemoteHeader>, MailProviderError>;
+  readonly fetchUidRange: (
+    path: string,
+    fromUid: number,
+  ) => Effect.Effect<ReadonlyArray<RemoteHeader>, MailProviderError>;
+  readonly fetchOlder: (
+    path: string,
+    beforeUid: number,
+    count: number,
+  ) => Effect.Effect<ReadonlyArray<RemoteHeader>, MailProviderError>;
+  readonly fetchFlags: (
+    path: string,
+    fromUid: number,
+  ) => Effect.Effect<ReadonlyArray<RemoteFlags>, MailProviderError>;
+  readonly fetchSource: (
+    path: string,
+    uids: ReadonlyArray<number>,
+  ) => Effect.Effect<ReadonlyMap<number, Uint8Array>, MailProviderError>;
+  readonly setFlags: (
+    path: string,
+    uids: ReadonlyArray<number>,
+    change: FlagChange,
+  ) => Effect.Effect<void, MailProviderError>;
+}
+
+export type AccountCredentials = {
+  readonly _tag: "password";
+  readonly password: Redacted.Redacted<string>;
+};
+
+export interface ConnectTarget {
+  readonly config: ImapAccountConfig;
+  readonly credentials: AccountCredentials;
+}
+
+export interface MailProviderAdapter {
+  readonly kind: Account["provider"];
+  readonly connect: (
+    target: ConnectTarget,
+  ) => Effect.Effect<MailConnection, MailProviderError, Scope.Scope>;
+  readonly watchInbox: (target: ConnectTarget) => Stream.Stream<void, MailProviderError>;
+}

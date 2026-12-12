@@ -1,0 +1,268 @@
+import { Cause, Effect, Queue, Redacted, Stream } from "effect";
+import { ImapFlow, type FetchMessageObject, type ImapFlowOptions } from "imapflow";
+import {
+  MailProviderError,
+  type ConnectTarget,
+  type MailConnection,
+  type MailProviderAdapter,
+  type RemoteFlags,
+  type RemoteHeader,
+} from "../MailProvider.ts";
+import {
+  addresses,
+  flagsFromSet,
+  hasAttachments,
+  imapFlag,
+  normalizeMessageId,
+  roleFor,
+} from "./mapping.ts";
+
+const unreachableCodes = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "ETIMEDOUT",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EAI_AGAIN",
+  "EPIPE",
+  "NoConnection",
+  "ConnectionClosed",
+  "ConnectionTimeout",
+  "GreetingTimeout",
+  "SocketTimeout",
+]);
+
+interface ImapErrorShape {
+  readonly message?: string;
+  readonly code?: string;
+  readonly authenticationFailed?: boolean;
+  readonly responseText?: string;
+}
+
+export const classifyImapError = (cause: unknown): MailProviderError => {
+  const error = (typeof cause === "object" && cause !== null ? cause : {}) as ImapErrorShape;
+  if (error.authenticationFailed === true) {
+    return new MailProviderError({
+      reason: "auth",
+      message: "The server rejected the username or password",
+      cause,
+    });
+  }
+  if (error.code !== undefined && unreachableCodes.has(error.code)) {
+    return new MailProviderError({
+      reason: "unreachable",
+      message: `Could not reach the mail server (${error.code})`,
+      cause,
+    });
+  }
+  return new MailProviderError({
+    reason: "protocol",
+    message: error.responseText ?? error.message ?? "The mail server returned an error",
+    cause,
+  });
+};
+
+const attempt = <A>(run: () => Promise<A>) =>
+  Effect.tryPromise({ try: run, catch: classifyImapError });
+
+export const clientOptions = (target: ConnectTarget): ImapFlowOptions => {
+  const { imap, username } = target.config;
+  return {
+    host: imap.host,
+    port: imap.port,
+    secure: imap.security === "tls",
+    doSTARTTLS: imap.security === "starttls" ? true : imap.security === "none" ? false : undefined,
+    auth: { user: username, pass: Redacted.value(target.credentials.password) },
+    logger: false,
+    clientInfo: { name: "nai" },
+    connectionTimeout: 20_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 5 * 60_000,
+  };
+};
+
+const toHeader = (message: FetchMessageObject): RemoteHeader => {
+  const envelope = message.envelope;
+  const date = envelope?.date ?? message.internalDate;
+  return {
+    uid: message.uid,
+    messageId: normalizeMessageId(envelope?.messageId),
+    inReplyTo: normalizeMessageId(envelope?.inReplyTo),
+    subject: envelope?.subject ?? "",
+    from: addresses(envelope?.from),
+    to: addresses(envelope?.to),
+    cc: addresses(envelope?.cc),
+    replyTo: addresses(envelope?.replyTo),
+    date: date === undefined ? new Date(0) : new Date(date),
+    flags: flagsFromSet(message.flags),
+    size: message.size ?? 0,
+    hasAttachments: hasAttachments(message.bodyStructure),
+  };
+};
+
+const headerQuery = {
+  uid: true,
+  envelope: true,
+  flags: true,
+  size: true,
+  internalDate: true,
+  bodyStructure: true,
+} as const;
+
+const openClient = (target: ConnectTarget) =>
+  Effect.acquireRelease(
+    attempt(async () => {
+      const client = new ImapFlow(clientOptions(target));
+      client.on("error", () => undefined);
+      await client.connect();
+      return client;
+    }),
+    (client) =>
+      Effect.promise(async () => {
+        try {
+          await client.logout();
+        } catch {
+          client.close();
+        }
+      }),
+  );
+
+const withLock = <A>(client: ImapFlow, path: string, run: () => Promise<A>) =>
+  attempt(async () => {
+    const lock = await client.getMailboxLock(path);
+    try {
+      return await run();
+    } finally {
+      lock.release();
+    }
+  });
+
+const collect = async (iterator: AsyncGenerator<FetchMessageObject, unknown>) => {
+  const result: Array<FetchMessageObject> = [];
+  for await (const message of iterator) result.push(message);
+  return result;
+};
+
+const makeConnection = (client: ImapFlow): MailConnection => ({
+  listFolders: attempt(() => client.list()).pipe(
+    Effect.map((folders) =>
+      folders
+        .filter((folder) => !folder.flags.has("\\Noselect") && !folder.flags.has("\\NonExistent"))
+        .map((folder) => ({
+          path: folder.path,
+          name: folder.name,
+          delimiter: folder.delimiter,
+          role: roleFor(folder.path, folder.specialUse),
+        })),
+    ),
+  ),
+
+  folderState: (path) =>
+    withLock(client, path, async () => {
+      const mailbox = client.mailbox;
+      if (mailbox === false) throw new Error(`Mailbox ${path} is not open`);
+      const status = await client.status(path, { unseen: true });
+      return {
+        uidValidity: mailbox.uidValidity.toString(),
+        uidNext: mailbox.uidNext,
+        exists: mailbox.exists,
+        unseen: status === false ? 0 : (status.unseen ?? 0),
+      };
+    }),
+
+  fetchNewest: (path, count) =>
+    withLock(client, path, async () => {
+      const mailbox = client.mailbox;
+      if (mailbox === false || mailbox.exists === 0) return [];
+      const from = Math.max(1, mailbox.exists - count + 1);
+      return (await collect(client.fetch(`${from}:*`, headerQuery))).map(toHeader);
+    }),
+
+  fetchUidRange: (path, fromUid) =>
+    withLock(client, path, async () =>
+      (await collect(client.fetch(`${fromUid}:*`, headerQuery, { uid: true })))
+        .filter((message) => message.uid >= fromUid)
+        .map(toHeader),
+    ),
+
+  fetchOlder: (path, beforeUid, count) =>
+    withLock(client, path, async () => {
+      if (beforeUid <= 1) return [];
+      const uids = await client.search({ uid: `1:${beforeUid - 1}` }, { uid: true });
+      if (!Array.isArray(uids) || uids.length === 0) return [];
+      const selected = uids.slice(-count);
+      return (await collect(client.fetch(selected.join(","), headerQuery, { uid: true }))).map(
+        toHeader,
+      );
+    }),
+
+  fetchFlags: (path, fromUid) =>
+    withLock(client, path, async () => {
+      const messages = await collect(
+        client.fetch(`${fromUid}:*`, { uid: true, flags: true }, { uid: true }),
+      );
+      return messages
+        .filter((message) => message.uid >= fromUid)
+        .map((message): RemoteFlags => ({ uid: message.uid, flags: flagsFromSet(message.flags) }));
+    }),
+
+  fetchSource: (path, uids) =>
+    withLock(client, path, async () => {
+      const result = new Map<number, Uint8Array>();
+      if (uids.length === 0) return result;
+      for await (const message of client.fetch(
+        uids.join(","),
+        { uid: true, source: true },
+        { uid: true },
+      )) {
+        if (message.source !== undefined) result.set(message.uid, new Uint8Array(message.source));
+      }
+      return result;
+    }),
+
+  setFlags: (path, uids, change) =>
+    withLock(client, path, async () => {
+      if (uids.length === 0) return;
+      const range = uids.join(",");
+      if (change.add !== undefined && change.add.length > 0) {
+        await client.messageFlagsAdd(range, change.add.map(imapFlag), { uid: true });
+      }
+      if (change.remove !== undefined && change.remove.length > 0) {
+        await client.messageFlagsRemove(range, change.remove.map(imapFlag), { uid: true });
+      }
+    }),
+});
+
+export const ImapAdapter: MailProviderAdapter = {
+  kind: "imap",
+  connect: (target) => openClient(target).pipe(Effect.map(makeConnection)),
+  watchInbox: (target) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const client = yield* openClient(target);
+        yield* attempt(() => client.mailboxOpen("INBOX", { readOnly: true }));
+        return Stream.callback<void, MailProviderError>((queue) =>
+          Effect.sync(() => {
+            const signal = () => {
+              Queue.offerUnsafe(queue, undefined);
+            };
+            client.on("exists", signal);
+            client.on("expunge", signal);
+            client.on("flags", signal);
+            client.on("close", () => {
+              Queue.failCauseUnsafe(
+                queue,
+                Cause.fail(
+                  new MailProviderError({
+                    reason: "unreachable",
+                    message: "IDLE connection closed",
+                  }),
+                ),
+              );
+            });
+          }),
+        );
+      }),
+    ),
+};

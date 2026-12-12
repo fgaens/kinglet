@@ -1,0 +1,47 @@
+## Purpose
+
+Lets the user browse folders and read messages safely in the nai client.
+
+## ADDED Requirements
+
+### Requirement: Folder navigation
+The client SHALL list accounts with their folders in the sidebar, inbox first, then the other
+role folders, then the rest alphabetically, each with its unread count. A unified "All inboxes"
+entry SHALL list the inboxes of all accounts together.
+
+#### Scenario: Unified inbox
+- **WHEN** two accounts are connected and the user opens "All inboxes"
+- **THEN** messages of both inboxes are listed together, newest first, each with its account marked
+
+### Requirement: Message list
+The client SHALL show sender, subject, snippet, date, unread state, flag and attachment indicator
+for each message, newest first.
+
+#### Scenario: Unread styling
+- **WHEN** a message is unread
+- **THEN** its row is visually distinct from read rows
+
+### Requirement: Message reader
+The client SHALL show the selected message's headers and body. The body SHALL be fetched on first
+open and cached locally. Opening a message SHALL mark it read on the server.
+
+#### Scenario: First open
+- **WHEN** the user opens a message whose body is not cached
+- **THEN** the body is fetched, shown, stored, and the message is marked `\Seen` on the server
+
+#### Scenario: Plain-text only
+- **WHEN** the message has no HTML part
+- **THEN** the text part is shown with links made clickable
+
+### Requirement: Safe HTML rendering
+The client SHALL render HTML bodies sanitized and inside a sandboxed frame that cannot run scripts
+or reach the app. Remote images and other remote resources SHALL be blocked until the user allows
+them for that message. Links SHALL open in the system browser.
+
+#### Scenario: Tracking pixel
+- **WHEN** a newsletter includes `<img src="https://tracker.example/p.gif">`
+- **THEN** no request is made to `tracker.example` until the user clicks "Load remote content"
+
+#### Scenario: Script in mail
+- **WHEN** a message contains `<script>`
+- **THEN** the script does not run

@@ -16,10 +16,13 @@
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
     "@nai/contracts": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "imapflow": "catalog:",
+    "mailparser": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@types/mailparser": "catalog:",
     "vitest": "catalog:"
   }
 }

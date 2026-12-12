@@ -1,0 +1,58 @@
+import { NodeServices } from "@effect/platform-node";
+import { Layer, Option } from "effect";
+import * as NodeFs from "node:fs";
+import * as NodeOs from "node:os";
+import * as NodePath from "node:path";
+import { ServerConfig } from "../../src/config/ServerConfig.ts";
+import { MailAccounts } from "../../src/mail/MailAccounts.ts";
+import { MailCore } from "../../src/mail/MailLayer.ts";
+import { MailProviders } from "../../src/mail/MailProviders.ts";
+import { makeSqlLayer } from "../../src/persistence/Sql.ts";
+import { RpcHandlersLive } from "../../src/rpc/handlers.ts";
+import { SecretStore } from "../../src/secrets/SecretStore.ts";
+import type { FakeMailServer } from "./FakeMailServer.ts";
+
+export const makeTempHome = () => NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "nai-test-"));
+
+export const testConfig = (home: string, webDistDir: Option.Option<string> = Option.none()) =>
+  Layer.succeed(
+    ServerConfig,
+    ServerConfig.make({
+      naiHome: Option.some(home),
+      host: "127.0.0.1",
+      port: 0,
+      webDistDir,
+      startedAt: new Date("2026-01-01T00:00:00.000Z"),
+    }),
+  );
+
+export const makeTestApp = (
+  options: {
+    readonly home?: string;
+    readonly fake?: FakeMailServer;
+    readonly realProviders?: boolean;
+    readonly webDistDir?: string;
+  } = {},
+) => {
+  const home = options.home ?? makeTempHome();
+  NodeFs.mkdirSync(NodePath.join(home, "userdata"), { recursive: true });
+  const providers = options.realProviders
+    ? MailProviders.layer
+    : Layer.succeed(
+        MailProviders,
+        MailProviders.of({
+          forKind: () => {
+            if (options.fake === undefined) throw new Error("No fake mail server configured");
+            return options.fake.adapter;
+          },
+        }),
+      );
+  return RpcHandlersLive.pipe(
+    Layer.provideMerge(MailAccounts.layer),
+    Layer.provideMerge(MailCore),
+    Layer.provideMerge(Layer.mergeAll(SecretStore.layer, providers)),
+    Layer.provideMerge(makeSqlLayer(NodePath.join(home, "userdata", "nai.sqlite"))),
+    Layer.provideMerge(testConfig(home, Option.fromNullishOr(options.webDistDir))),
+    Layer.provideMerge(NodeServices.layer),
+  );
+};

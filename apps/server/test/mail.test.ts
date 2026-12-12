@@ -1,0 +1,242 @@
+import { it } from "@effect/vitest";
+import { NaiRpcs, type AddImapAccountInput, type MessageListScope } from "@nai/contracts";
+import { Effect, Schedule } from "effect";
+import { RpcTest } from "effect/rpc";
+import { describe, expect } from "vitest";
+import { FakeMailServer } from "./support/FakeMailServer.ts";
+import { makeTestApp } from "./support/testApp.ts";
+
+const input: AddImapAccountInput = {
+  preset: "custom",
+  email: "jane@example.com",
+  displayName: "Jane",
+  username: "",
+  password: "secret",
+  imap: { host: "imap.example.com", port: 993, security: "tls" },
+  smtp: { host: "smtp.example.com", port: 465, security: "tls" },
+};
+
+const makeClient = RpcTest.makeClient(NaiRpcs);
+type Client = Effect.Success<typeof makeClient>;
+
+const eventually = <A>(check: Effect.Effect<A | undefined>) =>
+  check.pipe(
+    Effect.flatMap((value) =>
+      value === undefined ? Effect.fail("pending" as const) : Effect.succeed(value),
+    ),
+    Effect.retry(Schedule.spaced("10 millis")),
+    Effect.timeout("5 seconds"),
+    Effect.orDie,
+  );
+
+const inboxScope = (client: Client) =>
+  eventually(
+    client["mailboxes.list"]().pipe(
+      Effect.map((mailboxes) => mailboxes.find((mailbox) => mailbox.role === "inbox")),
+    ),
+  ).pipe(Effect.map((inbox): MessageListScope => ({ _tag: "mailbox", mailboxId: inbox.id })));
+
+const subjects = (client: Client, scope: MessageListScope) =>
+  client["messages.list"]({ scope, limit: 50 }).pipe(
+    Effect.map((result) => result.messages.map((message) => message.subject)),
+  );
+
+const withApp = <A, E>(fake: FakeMailServer, body: (client: Client) => Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    const client = yield* makeClient;
+    return yield* body(client);
+  }).pipe(Effect.scoped, Effect.provide(makeTestApp({ fake })));
+
+describe("mail accounts", () => {
+  it.live("rejects a wrong password without saving the account", () => {
+    const fake = new FakeMailServer();
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        const error = yield* client["accounts.addImap"]({ ...input, password: "nope" }).pipe(
+          Effect.flip,
+        );
+        expect(error.reason).toBe("auth");
+        expect(error.message).toBe("The server rejected the username or password");
+        expect(yield* client["accounts.list"]()).toEqual([]);
+      }),
+    );
+  });
+
+  it.live("refuses the same address twice", () => {
+    const fake = new FakeMailServer();
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        yield* client["accounts.addImap"](input);
+        const error = yield* client["accounts.addImap"](input).pipe(Effect.flip);
+        expect(error.reason).toBe("duplicate");
+      }),
+    );
+  });
+
+  it.live("syncs folders and newest messages after adding", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "First");
+    fake.deliver("INBOX", "Second", { flags: { seen: true } });
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        const account = yield* client["accounts.addImap"](input);
+        expect(account.config.username).toBe("jane@example.com");
+        const scope = yield* inboxScope(client);
+        const list = yield* eventually(
+          subjects(client, scope).pipe(Effect.map((s) => (s.length === 2 ? s : undefined))),
+        );
+        expect(list).toEqual(["Second", "First"]);
+        const mailboxes = yield* client["mailboxes.list"]();
+        expect(mailboxes.map((m) => m.role)).toEqual(["inbox", "sent", "archive"]);
+        const inbox = mailboxes[0];
+        expect(inbox?.unread).toBe(1);
+        expect(inbox?.total).toBe(2);
+      }),
+    );
+  });
+
+  it.live("picks up new mail, remote flag changes and deletions", () => {
+    const fake = new FakeMailServer();
+    const firstUid = fake.deliver("INBOX", "First");
+    fake.deliver("INBOX", "Second");
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        const account = yield* client["accounts.addImap"](input);
+        const scope = yield* inboxScope(client);
+        yield* eventually(
+          subjects(client, scope).pipe(Effect.map((s) => (s.length === 2 ? s : undefined))),
+        );
+
+        fake.deliver("INBOX", "Third");
+        fake.signal();
+        yield* eventually(
+          subjects(client, scope).pipe(Effect.map((s) => (s[0] === "Third" ? s : undefined))),
+        );
+
+        const folder = fake.folders.get("INBOX");
+        if (folder === undefined) throw new Error("missing inbox");
+        folder.messages = folder.messages.filter((message) => message.uid !== firstUid);
+        const second = folder.messages[0];
+        if (second === undefined) throw new Error("missing message");
+        second.header = { ...second.header, flags: { ...second.header.flags, flagged: true } };
+        yield* client["accounts.syncNow"]({ accountId: account.id });
+        const result = yield* eventually(
+          client["messages.list"]({ scope, limit: 50 }).pipe(
+            Effect.map((r) =>
+              r.messages.length === 2 && r.messages[1]?.flags.flagged ? r : undefined,
+            ),
+          ),
+        );
+        expect(result.messages.map((m) => m.subject)).toEqual(["Third", "Second"]);
+      }),
+    );
+  });
+
+  it.live("re-syncs a folder whose UIDVALIDITY changed", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Old");
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        const account = yield* client["accounts.addImap"](input);
+        const scope = yield* inboxScope(client);
+        yield* eventually(
+          subjects(client, scope).pipe(Effect.map((s) => (s.length === 1 ? s : undefined))),
+        );
+        fake.folders.set("INBOX", {
+          path: "INBOX",
+          role: "inbox",
+          uidValidity: "2",
+          nextUid: 1,
+          messages: [],
+        });
+        fake.deliver("INBOX", "Rebuilt A");
+        fake.deliver("INBOX", "Rebuilt B");
+        yield* client["accounts.syncNow"]({ accountId: account.id });
+        const list = yield* eventually(
+          subjects(client, scope).pipe(
+            Effect.map((s) => (s.includes("Rebuilt B") ? s : undefined)),
+          ),
+        );
+        expect(list).toEqual(["Rebuilt B", "Rebuilt A"]);
+      }),
+    );
+  });
+
+  it.live("opening a message fetches the body and marks it read", () => {
+    const fake = new FakeMailServer();
+    const uid = fake.deliver("INBOX", "Hello");
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        yield* client["accounts.addImap"](input);
+        const scope = yield* inboxScope(client);
+        const message = yield* eventually(
+          client["messages.list"]({ scope, limit: 10 }).pipe(Effect.map((r) => r.messages[0])),
+        );
+        const detail = yield* client["messages.get"]({ messageId: message.id });
+        expect(detail.text?.trim()).toBe("Body of Hello");
+        expect(detail.summary.flags.seen).toBe(true);
+        expect(fake.seenFlagsSet).toContain(uid);
+        const after = yield* client["messages.list"]({ scope, limit: 10 });
+        expect(after.messages[0]?.flags.seen).toBe(true);
+        expect(after.messages[0]?.snippet).toBe("Body of Hello");
+      }),
+    );
+  });
+
+  it.live("loads older messages beyond the initial window", () => {
+    const fake = new FakeMailServer();
+    for (let i = 1; i <= 503; i++) fake.deliver("INBOX", `Message ${i}`);
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        yield* client["accounts.addImap"](input);
+        const scope = yield* inboxScope(client);
+        const first = yield* eventually(
+          client["messages.list"]({ scope, limit: 500 }).pipe(
+            Effect.map((r) => (r.messages.length === 500 ? r : undefined)),
+          ),
+        );
+        expect(first.hasMoreRemote).toBe(true);
+        yield* client["messages.loadOlder"]({ scope });
+        const after = yield* client["messages.list"]({ scope, limit: 500 });
+        expect(after.hasMoreLocal).toBe(true);
+        expect(after.hasMoreRemote).toBe(false);
+      }),
+    );
+  });
+
+  it.live("removing an account deletes its folders and messages", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Bye");
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        const account = yield* client["accounts.addImap"](input);
+        yield* inboxScope(client);
+        yield* client["accounts.remove"]({ accountId: account.id });
+        expect(yield* client["accounts.list"]()).toEqual([]);
+        expect(yield* client["mailboxes.list"]()).toEqual([]);
+        const all = yield* client["messages.list"]({ scope: { _tag: "allInboxes" }, limit: 10 });
+        expect(all.messages).toEqual([]);
+      }),
+    );
+  });
+
+  it.live("marks the account as failing when the server is unreachable", () => {
+    const fake = new FakeMailServer();
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        const account = yield* client["accounts.addImap"](input);
+        yield* inboxScope(client);
+        fake.unreachable = true;
+        yield* client["accounts.syncNow"]({ accountId: account.id });
+        const status = yield* eventually(
+          client["accounts.list"]().pipe(
+            Effect.map((accounts) =>
+              accounts[0]?.syncStatus._tag === "error" ? accounts[0].syncStatus : undefined,
+            ),
+          ),
+        );
+        expect(status).toMatchObject({ _tag: "error", message: "Could not reach the mail server" });
+      }),
+    );
+  });
+});

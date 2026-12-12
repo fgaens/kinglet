@@ -11,4 +11,72 @@ export const migrations = {
       )
     `;
   }),
+  "0002_mail": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE accounts (
+        id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        preset TEXT NOT NULL,
+        email TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        config_json TEXT NOT NULL,
+        sync_status_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    `;
+    yield* sql`
+      CREATE TABLE mailboxes (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        delimiter TEXT NOT NULL,
+        uid_validity TEXT,
+        uid_next INTEGER,
+        unread INTEGER NOT NULL DEFAULT 0,
+        total INTEGER NOT NULL DEFAULT 0,
+        synced INTEGER NOT NULL DEFAULT 0,
+        last_synced_at TEXT,
+        UNIQUE (account_id, path)
+      )
+    `;
+    yield* sql`
+      CREATE TABLE messages (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        mailbox_id TEXT NOT NULL REFERENCES mailboxes(id) ON DELETE CASCADE,
+        uid INTEGER NOT NULL,
+        message_id TEXT,
+        in_reply_to TEXT,
+        subject TEXT NOT NULL,
+        from_json TEXT NOT NULL,
+        to_json TEXT NOT NULL,
+        cc_json TEXT NOT NULL,
+        reply_to_json TEXT NOT NULL,
+        date TEXT NOT NULL,
+        seen INTEGER NOT NULL,
+        flagged INTEGER NOT NULL,
+        answered INTEGER NOT NULL,
+        draft INTEGER NOT NULL,
+        size INTEGER NOT NULL,
+        has_attachments INTEGER NOT NULL,
+        snippet TEXT NOT NULL DEFAULT '',
+        UNIQUE (mailbox_id, uid)
+      )
+    `;
+    yield* sql`CREATE INDEX messages_mailbox_date ON messages (mailbox_id, date DESC)`;
+    yield* sql`CREATE INDEX messages_message_id ON messages (message_id)`;
+    yield* sql`
+      CREATE TABLE message_bodies (
+        message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        text TEXT,
+        html TEXT,
+        references_json TEXT NOT NULL,
+        attachments_json TEXT NOT NULL,
+        fetched_at TEXT NOT NULL
+      )
+    `;
+  }),
 };

@@ -1,0 +1,163 @@
+import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
+import type { Account, Mailbox, MailboxRole, MessageListScope } from "@nai/contracts";
+import { AsyncResult } from "effect/reactivity";
+import {
+  Archive,
+  CircleAlert,
+  File,
+  Folder,
+  Inbox,
+  Plus,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  Star,
+  Trash2,
+  type LucideIcon,
+} from "lucide-react";
+import { useState } from "react";
+import {
+  accountsAtom,
+  mailboxesAtom,
+  openMailboxAtom,
+  selectedMessageIdAtom,
+  selectedScopeAtom,
+  syncNowAtom,
+} from "../../state/mail.ts";
+import { IconButton } from "../ui/Button.tsx";
+import { AddAccountDialog } from "./AddAccountDialog.tsx";
+
+const roleIcons: Record<MailboxRole, LucideIcon> = {
+  inbox: Inbox,
+  sent: Send,
+  drafts: File,
+  trash: Trash2,
+  junk: ShieldAlert,
+  archive: Archive,
+  all: Archive,
+  flagged: Star,
+  other: Folder,
+};
+
+const sameScope = (a: MessageListScope, b: MessageListScope) =>
+  a._tag === b._tag &&
+  (a._tag === "allInboxes" || (b._tag === "mailbox" && a.mailboxId === b.mailboxId));
+
+function NavItem(props: {
+  readonly icon: LucideIcon;
+  readonly label: string;
+  readonly count?: number | undefined;
+  readonly active: boolean;
+  readonly onClick: () => void;
+}) {
+  const Icon = props.icon;
+  return (
+    <button
+      type="button"
+      onClick={props.onClick}
+      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
+        props.active ? "bg-accent-soft font-medium" : "hover:bg-surface-raised"
+      }`}
+    >
+      <Icon className="size-4 shrink-0 text-muted" />
+      <span className="min-w-0 flex-1 truncate">{props.label}</span>
+      {props.count !== undefined && props.count > 0 ? (
+        <span className="text-xs font-medium text-muted tabular-nums">{props.count}</span>
+      ) : null}
+    </button>
+  );
+}
+
+function AccountSection(props: {
+  readonly account: Account;
+  readonly mailboxes: ReadonlyArray<Mailbox>;
+  readonly onSelect: (scope: MessageListScope) => void;
+}) {
+  const scope = useAtomValue(selectedScopeAtom);
+  const syncNow = useAtomSet(syncNowAtom);
+  const status = props.account.syncStatus;
+  return (
+    <section className="mt-4">
+      <div className="group flex items-center gap-1 px-2 pb-1">
+        <h2 className="min-w-0 flex-1 truncate text-xs font-semibold tracking-wide text-muted uppercase">
+          {props.account.email}
+        </h2>
+        {status._tag === "error" ? (
+          <span title={status.message} className="text-danger">
+            <CircleAlert className="size-3.5" />
+          </span>
+        ) : null}
+        <IconButton
+          aria-label={`Refresh ${props.account.email}`}
+          className="size-6"
+          onClick={() => syncNow({ payload: { accountId: props.account.id } })}
+        >
+          <RefreshCw className={`size-3.5 ${status._tag === "syncing" ? "animate-spin" : ""}`} />
+        </IconButton>
+      </div>
+      {status._tag === "error" ? (
+        <p className="px-2 pb-1 text-xs text-danger">{status.message}</p>
+      ) : null}
+      {props.mailboxes.map((mailbox) => (
+        <NavItem
+          key={mailbox.id}
+          icon={roleIcons[mailbox.role]}
+          label={mailbox.role === "inbox" ? "Inbox" : mailbox.name}
+          count={mailbox.role === "sent" || mailbox.role === "trash" ? undefined : mailbox.unread}
+          active={sameScope(scope, { _tag: "mailbox", mailboxId: mailbox.id })}
+          onClick={() => props.onSelect({ _tag: "mailbox", mailboxId: mailbox.id })}
+        />
+      ))}
+    </section>
+  );
+}
+
+export function Sidebar(props: { readonly onNavigate: () => void }) {
+  const accounts = useAtomValue(accountsAtom);
+  const mailboxes = useAtomValue(mailboxesAtom);
+  const [scope, setScope] = useAtom(selectedScopeAtom);
+  const setSelectedMessage = useAtomSet(selectedMessageIdAtom);
+  const openMailbox = useAtomSet(openMailboxAtom);
+  const [adding, setAdding] = useState(false);
+
+  const accountList = AsyncResult.getOrElse(accounts, () => []);
+  const mailboxList = AsyncResult.getOrElse(mailboxes, () => []);
+  const inboxUnread = mailboxList
+    .filter((m) => m.role === "inbox")
+    .reduce((sum, m) => sum + m.unread, 0);
+
+  const select = (next: MessageListScope) => {
+    setScope(next);
+    setSelectedMessage(null);
+    if (next._tag === "mailbox") openMailbox({ payload: { mailboxId: next.mailboxId } });
+    props.onNavigate();
+  };
+
+  return (
+    <nav className="px-2 pb-4">
+      <NavItem
+        icon={Inbox}
+        label="All inboxes"
+        count={inboxUnread}
+        active={scope._tag === "allInboxes"}
+        onClick={() => select({ _tag: "allInboxes" })}
+      />
+      {accountList.map((account) => (
+        <AccountSection
+          key={account.id}
+          account={account}
+          mailboxes={mailboxList.filter((mailbox) => mailbox.accountId === account.id)}
+          onSelect={select}
+        />
+      ))}
+      <button
+        type="button"
+        onClick={() => setAdding(true)}
+        className="mt-4 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted hover:bg-surface-raised hover:text-foreground"
+      >
+        <Plus className="size-4" /> Add account
+      </button>
+      <AddAccountDialog open={adding} onOpenChange={setAdding} />
+    </nav>
+  );
+}

@@ -1,0 +1,60 @@
+# mail-sync Specification
+
+## Purpose
+Keeps a local copy of each account's folders and recent message headers so the client is fast and
+agents can query mail without hitting the provider every time.
+
+## Requirements
+
+### Requirement: Folder sync
+The system SHALL mirror every selectable folder of an account with its name, path, role (inbox,
+sent, drafts, trash, junk, archive, all, other) and unread and total counts.
+
+#### Scenario: Special-use roles
+- **WHEN** the server marks `Sent Messages` with `\Sent`
+- **THEN** that folder gets role `sent`
+
+#### Scenario: Folder removed on the server
+- **WHEN** a folder no longer exists on the server
+- **THEN** it and its messages are removed locally on the next sync
+
+### Requirement: Header sync window
+The system SHALL keep headers (subject, from, to, cc, date, flags, size, attachment presence,
+snippet when available) for the most recent 500 messages of the inbox and of each folder the user
+opened, and SHALL fetch older messages page by page when the user scrolls past them.
+
+#### Scenario: Initial sync
+- **WHEN** an account with 10 000 inbox messages is added
+- **THEN** the newest 500 inbox headers are stored and listed newest first
+
+#### Scenario: Load older
+- **WHEN** the user scrolls to the end of the stored messages
+- **THEN** the next 100 older messages are fetched and appended
+
+### Requirement: Incremental updates
+The system SHALL pick up new messages, flag changes and deletions made elsewhere: immediately for
+the inbox while connected (IMAP IDLE where supported) and at least every 5 minutes for other synced
+folders. When a folder's UIDVALIDITY changes, its local messages SHALL be discarded and re-synced.
+
+#### Scenario: New mail
+- **WHEN** a message arrives in the inbox while nai is running
+- **THEN** it appears in connected clients within 30 seconds without a manual refresh
+
+#### Scenario: Read on another device
+- **WHEN** a message is marked read on a phone
+- **THEN** it shows as read in nai after the next sync of that folder
+
+### Requirement: Sync status and manual refresh
+The system SHALL expose per-account sync status (`idle`, `syncing`, `error` with message and time)
+and SHALL let the user trigger a sync.
+
+#### Scenario: Server unreachable
+- **WHEN** the IMAP server cannot be reached
+- **THEN** the account shows an error with the reason and sync retries with backoff
+
+### Requirement: Live client updates
+The system SHALL push account, folder and message changes to every connected client.
+
+#### Scenario: Two windows
+- **WHEN** a message is opened in one browser window
+- **THEN** it shows as read in a second window without reload

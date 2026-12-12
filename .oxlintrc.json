@@ -21,7 +21,9 @@
       {
         "allowAsProps": true
       }
-    ]
+    ],
+    "eslint/no-underscore-dangle": "off",
+    "unicorn/consistent-function-scoping": "off"
   },
   "ignorePatterns": ["**/dist/**", "**/node_modules/**", "openspec/**"]
 }

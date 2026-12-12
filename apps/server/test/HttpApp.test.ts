@@ -1,34 +1,21 @@
 import { NodeHttpServer, NodeSocket } from "@effect/platform-node";
 import { NaiRpcs } from "@nai/contracts";
 import { it } from "@effect/vitest";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer } from "effect";
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { expect } from "vitest";
 import * as NodeFs from "node:fs";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
-import { ServerConfig } from "../src/config/ServerConfig.ts";
 import { RpcRoute, StaticRoute } from "../src/http/HttpApp.ts";
-import { RpcHandlersLive } from "../src/rpc/handlers.ts";
+import { makeTestApp } from "./support/testApp.ts";
 
 const root = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "nai-web-"));
 NodeFs.writeFileSync(NodePath.join(root, "index.html"), "<!doctype html><title>nai</title>");
 
-const config = Layer.succeed(
-  ServerConfig,
-  ServerConfig.make({
-    naiHome: Option.some(root),
-    host: "127.0.0.1",
-    port: 0,
-    webDistDir: Option.some(root),
-    startedAt: new Date(),
-  }),
-);
-
 const TestServer = HttpRouter.serve(Layer.mergeAll(StaticRoute, RpcRoute)).pipe(
-  Layer.provide(RpcHandlersLive),
-  Layer.provide(config),
+  Layer.provide(makeTestApp({ home: root, webDistDir: root })),
   Layer.provideMerge(NodeHttpServer.layerTest),
 );
 

@@ -1,0 +1,208 @@
+import type { MailboxRole, MessageFlags } from "@nai/contracts";
+import { Effect, PubSub, Redacted, Stream } from "effect";
+import {
+  MailProviderError,
+  type MailConnection,
+  type MailProviderAdapter,
+  type RemoteHeader,
+} from "../../src/mail/MailProvider.ts";
+
+export interface FakeMessage {
+  uid: number;
+  header: RemoteHeader;
+  source: string;
+}
+
+export interface FakeFolder {
+  path: string;
+  role: MailboxRole;
+  uidValidity: string;
+  nextUid: number;
+  messages: Array<FakeMessage>;
+}
+
+const noFlags: MessageFlags = { seen: false, flagged: false, answered: false, draft: false };
+
+export const rawMessage = (subject: string, body: string, from = "sender@example.com") =>
+  [
+    `From: Sender <${from}>`,
+    "To: jane@example.com",
+    `Subject: ${subject}`,
+    "Date: Tue, 01 Dec 2026 10:00:00 +0000",
+    `Message-ID: <${subject.replace(/\W/g, "")}@example.com>`,
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    body,
+    "",
+  ].join("\r\n");
+
+export class FakeMailServer {
+  readonly folders = new Map<string, FakeFolder>();
+  password = "secret";
+  unreachable = false;
+  connects = 0;
+  readonly seenFlagsSet: Array<number> = [];
+  private readonly signals = Effect.runSync(PubSub.unbounded<void>());
+
+  constructor() {
+    this.addFolder("INBOX", "inbox");
+    this.addFolder("Sent", "sent");
+    this.addFolder("Archive", "archive");
+  }
+
+  addFolder(path: string, role: MailboxRole) {
+    this.folders.set(path, { path, role, uidValidity: "1", nextUid: 1, messages: [] });
+  }
+
+  deliver(
+    path: string,
+    subject: string,
+    options: { readonly flags?: Partial<MessageFlags>; readonly date?: Date } = {},
+  ) {
+    const folder = this.folders.get(path);
+    if (folder === undefined) throw new Error(`no folder ${path}`);
+    const uid = folder.nextUid++;
+    folder.messages.push({
+      uid,
+      source: rawMessage(subject, `Body of ${subject}`),
+      header: {
+        uid,
+        messageId: `<${uid}@example.com>`,
+        inReplyTo: null,
+        subject,
+        from: [{ name: "Sender", address: "sender@example.com" }],
+        to: [{ name: "", address: "jane@example.com" }],
+        cc: [],
+        replyTo: [],
+        date: options.date ?? new Date(Date.UTC(2026, 0, 1, 0, uid)),
+        flags: { ...noFlags, ...options.flags },
+        size: 100,
+        hasAttachments: false,
+      },
+    });
+    return uid;
+  }
+
+  signal() {
+    Effect.runSync(PubSub.publish(this.signals, undefined));
+  }
+
+  private folder(path: string): Effect.Effect<FakeFolder, MailProviderError> {
+    if (this.unreachable) {
+      return Effect.fail(
+        new MailProviderError({
+          reason: "unreachable",
+          message: "Could not reach the mail server",
+        }),
+      );
+    }
+    const folder = this.folders.get(path);
+    return folder === undefined
+      ? Effect.fail(new MailProviderError({ reason: "notFound", message: `No folder ${path}` }))
+      : Effect.succeed(folder);
+  }
+
+  private folderList() {
+    return [...this.folders.values()].map((folder) => ({
+      path: folder.path,
+      name: folder.path,
+      delimiter: "/",
+      role: folder.role,
+    }));
+  }
+
+  private connection(): MailConnection {
+    const headers = (messages: ReadonlyArray<FakeMessage>) =>
+      messages.map((message) => message.header);
+    return {
+      listFolders: Effect.suspend(() =>
+        this.unreachable
+          ? Effect.fail(
+              new MailProviderError({
+                reason: "unreachable",
+                message: "Could not reach the mail server",
+              }),
+            )
+          : Effect.succeed(this.folderList()),
+      ),
+      folderState: (path) =>
+        this.folder(path).pipe(
+          Effect.map((folder) => ({
+            uidValidity: folder.uidValidity,
+            uidNext: folder.nextUid,
+            exists: folder.messages.length,
+            unseen: folder.messages.filter((message) => !message.header.flags.seen).length,
+          })),
+        ),
+      fetchNewest: (path, count) =>
+        this.folder(path).pipe(Effect.map((folder) => headers(folder.messages.slice(-count)))),
+      fetchUidRange: (path, fromUid) =>
+        this.folder(path).pipe(
+          Effect.map((folder) => headers(folder.messages.filter((m) => m.uid >= fromUid))),
+        ),
+      fetchOlder: (path, beforeUid, count) =>
+        this.folder(path).pipe(
+          Effect.map((folder) =>
+            headers(folder.messages.filter((m) => m.uid < beforeUid).slice(-count)),
+          ),
+        ),
+      fetchFlags: (path, fromUid) =>
+        this.folder(path).pipe(
+          Effect.map((folder) =>
+            folder.messages
+              .filter((m) => m.uid >= fromUid)
+              .map((m) => ({ uid: m.uid, flags: m.header.flags })),
+          ),
+        ),
+      fetchSource: (path, uids) =>
+        this.folder(path).pipe(
+          Effect.map(
+            (folder) =>
+              new Map(
+                folder.messages
+                  .filter((m) => uids.includes(m.uid))
+                  .map((m) => [m.uid, new TextEncoder().encode(m.source)] as const),
+              ),
+          ),
+        ),
+      setFlags: (path, uids, change) =>
+        this.folder(path).pipe(
+          Effect.map((folder) => {
+            for (const message of folder.messages.filter((m) => uids.includes(m.uid))) {
+              const flags = { ...message.header.flags };
+              for (const flag of change.add ?? []) flags[flag] = true;
+              for (const flag of change.remove ?? []) flags[flag] = false;
+              message.header = { ...message.header, flags };
+              if (change.add?.includes("seen")) this.seenFlagsSet.push(message.uid);
+            }
+          }),
+        ),
+    };
+  }
+
+  readonly adapter: MailProviderAdapter = {
+    kind: "imap",
+    connect: (target) =>
+      Effect.suspend(() => {
+        if (this.unreachable) {
+          return Effect.fail(
+            new MailProviderError({
+              reason: "unreachable",
+              message: "Could not reach the mail server",
+            }),
+          );
+        }
+        if (Redacted.value(target.credentials.password) !== this.password) {
+          return Effect.fail(
+            new MailProviderError({
+              reason: "auth",
+              message: "The server rejected the username or password",
+            }),
+          );
+        }
+        this.connects++;
+        return Effect.succeed(this.connection());
+      }),
+    watchInbox: () => Stream.fromPubSub(this.signals),
+  };
+}
