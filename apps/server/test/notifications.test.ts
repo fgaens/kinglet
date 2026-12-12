@@ -120,6 +120,12 @@ describe("assistant notifications", () => {
     expect(
       attentionReason({ status: approval, turns: 0 }, { status: approval, turns: 0 }),
     ).toBeNull();
+    expect(
+      attentionReason(
+        { status: running, turns: 0 },
+        { status: { _tag: "awaitingAnswer" }, turns: 0 },
+      ),
+    ).toBe("question");
     expect(attentionReason({ status: running, turns: 0 }, { status: failed, turns: 0 })).toBe(
       "failed",
     );

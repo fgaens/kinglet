@@ -4,6 +4,7 @@ import { toolLabel } from "../src/agents.ts";
 describe("toolLabel", () => {
   it("names nai mail tools for every provider spelling", () => {
     expect(toolLabel("mcp__nai__search_messages")).toBe("Search mail");
+    expect(toolLabel("mcp__nai__ask_user")).toBe("Ask you");
     expect(toolLabel("nai.send_email")).toBe("Send email");
     expect(toolLabel("move_messages")).toBe("Move messages");
   });

@@ -130,6 +130,7 @@ describe("mail MCP tools", () => {
             "move_messages",
             "delete_messages",
             "send_email",
+            "ask_user",
           ]),
         );
         const accounts = yield* call(mcp, "list_accounts");
@@ -237,6 +238,132 @@ describe("mail MCP tools", () => {
         expect(invalid.text).toContain("Invalid address");
         const detail = yield* client["threads.get"]({ threadId });
         expect(detail.items.some((item) => item._tag === "Approval")).toBe(false);
+      }),
+    ),
+  );
+});
+
+const pendingQuestion = (client: Client, threadId: ThreadId) =>
+  eventually(
+    client["threads.get"]({ threadId }).pipe(
+      Effect.map((detail) => {
+        const item = detail.items.find(
+          (entry) => entry._tag === "Question" && entry.status === "pending",
+        );
+        return item?._tag === "Question" && detail.thread.status._tag === "awaitingAnswer"
+          ? item
+          : undefined;
+      }),
+      Effect.orDie,
+    ),
+  );
+
+const questionItem = (client: Client, threadId: ThreadId) =>
+  client["threads.get"]({ threadId }).pipe(
+    Effect.map((detail) => ({
+      status: detail.thread.status._tag,
+      question: detail.items.find((item) => item._tag === "Question"),
+    })),
+  );
+
+const tone = {
+  question: "Which tone should the reply have?",
+  header: "Tone of the reply",
+  options: [
+    { label: "Formal", description: "Polite and complete" },
+    { label: "Casual", description: "Short and friendly" },
+  ],
+};
+
+const days = {
+  question: "Which days work?",
+  header: "Days",
+  options: [
+    { label: "Tuesday", description: "" },
+    { label: "Thursday", description: "" },
+  ],
+  multiSelect: true,
+};
+
+describe("ask_user", () => {
+  it.live("waits for the answers and returns them to the agent", () =>
+    withMcp(({ client, start }) =>
+      Effect.gen(function* () {
+        const { threadId, endpoint } = yield* start("full-access");
+        const mcp = yield* connect(endpoint);
+        const asking = yield* Effect.forkChild(call(mcp, "ask_user", { questions: [tone, days] }));
+        const question = yield* pendingQuestion(client, threadId);
+        expect(question.questions.map((entry) => [entry.header, entry.multiSelect])).toEqual([
+          ["Tone of the", false],
+          ["Days", true],
+        ]);
+        const tooMany = yield* client["threads.answer"]({
+          threadId,
+          questionId: question.id,
+          answers: [["Formal", "Casual"], ["Tuesday"]],
+        }).pipe(Effect.flip);
+        expect(tooMany.message).toContain("Answer every question");
+        yield* client["threads.answer"]({
+          threadId,
+          questionId: question.id,
+          answers: [["Friendly but short"], ["Tuesday", "Thursday"]],
+        });
+        const result = yield* Fiber.join(asking);
+        expect(result.isError).toBe(false);
+        expect(result.data["answers"]).toEqual([
+          { question: tone.question, answer: "Friendly but short" },
+          { question: days.question, answer: "Tuesday, Thursday" },
+        ]);
+        const after = yield* questionItem(client, threadId);
+        expect(after.status).toBe("running");
+        expect(after.question?._tag === "Question" && after.question.status).toBe("answered");
+        expect(after.question?._tag === "Question" && after.question.answers).toEqual([
+          ["Friendly but short"],
+          ["Tuesday", "Thursday"],
+        ]);
+      }),
+    ),
+  );
+
+  it.live("tells the agent when the user skips", () =>
+    withMcp(({ client, start }) =>
+      Effect.gen(function* () {
+        const { threadId, endpoint } = yield* start("approval-required");
+        const mcp = yield* connect(endpoint);
+        const asking = yield* Effect.forkChild(call(mcp, "ask_user", { questions: [tone] }));
+        const question = yield* pendingQuestion(client, threadId);
+        yield* client["threads.answer"]({ threadId, questionId: question.id, answers: null });
+        const result = yield* Fiber.join(asking);
+        expect(result.isError).toBe(true);
+        expect(result.text).toContain("skipped");
+        const after = yield* questionItem(client, threadId);
+        expect(after.question?._tag === "Question" && after.question.status).toBe("skipped");
+        expect(after.status).toBe("running");
+      }),
+    ),
+  );
+
+  it.live("skips a waiting question when the turn is stopped", () =>
+    withMcp(({ client, start }) =>
+      Effect.gen(function* () {
+        const { threadId, endpoint } = yield* start("approval-required");
+        const mcp = yield* connect(endpoint);
+        yield* Effect.forkChild(call(mcp, "ask_user", { questions: [tone] }).pipe(Effect.exit));
+        yield* pendingQuestion(client, threadId);
+        yield* client["threads.interrupt"]({ threadId });
+        const after = yield* eventually(
+          questionItem(client, threadId).pipe(
+            Effect.map((state) => (state.status === "idle" ? state : undefined)),
+            Effect.orDie,
+          ),
+        );
+        expect(after.question?._tag === "Question" && after.question.status).toBe("skipped");
+        const stale = yield* client["threads.answer"]({
+          threadId,
+          questionId: after.question!.id,
+          answers: [["Formal"]],
+        }).pipe(Effect.flip);
+        expect(stale.reason).toBe("notFound");
       }),
     ),
   );

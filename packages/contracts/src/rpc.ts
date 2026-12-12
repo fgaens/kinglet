@@ -9,6 +9,7 @@ import {
   AssistantThread,
   CreateThreadInput,
   ProviderStatus,
+  QuestionAnswers,
   ThreadDetail,
 } from "./agents.ts";
 import { ComposeError, Draft, FlagUpdate, MessageIds, MoveTarget, SendResult } from "./compose.ts";
@@ -108,6 +109,14 @@ export class NaiRpcs extends RpcGroup.make(
   Rpc.make("threads.interrupt", { payload: { threadId: ThreadId }, error: AgentError }),
   Rpc.make("threads.respond", {
     payload: { threadId: ThreadId, approvalId: ThreadItemId, decision: ApprovalDecision },
+    error: AgentError,
+  }),
+  Rpc.make("threads.answer", {
+    payload: {
+      threadId: ThreadId,
+      questionId: ThreadItemId,
+      answers: Schema.NullOr(QuestionAnswers),
+    },
     error: AgentError,
   }),
   Rpc.make("threads.delete", { payload: { threadId: ThreadId }, error: AgentError }),

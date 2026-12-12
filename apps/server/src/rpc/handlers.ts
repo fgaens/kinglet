@@ -106,6 +106,8 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
       "threads.interrupt": ({ threadId }) => threads.interrupt(threadId),
       "threads.respond": ({ threadId, approvalId, decision }) =>
         threads.respond(threadId, approvalId, decision),
+      "threads.answer": ({ threadId, questionId, answers }) =>
+        threads.answer(threadId, questionId, answers),
       "threads.delete": ({ threadId }) => threads.delete(threadId),
       "agent.events": () => agentEvents.stream,
       "usage.get": () => usage.snapshot,

@@ -7,6 +7,7 @@ import {
   parseAddressList,
   type Account,
   type Address,
+  type AgentQuestion,
   type MessageSummary,
   type MoveTarget,
   type ThreadId,
@@ -174,6 +175,33 @@ const SendEmail = Tool.make("send_email", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const AskOption = Schema.Struct({
+  label: Schema.String.check(Schema.isMinLength(1)),
+  description: Schema.String,
+});
+
+const AskQuestion = Schema.Struct({
+  question: Schema.String.check(Schema.isMinLength(1)),
+  header: Schema.String.check(Schema.isMinLength(1)),
+  options: Schema.Array(AskOption).check(Schema.isMinLength(2), Schema.isMaxLength(4)),
+  multiSelect: Schema.optional(Schema.Boolean),
+});
+
+const AskUser = Tool.make("ask_user", {
+  description:
+    "Ask the user one to four multiple-choice questions and wait for the answers. Use it when you need the user to choose between concrete options before you can continue, instead of asking in prose. Give each question a short header (at most 12 characters) and two to four options; the user can also type another answer. Set multiSelect when several options may apply.",
+  parameters: Schema.Struct({
+    questions: Schema.Array(AskQuestion).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
+  }),
+  success: Schema.Struct({
+    answers: Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.String })),
+  }),
+  failure: ToolFailure,
+  dependencies: [McpCaller],
+})
+  .annotate(Tool.Title, "Ask the user")
+  .annotate(Tool.Readonly, true);
+
 export const MailToolkit = Toolkit.make(
   ListAccounts,
   ListFolders,
@@ -183,7 +211,23 @@ export const MailToolkit = Toolkit.make(
   MoveMessages,
   DeleteMessages,
   SendEmail,
+  AskUser,
 );
+
+const clip = (text: string, max: number) => (text.length > max ? text.slice(0, max) : text).trim();
+
+export const toAgentQuestions = (
+  input: ReadonlyArray<typeof AskQuestion.Type>,
+): ReadonlyArray<AgentQuestion> =>
+  input.map((entry) => ({
+    question: clip(entry.question, 500),
+    header: clip(entry.header, 12),
+    options: entry.options.map((option) => ({
+      label: clip(option.label, 80),
+      description: clip(option.description, 300),
+    })),
+    multiSelect: entry.multiSelect ?? false,
+  }));
 
 const failure = (error: { readonly message: string }) => ({ error: error.message });
 
@@ -416,6 +460,19 @@ export const MailToolHandlers = MailToolkit.toLayer(
             })
             .pipe(Effect.mapError(failure));
           return { sent: true, messageIdHeader: result.messageIdHeader };
+        }),
+      ask_user: (input) =>
+        Effect.gen(function* () {
+          const caller = yield* McpCaller;
+          const asked = toAgentQuestions(input.questions);
+          const answers = yield* threads.ask(caller.threadId, asked).pipe(Effect.mapError(failure));
+          if (answers === null) return yield* fail("The user skipped the question");
+          return {
+            answers: asked.map((entry, index) => ({
+              question: entry.question,
+              answer: (answers[index] ?? []).join(", "),
+            })),
+          };
         }),
     });
   }),
