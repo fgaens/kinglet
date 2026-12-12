@@ -21,6 +21,8 @@ import {
   messageListAtom,
   messageListKey,
   moveMessagesAtom,
+  muteAtom,
+  mutedAtom,
   noticeAtom,
   scopeKey,
   selectedMessageIdAtom,
@@ -29,6 +31,7 @@ import {
   snoozeAtom,
   snoozeMenuOpenAtom,
   snoozesAtom,
+  unmuteAtom,
   unsnoozeAtom,
 } from "../state/mail.ts";
 import { assistantOpenAtom } from "../state/agents.ts";
@@ -59,6 +62,9 @@ export function useMessageActions() {
   const unsnoozeMessages = useAtomSet(unsnoozeAtom, { mode: "promiseExit" });
   const setSnoozeMenuOpen = useAtomSet(snoozeMenuOpenAtom);
   const snoozes = AsyncResult.getOrElse(useAtomValue(snoozesAtom), () => []);
+  const muteConversation = useAtomSet(muteAtom, { mode: "promiseExit" });
+  const unmuteConversation = useAtomSet(unmuteAtom, { mode: "promiseExit" });
+  const mutedConversations = AsyncResult.getOrElse(useAtomValue(mutedAtom), () => []);
 
   const messages = list?.messages ?? [];
   const index = messages.findIndex((message) => message.id === selectedId);
@@ -111,6 +117,32 @@ export function useMessageActions() {
     if (scope._tag === "snoozed") return removeFromView(run);
     const exit = await run();
     if (Exit.isFailure(exit)) notify(failureText(exit.cause));
+  };
+
+  const muted =
+    current === null
+      ? null
+      : (mutedConversations.find((entry) => entry.messageIds.includes(current.id)) ?? null);
+
+  const toggleMute = async () => {
+    if (current === null) return;
+    if (muted === null) {
+      await removeFromView(async () =>
+        Exit.asVoid(
+          await muteConversation({
+            payload: { messageId: current.id },
+            reactivityKeys: ["muted"],
+          }),
+        ),
+      );
+      return;
+    }
+    const exit = await unmuteConversation({
+      payload: { id: muted.id },
+      reactivityKeys: ["muted"],
+    });
+    if (Exit.isFailure(exit)) notify(failureText(exit.cause));
+    else notify("Conversation unmuted");
   };
 
   const toggle = async (flag: "seen" | "flagged") => {
@@ -174,6 +206,8 @@ export function useMessageActions() {
     snoozedUntil: snoozes.find((entry) => entry.messageId === current?.id)?.until ?? null,
     snooze,
     unsnooze,
+    muted: muted !== null,
+    toggleMute,
     openSnooze: () => {
       if (current !== null) setSnoozeMenuOpen(true);
     },

@@ -10,6 +10,7 @@ import { MailActions } from "../mail/MailActions.ts";
 import { MailComposer } from "../mail/MailComposer.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailFollowUps } from "../mail/MailFollowUps.ts";
+import { MailMute } from "../mail/MailMute.ts";
 import { MailSnooze } from "../mail/MailSnooze.ts";
 import { MailStore, sortMailboxes } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
@@ -25,6 +26,7 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
     const actions = yield* MailActions;
     const snoozes = yield* MailSnooze;
     const followUps = yield* MailFollowUps;
+    const mutes = yield* MailMute;
     const threads = yield* AgentThreads;
     const agentEvents = yield* AgentEvents;
     const usage = yield* AgentUsage;
@@ -86,6 +88,9 @@ export const RpcHandlersLive = NaiRpcs.toLayer(
       "snooze.list": () => snoozes.list,
       "followUps.list": () => followUps.list,
       "followUps.dismiss": ({ id }) => followUps.dismiss(id),
+      "conversations.mute": ({ messageId }) => mutes.mute(messageId),
+      "conversations.unmute": ({ id }) => mutes.unmute(id),
+      "conversations.muted": () => mutes.list,
       "mail.send": ({ draft }) => composer.send(draft),
       "mail.events": () => events.stream,
       "triage.list": () => triage.list,

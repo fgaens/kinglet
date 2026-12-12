@@ -27,6 +27,7 @@ import {
   MessageListScope,
 } from "./mail.ts";
 import { FollowUp, FollowUpError, FollowUpId } from "./followUps.ts";
+import { ConversationId, MutedConversation } from "./conversations.ts";
 import { ServerInfo } from "./server.ts";
 import { Snooze } from "./snooze.ts";
 import { MessageTriage, TriageError, TriageRunInput, TriageRunResult } from "./triage.ts";
@@ -66,6 +67,13 @@ export class NaiRpcs extends RpcGroup.make(
   Rpc.make("messages.unsnooze", { payload: { messageIds: MessageIds }, error: MailError }),
   Rpc.make("snooze.list", { success: Schema.Array(Snooze) }),
   Rpc.make("followUps.list", { success: Schema.Array(FollowUp) }),
+  Rpc.make("conversations.mute", {
+    payload: { messageId: MessageId },
+    success: MutedConversation,
+    error: MailError,
+  }),
+  Rpc.make("conversations.unmute", { payload: { id: ConversationId }, error: MailError }),
+  Rpc.make("conversations.muted", { success: Schema.Array(MutedConversation) }),
   Rpc.make("followUps.dismiss", { payload: { id: FollowUpId }, error: FollowUpError }),
   Rpc.make("mail.send", { payload: { draft: Draft }, success: SendResult, error: ComposeError }),
   Rpc.make("mail.events", { success: MailEvent, stream: true }),

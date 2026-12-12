@@ -57,6 +57,7 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
         "messages:allInboxes",
         "messages:snoozed",
         "snoozes",
+        "muted",
         "triage",
       ];
     case "TriageChanged":
@@ -127,3 +128,10 @@ export const followUpsAtom = NaiClient.query("followUps.list", undefined, {
 export const dismissFollowUpAtom = NaiClient.mutation("followUps.dismiss");
 
 export const listViewAtom = Atom.make<"messages" | "followUps">("messages").pipe(Atom.keepAlive);
+
+export const mutedAtom = NaiClient.query("conversations.muted", undefined, {
+  reactivityKeys: ["muted"],
+});
+
+export const muteAtom = NaiClient.mutation("conversations.mute");
+export const unmuteAtom = NaiClient.mutation("conversations.unmute");

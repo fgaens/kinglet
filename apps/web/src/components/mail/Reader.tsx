@@ -4,6 +4,8 @@ import { AsyncResult } from "effect/reactivity";
 import {
   Archive,
   ArrowLeft,
+  Bell,
+  BellOff,
   Flag,
   Forward,
   Mail,
@@ -66,6 +68,15 @@ function Toolbar(props: { readonly actions: MessageActions; readonly onAsk: () =
         <Trash2 className="size-4" />
       </IconButton>
       <SnoozeMenu actions={actions} />
+      <IconButton
+        aria-label={actions.muted ? "Unmute conversation (m)" : "Mute conversation (m)"}
+        title={actions.muted ? "Unmute conversation (m)" : "Mute conversation (m)"}
+        aria-pressed={actions.muted}
+        disabled={current === null}
+        onClick={actions.toggleMute}
+      >
+        {actions.muted ? <Bell className="size-4 text-accent" /> : <BellOff className="size-4" />}
+      </IconButton>
       <IconButton
         aria-label={current?.flags.flagged ? "Unflag (s)" : "Flag (s)"}
         title={current?.flags.flagged ? "Unflag (s)" : "Flag (s)"}
