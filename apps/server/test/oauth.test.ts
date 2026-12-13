@@ -447,6 +447,7 @@ describe("OAuth tokens", () => {
         Effect.gen(function* () {
           const { result } = yield* signIn(context);
           if (result._tag !== "Success") throw new Error(result.failure.message);
+          context.tokens.expiresIn = 3600;
           yield* eventually(
             accountStatus(context.client).pipe(
               Effect.map((status) =>
@@ -461,7 +462,18 @@ describe("OAuth tokens", () => {
             client_secret: "test-secret",
           });
           const secrets = yield* SecretStore;
-          const stored = yield* secrets.get(result.success.id);
+          const stored = yield* eventually(
+            secrets
+              .get(result.success.id)
+              .pipe(
+                Effect.map((value) =>
+                  Option.isSome(value) &&
+                  Redacted.value(value.value) === context.tokens.lastRefreshToken
+                    ? value
+                    : undefined,
+                ),
+              ),
+          );
           expect(context.tokens.lastRefreshToken).not.toBe("refresh-1");
           expect(Option.map(stored, Redacted.value)).toEqual(
             Option.some(context.tokens.lastRefreshToken),
