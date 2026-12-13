@@ -7,6 +7,7 @@ export const NewMailItem = Schema.Struct({
   accountId: AccountId,
   from: Schema.String,
   subject: Schema.String,
+  reason: Schema.NullOr(Schema.String),
 });
 export type NewMailItem = typeof NewMailItem.Type;
 
@@ -82,7 +83,9 @@ export const notificationContent = (
       return messages.map((message) => ({
         tag: `message:${message.messageId}`,
         title: message.from,
-        body: message.subject === "" ? "(no subject)" : message.subject,
+        body: [message.subject === "" ? "(no subject)" : message.subject, message.reason]
+          .filter((line) => line !== null && line !== "")
+          .join("\n"),
         target: { _tag: "message", messageId: message.messageId },
       }));
     }

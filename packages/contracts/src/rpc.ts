@@ -37,7 +37,7 @@ import {
   MessageListScope,
 } from "./mail.ts";
 import { FollowUp, FollowUpError, FollowUpId } from "./followUps.ts";
-import { ConversationId, MutedConversation } from "./conversations.ts";
+import { ConversationId, MutedConversation, WatchedConversation } from "./conversations.ts";
 import {
   ScreenedSender,
   ScreenerDecideInput,
@@ -56,6 +56,7 @@ import {
   SenderSuggestInput,
   SenderSuggestResult,
   SetDestinationInput,
+  SetNotifyInput,
 } from "./senders.ts";
 import { SideDestination } from "./destinations.ts";
 import {
@@ -135,6 +136,13 @@ export class KingletRpcs extends RpcGroup.make(
   }),
   Rpc.make("conversations.unmute", { payload: { id: ConversationId }, error: MailError }),
   Rpc.make("conversations.muted", { success: Schema.Array(MutedConversation) }),
+  Rpc.make("conversations.watch", {
+    payload: { messageId: MessageId },
+    success: WatchedConversation,
+    error: MailError,
+  }),
+  Rpc.make("conversations.unwatch", { payload: { id: ConversationId }, error: MailError }),
+  Rpc.make("conversations.watched", { success: Schema.Array(WatchedConversation) }),
   Rpc.make("replyLater.list", { success: Schema.Array(ReplyLaterEntry) }),
   Rpc.make("replyLater.add", {
     payload: { messageIds: MessageIds },
@@ -180,6 +188,7 @@ export class KingletRpcs extends RpcGroup.make(
     success: Schema.Array(SenderBundle),
   }),
   Rpc.make("senders.setDestination", { payload: SetDestinationInput, error: SenderError }),
+  Rpc.make("senders.setNotify", { payload: SetNotifyInput, error: SenderError }),
   Rpc.make("senders.applySuggestions", { success: Schema.Int }),
   Rpc.make("senders.suggest", {
     payload: SenderSuggestInput,

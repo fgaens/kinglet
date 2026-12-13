@@ -80,6 +80,7 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
         senderViewsKey,
         "snoozes",
         "muted",
+        "watched",
         "triage",
         "screener",
         "senders",
@@ -102,6 +103,8 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
       return ["screener", "senders", "messages:allInboxes", senderViewsKey];
     case "ReplyLaterChanged":
       return ["replyLater", "messages:replyLater"];
+    case "WatchedChanged":
+      return ["watched"];
   }
 };
 
@@ -185,3 +188,11 @@ export const mutedAtom = KingletClient.query("conversations.muted", undefined, {
 
 export const muteAtom = KingletClient.mutation("conversations.mute");
 export const unmuteAtom = KingletClient.mutation("conversations.unmute");
+
+export const watchedAtom = KingletClient.query("conversations.watched", undefined, {
+  reactivityKeys: ["watched"],
+});
+
+export const watchAtom = KingletClient.mutation("conversations.watch");
+export const unwatchAtom = KingletClient.mutation("conversations.unwatch");
+export const notifyMenuOpenAtom = Atom.make(false).pipe(Atom.keepAlive);

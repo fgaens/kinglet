@@ -8,6 +8,8 @@ import {
   DESTINATION_LABELS,
   SENDER_CATEGORY_LABELS,
   SenderDestination,
+  SenderNotify,
+  SENDER_NOTIFY_LABELS,
   ReplyLaterId,
   normalizeSender,
   type Account,
@@ -219,6 +221,7 @@ const SenderEntry = Schema.Struct({
   address: Schema.String,
   name: Schema.String,
   destination: SenderDestination,
+  notify: SenderNotify,
   decision: Schema.NullOr(Schema.String),
   messageCount: Schema.Number,
   unread: Schema.Number,
@@ -226,7 +229,7 @@ const SenderEntry = Schema.Struct({
 
 const ListSenders = Tool.make("list_senders", {
   description:
-    "List senders with their destination (imbox: people and what needs attention, feed: newsletters and updates, paperTrail: receipts and notifications), Screener decision and inbox message count, newest first. Filter by destination or by text in the name or address.",
+    "List senders with their destination (imbox: people and what needs attention, feed: newsletters and updates, paperTrail: receipts and notifications), notification preference (default, always, never), Screener decision and inbox message count, newest first. Filter by destination or by text in the name or address.",
   parameters: Schema.Struct({
     destination: Schema.optional(SenderDestination),
     query: Schema.optional(Schema.String),
@@ -250,6 +253,21 @@ const SetSenderDestination = Tool.make("set_sender_destination", {
   dependencies: [McpCaller],
 })
   .annotate(Tool.Title, "Set sender destination")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const SetSenderNotifications = Tool.make("set_sender_notifications", {
+  description:
+    "Choose whether the user gets a desktop notification for new mail from a sender: always (even from The Feed or Paper Trail), never, or default (follow the user's new-mail policy). Asks the user first.",
+  parameters: Schema.Struct({
+    address: Schema.String.check(Schema.isMinLength(3)),
+    notify: SenderNotify,
+  }),
+  success: Schema.Struct({ address: Schema.String, notify: SenderNotify }),
+  failure: ToolFailure,
+  dependencies: [McpCaller],
+})
+  .annotate(Tool.Title, "Set sender notifications")
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
@@ -338,6 +356,7 @@ export const MailToolkit = Toolkit.make(
   ScreenSender,
   ListSenders,
   SetSenderDestination,
+  SetSenderNotifications,
   ListReplyLater,
   AddToReplyLater,
   RemoveFromReplyLater,
@@ -639,6 +658,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
               address: sender.address,
               name: sender.name,
               destination: sender.destination,
+              notify: sender.notify,
               decision: sender.decision,
               messageCount: sender.messageCount,
               unread: sender.unread,
@@ -662,6 +682,22 @@ export const MailToolHandlers = MailToolkit.toLayer(
             .setDestination([normalized], destination)
             .pipe(Effect.mapError(failure));
           return { address: normalized, destination };
+        }),
+      set_sender_notifications: ({ address, notify }) =>
+        Effect.gen(function* () {
+          const normalized = normalizeSender(address);
+          if (normalized === "") return yield* fail("Give a sender address");
+          const known = yield* destinations.list({ query: normalized, limit: 1 });
+          const match = known.senders.find((sender) => sender.address === normalized);
+          const label =
+            match === undefined || match.name === "" ? normalized : `${match.name} <${normalized}>`;
+          const current = yield* destinations.notifyOf(normalized);
+          yield* approved({
+            toolName: "set_sender_notifications",
+            detail: `Notify about mail from ${label}: ${SENDER_NOTIFY_LABELS[current]} → ${SENDER_NOTIFY_LABELS[notify]}`,
+          });
+          yield* destinations.setNotify([normalized], notify).pipe(Effect.mapError(failure));
+          return { address: normalized, notify };
         }),
       list_reply_later: () =>
         replyLater.list.pipe(

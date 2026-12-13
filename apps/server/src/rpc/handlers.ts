@@ -14,6 +14,7 @@ import { MailDestinations } from "../mail/MailDestinations.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailFollowUps } from "../mail/MailFollowUps.ts";
 import { MailMute } from "../mail/MailMute.ts";
+import { MailWatch } from "../mail/MailWatch.ts";
 import { MailScreener } from "../mail/MailScreener.ts";
 import { MailSnooze } from "../mail/MailSnooze.ts";
 import { MailStore, sortMailboxes } from "../mail/MailStore.ts";
@@ -36,6 +37,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const snoozes = yield* MailSnooze;
     const followUps = yield* MailFollowUps;
     const mutes = yield* MailMute;
+    const watches = yield* MailWatch;
     const threads = yield* AgentThreads;
     const agentEvents = yield* AgentEvents;
     const usage = yield* AgentUsage;
@@ -129,6 +131,9 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "conversations.mute": ({ messageId }) => mutes.mute(messageId),
       "conversations.unmute": ({ id }) => mutes.unmute(id),
       "conversations.muted": () => mutes.list,
+      "conversations.watch": ({ messageId }) => watches.watch(messageId),
+      "conversations.unwatch": ({ id }) => watches.unwatch(id),
+      "conversations.watched": () => watches.list,
       "mail.send": ({ draft }) => composer.send(draft),
       "mail.events": () => events.stream,
       "triage.list": () => triage.list,
@@ -143,6 +148,8 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "senders.bundles": ({ destination }) => destinations.bundles(destination),
       "senders.setDestination": ({ addresses, destination }) =>
         Effect.asVoid(destinations.setDestination(addresses, destination)),
+      "senders.setNotify": ({ addresses, notify }) =>
+        Effect.asVoid(destinations.setNotify(addresses, notify)),
       "senders.applySuggestions": () => destinations.applySuggestions,
       "senders.suggest": ({ provider }) => suggestions.runForDestinations(provider),
       "agents.providers": () => threads.providerStatuses,

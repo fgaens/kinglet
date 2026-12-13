@@ -1,5 +1,5 @@
 import { NodeServices } from "@effect/platform-node";
-import { Layer, Option } from "effect";
+import { type Duration, Layer, Option } from "effect";
 import * as NodeFs from "node:fs";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
@@ -46,6 +46,7 @@ export interface TestAppOptions {
   readonly realProviders?: boolean;
   readonly webDistDir?: string;
   readonly agents?: ReadonlyArray<AgentProviderAdapter>;
+  readonly smartTimeout?: Duration.Input;
   readonly oauthEnv?: OAuthEnv;
   readonly oauthClients?: Layer.Layer<OAuthClients, never, ServerConfig | SecretStore>;
   readonly oauthLogins?: Layer.Layer<OAuthLogins, never, OAuthClients | MailAccounts>;
@@ -68,7 +69,11 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
         }),
       );
   return RpcHandlersLive.pipe(
-    Layer.provideMerge(Notifier.layer),
+    Layer.provideMerge(
+      options.smartTimeout === undefined
+        ? Notifier.layer
+        : Notifier.layerWith({ smartTimeout: options.smartTimeout }),
+    ),
     Layer.provideMerge(agentLayer(AgentProviders.fromAdapters(options.agents ?? []), mcp)),
     Layer.provideMerge(options.oauthLogins ?? OAuthLogins.layer),
     Layer.provideMerge(MailFeatures),

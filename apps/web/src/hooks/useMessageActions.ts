@@ -3,6 +3,7 @@ import {
   DESTINATION_LABELS,
   type IsoDateTime,
   type SenderDestination,
+  type SenderNotify,
   formatAddressInput,
   normalizeSender,
   emailSpeech,
@@ -38,9 +39,18 @@ import {
   snoozesAtom,
   unmuteAtom,
   unsnoozeAtom,
+  unwatchAtom,
+  watchAtom,
+  watchedAtom,
 } from "../state/mail.ts";
 import { assistantOpenAtom } from "../state/agents.ts";
-import { destinationChangeKeys, setDestinationAtom } from "../state/senders.ts";
+import {
+  customNotifyAtom,
+  destinationChangeKeys,
+  senderKeys,
+  setDestinationAtom,
+  setNotifyAtom,
+} from "../state/senders.ts";
 import { useSpeech } from "../lib/speech.ts";
 import { useReplyLater } from "./useReplyLater.ts";
 
@@ -75,6 +85,11 @@ export function useMessageActions() {
   const mutedConversations = AsyncResult.getOrElse(useAtomValue(mutedAtom), () => []);
   const setMoveSenderMenuOpen = useAtomSet(moveSenderMenuOpenAtom);
   const setDestination = useAtomSet(setDestinationAtom, { mode: "promiseExit" });
+  const watchConversation = useAtomSet(watchAtom, { mode: "promiseExit" });
+  const unwatchConversation = useAtomSet(unwatchAtom, { mode: "promiseExit" });
+  const watchedConversations = AsyncResult.getOrElse(useAtomValue(watchedAtom), () => []);
+  const setNotify = useAtomSet(setNotifyAtom, { mode: "promiseExit" });
+  const customNotify = AsyncResult.getOrElse(useAtomValue(customNotifyAtom), () => null);
   const replyLater = useReplyLater();
 
   const messages = list?.messages ?? [];
@@ -160,6 +175,55 @@ export function useMessageActions() {
     });
     if (Exit.isFailure(exit)) notify(failureText(exit.cause));
     else notify("Conversation unmuted");
+  };
+
+  const watched =
+    current === null
+      ? null
+      : (watchedConversations.find((entry) => entry.messageIds.includes(current.id)) ?? null);
+
+  const toggleWatch = async () => {
+    if (current === null) return;
+    const exit =
+      watched === null
+        ? Exit.asVoid(
+            await watchConversation({
+              payload: { messageId: current.id },
+              reactivityKeys: ["watched"],
+            }),
+          )
+        : await unwatchConversation({ payload: { id: watched.id }, reactivityKeys: ["watched"] });
+    if (Exit.isFailure(exit)) notify(failureText(exit.cause));
+    else
+      notify(watched === null ? "You'll be notified about replies" : "No more reply notifications");
+  };
+
+  const currentSender = current?.from[0];
+  const senderAddress = currentSender === undefined ? "" : normalizeSender(currentSender.address);
+  const senderNotify: SenderNotify =
+    customNotify?.senders.find((sender) => sender.address === senderAddress)?.notify ?? "default";
+
+  const setSenderNotify = async (next: SenderNotify) => {
+    if (currentSender === undefined || senderAddress === "") {
+      notify("This message has no sender address");
+      return;
+    }
+    const exit = await setNotify({
+      payload: { addresses: [senderAddress], notify: next },
+      reactivityKeys: senderKeys,
+    });
+    if (Exit.isFailure(exit)) {
+      notify(failureText(exit.cause));
+      return;
+    }
+    const label = currentSender.name.trim() === "" ? senderAddress : currentSender.name;
+    notify(
+      next === "always"
+        ? `Always notifying about mail from ${label}`
+        : next === "never"
+          ? `No notifications for mail from ${label}`
+          : `Mail from ${label} follows your notification settings`,
+    );
   };
 
   const replyLaterEntry = current === null ? null : replyLater.entryFor(current.id);
@@ -293,6 +357,10 @@ export function useMessageActions() {
     openSnooze: () => {
       if (current !== null) setSnoozeMenuOpen(true);
     },
+    watched: watched !== null,
+    toggleWatch,
+    senderNotify,
+    setSenderNotify,
     currentDestination,
     moveSender,
     openMoveSender: () => {

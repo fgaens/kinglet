@@ -33,5 +33,9 @@ export const senderListAtom = Atom.family((key: string) =>
 );
 
 export const setDestinationAtom = KingletClient.mutation("senders.setDestination");
+export const setNotifyAtom = KingletClient.mutation("senders.setNotify");
+
+export const customNotifyInput: SenderListInput = { customNotify: true, limit: 500 };
+export const customNotifyAtom = senderListAtom(senderListKey(customNotifyInput));
 export const suggestDestinationsAtom = KingletClient.mutation("senders.suggest");
 export const applySuggestionsAtom = KingletClient.mutation("senders.applySuggestions");

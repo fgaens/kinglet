@@ -1,5 +1,5 @@
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
-import { Info, Signpost, UserCheck, Users, X, type LucideIcon } from "lucide-react";
+import { Bell, Info, Signpost, UserCheck, Users, X, type LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
 import {
   closeSettings,
@@ -10,6 +10,7 @@ import {
 import { AboutSection } from "./AboutSection.tsx";
 import { AccountsSection } from "./AccountsSection.tsx";
 import { DestinationsSection } from "./DestinationsSection.tsx";
+import { NotificationsSection } from "./NotificationsSection.tsx";
 import { ScreenerSection } from "./ScreenerSection.tsx";
 
 export type SectionEntry = {
@@ -22,6 +23,7 @@ export const sectionEntries: Record<SettingsSection, SectionEntry> = {
   accounts: { label: "Accounts", icon: Users, component: AccountsSection },
   screener: { label: "Screener", icon: UserCheck, component: ScreenerSection },
   destinations: { label: "Destinations", icon: Signpost, component: DestinationsSection },
+  notifications: { label: "Notifications", icon: Bell, component: NotificationsSection },
   about: { label: "About", icon: Info, component: AboutSection },
 };
 

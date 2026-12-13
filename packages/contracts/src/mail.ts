@@ -166,6 +166,7 @@ export const MailEvent = Schema.Union([
   Schema.TaggedStruct("ScreenerChanged", {}),
   Schema.TaggedStruct("SendersChanged", {}),
   Schema.TaggedStruct("ReplyLaterChanged", {}),
+  Schema.TaggedStruct("WatchedChanged", {}),
 ]);
 export type MailEvent = typeof MailEvent.Type;
 

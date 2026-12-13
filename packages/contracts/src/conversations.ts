@@ -13,3 +13,12 @@ export const MutedConversation = Schema.Struct({
   messageIds: Schema.Array(MessageId),
 });
 export type MutedConversation = typeof MutedConversation.Type;
+
+export const WatchedConversation = Schema.Struct({
+  id: ConversationId,
+  accountId: AccountId,
+  subject: Schema.String,
+  watchedAt: IsoDateTime,
+  messageIds: Schema.Array(MessageId),
+});
+export type WatchedConversation = typeof WatchedConversation.Type;

@@ -134,6 +134,7 @@ describe("mail MCP tools", () => {
             "screen_sender",
             "list_senders",
             "set_sender_destination",
+            "set_sender_notifications",
             "list_reply_later",
             "add_to_reply_later",
             "remove_from_reply_later",
@@ -371,6 +372,7 @@ describe("mail MCP tools", () => {
             address: "news@example.org",
             name: "Weekly News",
             destination: "feed",
+            notify: "default",
             decision: null,
             messageCount: 1,
             unread: 1,
@@ -381,6 +383,58 @@ describe("mail MCP tools", () => {
           limit: 10,
         });
         expect(inFeed.messages.map((message) => message.subject)).toEqual(["This week"]);
+      }),
+    ),
+  );
+
+  it.live("sets a sender's notification preference after approval", () =>
+    withMcp(({ client, fake, start }) =>
+      Effect.gen(function* () {
+        const { threadId, endpoint } = yield* start("approval-required");
+        const mcp = yield* connect(endpoint);
+        fake.deliver("INBOX", "Plans", { from: { name: "John Doe", address: "john@example.com" } });
+        fake.signal();
+        yield* eventually(
+          call(mcp, "list_senders", { query: "john" }).pipe(
+            Effect.map((result) => (result.data["total"] === 1 ? result : undefined)),
+            Effect.orDie,
+          ),
+        );
+
+        const declining = yield* Effect.forkChild(
+          call(mcp, "set_sender_notifications", { address: "john@example.com", notify: "always" }),
+        );
+        const first = yield* pendingApproval(client, threadId);
+        expect(first._tag === "Approval" && first.toolName).toBe("set_sender_notifications");
+        expect(first._tag === "Approval" && first.detail).toBe(
+          "Notify about mail from John Doe <john@example.com>: Default → Always",
+        );
+        yield* client["threads.respond"]({ threadId, approvalId: first.id, decision: "decline" });
+        const declined = yield* Fiber.join(declining);
+        expect(declined.isError).toBe(true);
+        expect(declined.text).toContain("declined");
+        const unchanged = yield* client["senders.list"]({ customNotify: true, limit: 10 });
+        expect(unchanged.senders).toEqual([]);
+
+        const setting = yield* Effect.forkChild(
+          call(mcp, "set_sender_notifications", { address: "John@Example.com", notify: "always" }),
+        );
+        const second = yield* pendingApproval(client, threadId);
+        yield* client["threads.respond"]({ threadId, approvalId: second.id, decision: "approve" });
+        expect((yield* Fiber.join(setting)).data).toEqual({
+          address: "john@example.com",
+          notify: "always",
+        });
+        const listed = yield* call(mcp, "list_senders", { query: "john" });
+        expect(
+          (listed.data["senders"] as ReadonlyArray<{ notify: string }>).map(
+            (entry) => entry.notify,
+          ),
+        ).toEqual(["always"]);
+        const custom = yield* client["senders.list"]({ customNotify: true, limit: 10 });
+        expect(custom.senders.map((sender) => [sender.address, sender.notify])).toEqual([
+          ["john@example.com", "always"],
+        ]);
       }),
     ),
   );

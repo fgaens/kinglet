@@ -2,12 +2,15 @@ import {
   TriageError,
   type AgentProviderKind,
   type IsoDateTime,
+  type MessageId,
+  type MessageTriage,
   type TriageRunResult,
 } from "@kinglet/contracts";
-import { Context, Effect, Layer, Semaphore } from "effect";
+import { Context, Effect, Layer, Option, Semaphore } from "effect";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailStore } from "../mail/MailStore.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
+import { AgentProviders } from "./AgentProviders.ts";
 import { OneShotTurns } from "./OneShotTurns.ts";
 import { TRIAGE_BATCH, parseTriage, triagePrompt, triageSystemPrompt } from "./triagePrompt.ts";
 
@@ -16,7 +19,36 @@ const make = Effect.gen(function* () {
   const events = yield* MailEvents;
   const turns = yield* OneShotTurns;
   const settings = yield* ServerSettingsStore;
+  const providers = yield* AgentProviders;
   const semaphore = Semaphore.makeUnsafe(1);
+
+  const firstAvailable = Effect.findFirst(providers.all, (adapter) =>
+    adapter.status.pipe(Effect.map((status) => status.installed && status.authenticated)),
+  ).pipe(Effect.map(Option.map((adapter) => adapter.kind)));
+
+  const labelsFor = Effect.fn("MailTriage.labelsFor")(function* (ids: ReadonlyArray<MessageId>) {
+    const stored = yield* store.triageAmong(ids);
+    const missing = ids.filter((id) => !stored.has(id));
+    if (missing.length === 0) return stored;
+    const provider = yield* firstAvailable;
+    if (Option.isNone(provider)) return stored;
+    const summaries = (yield* store.getMessages(missing)).map((message) => message.summary);
+    const outcome = yield* semaphore.withPermits(1)(
+      turns.run(provider.value, {
+        text: triagePrompt(summaries),
+        systemPrompt: triageSystemPrompt,
+      }),
+    );
+    const triagedAt = new Date().toISOString() as IsoDateTime;
+    const labels = parseTriage(
+      outcome.text,
+      summaries.map((summary) => summary.id),
+    ).map((label): MessageTriage => ({ ...label, provider: provider.value, triagedAt }));
+    if (labels.length === 0) return stored;
+    yield* store.saveTriage(labels);
+    yield* events.publish({ _tag: "TriageChanged" });
+    return new Map([...stored, ...labels.map((label) => [label.messageId, label] as const)]);
+  });
 
   const runOnce = Effect.fn("MailTriage.run")(function* (provider: AgentProviderKind) {
     const toTriageError = (error: {
@@ -50,6 +82,7 @@ const make = Effect.gen(function* () {
 
   return {
     list: store.listTriage,
+    labelsFor,
     run: (provider: AgentProviderKind) => semaphore.withPermits(1)(runOnce(provider)),
   };
 });
