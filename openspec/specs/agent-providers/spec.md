@@ -1,7 +1,8 @@
 # agent-providers Specification
 
 ## Purpose
-TBD - created by archiving change add-agent-providers. Update Purpose after archive.
+Lets Kinglet drive the user's installed agent CLIs (Claude, Codex) through one adapter interface,
+with the same events, approvals, sandbox and interrupt for each provider.
 
 ## Requirements
 

@@ -1,7 +1,8 @@
 # mail-mcp Specification
 
 ## Purpose
-TBD - created by archiving change add-mail-mcp-tools. Update Purpose after archive.
+Exposes the user's mail to agents as MCP tools, authenticated per agent session and gated by user
+approval for anything that changes or sends mail.
 
 ## Requirements
 

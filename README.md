@@ -23,6 +23,7 @@ pnpm test:it      # integration tests against GreenMail (needs Docker)
 | `apps/server`        | Effect 4 server: SQLite, WebSocket RPC, mail and agent adapters |
 | `apps/web`           | React 19 + Vite + Tailwind 4 client                             |
 | `packages/contracts` | Schema + RPC contracts shared by server and clients             |
+| `packages/markdown`  | Markdown to mail-safe HTML, shared by server and web            |
 | `openspec/`          | Specs and change proposals                                      |
 
 ## Sign in with Google/Microsoft
