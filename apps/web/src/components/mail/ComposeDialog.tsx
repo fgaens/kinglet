@@ -8,7 +8,7 @@ import {
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Send } from "lucide-react";
-import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { dictationSupported, useDictation } from "../../lib/dictation.ts";
 import {
   accountsAtom,
@@ -59,8 +59,7 @@ export function ComposeForm(props: {
   const body = useRef<HTMLTextAreaElement>(null);
   const dictation = useDictation(body, draft.text, (text) => update({ text }));
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const submit = async () => {
     dictation.stop();
     const to = parseAddressList(draft.to);
     const cc = parseAddressList(draft.cc);
@@ -105,7 +104,7 @@ export function ComposeForm(props: {
   };
 
   return (
-    <form className="flex flex-col gap-3" onSubmit={submit}>
+    <div className="flex flex-col gap-3">
       <Field label="From">
         <Select
           value={draft.accountId}
@@ -234,12 +233,12 @@ export function ComposeForm(props: {
           )
         ) : null}
         {props.showDiscard === false ? null : <Button onClick={props.onClose}>Discard</Button>}
-        <Button type="submit" variant="primary" disabled={busy}>
+        <Button variant="primary" disabled={busy} onClick={() => void submit()}>
           <Send className="size-4" />
           {busy ? "Sending…" : "Send"}
         </Button>
       </div>
-    </form>
+    </div>
   );
 }
 
