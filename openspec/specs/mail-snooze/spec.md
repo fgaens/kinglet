@@ -1,7 +1,7 @@
 # mail-snooze Specification
 
 ## Purpose
-TBD - created by archiving change add-snooze. Update Purpose after archive.
+Lets the user hide a message until a chosen time and bring it back to the inbox then.
 
 ## Requirements
 

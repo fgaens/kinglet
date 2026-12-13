@@ -1,7 +1,8 @@
 # mail-follow-ups Specification
 
 ## Purpose
-TBD - created by archiving change add-follow-ups. Update Purpose after archive.
+Reminds the user to follow up on sent mail that got no reply within a chosen number of days, and
+lists those conversations under Waiting.
 
 ## Requirements
 

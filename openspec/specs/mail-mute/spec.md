@@ -1,7 +1,7 @@
 # mail-mute Specification
 
 ## Purpose
-TBD - created by archiving change add-mute. Update Purpose after archive.
+Lets the user mute a conversation so later messages in it stay out of the inbox until it is unmuted.
 
 ## Requirements
 
