@@ -52,7 +52,7 @@ const make = Effect.gen(function* () {
       if (row.target === null) {
         return yield* finish({ text: "", error: "This conversation is no longer available" });
       }
-      const target = yield* sync.getDetail(row.target).pipe(Effect.option);
+      const target = yield* sync.getDetail(row.target, { markSeen: false }).pipe(Effect.option);
       if (Option.isNone(target)) {
         return yield* finish({ text: "", error: "Could not load the message to reply to" });
       }

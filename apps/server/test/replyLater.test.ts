@@ -378,6 +378,25 @@ describe("Reply Later drafts", () => {
     );
   });
 
+  it.live("drafts without marking the conversation as read", () => {
+    const agent = new FakeAgent("claude", reply("s", "Draft"));
+    return withPile(
+      lunch,
+      ({ client, fake, idOf, pile }) =>
+        Effect.gen(function* () {
+          const lunchId = yield* idOf("Lunch on Friday?");
+          const [id] = (yield* client["replyLater.add"]({ messageIds: [lunchId] })).ids;
+          yield* client["replyLater.draft"]({ id: id!, provider: "claude" });
+          yield* draftOf(pile, "Lunch on Friday?", "ready");
+          yield* client["replyLater.draftAll"]({ provider: "claude" });
+          expect(fake.seenFlagsSet).toEqual([]);
+          expect(fake.folders.get("INBOX")!.messages[0]!.header.flags.seen).toBe(false);
+          expect((yield* pile)[0]?.unread).toBe(true);
+        }),
+      [agent],
+    );
+  });
+
   it.live("refuses to draft with an unavailable agent", () => {
     const agent = new FakeAgent("claude", reply("s", "Draft"));
     agent.authenticated = false;

@@ -115,7 +115,7 @@ agent through a tool-less turn that declines every approval, from the target's t
 earlier messages of the conversation. Each entry SHALL report its draft as `pending`, `ready` with
 the Markdown text, or `failed` with the error, and the UI SHALL show the overall progress. A ready
 draft SHALL only prefill the composer; it SHALL never be sent without the user pressing Send.
-Pending drafts SHALL be cleared when the server starts.
+Drafting SHALL NOT mark any message as read. Pending drafts SHALL be cleared when the server starts.
 
 #### Scenario: Draft ready
 - **WHEN** the user requests a draft and the agent answers "Thanks, Friday works."
@@ -128,6 +128,10 @@ Pending drafts SHALL be cleared when the server starts.
 #### Scenario: Draft all
 - **WHEN** the pile holds three entries, one with a ready draft, and the user chooses Draft all
 - **THEN** two drafts become `pending` and are drafted one after the other
+
+#### Scenario: Drafting leaves mail unread
+- **WHEN** the user drafts a reply to an unread conversation
+- **THEN** the conversation is still unread locally and on the server
 
 #### Scenario: Use a draft
 - **WHEN** Focus & Reply shows a conversation with a ready draft
