@@ -1,10 +1,9 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { FOLLOW_UP_CHOICES, parseAddressList, type ComposeError } from "@kinglet/contracts";
-import { renderMarkdown } from "@kinglet/markdown";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Send } from "lucide-react";
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
 import { dictationSupported, useDictation } from "../../lib/dictation.ts";
 import {
   accountsAtom,
@@ -17,25 +16,15 @@ import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { Field, Input, Select } from "../ui/Field.tsx";
 import { DictationPreview, MicButton } from "../ui/MicButton.tsx";
-import { HtmlBody } from "./EmailBody.tsx";
 
 const modeClass = (active: boolean) =>
   `rounded px-2.5 py-1 text-xs font-medium transition-colors ${
     active ? "bg-surface-raised text-foreground shadow-sm" : "text-muted hover:text-foreground"
   }`;
 
-function MarkdownPreview(props: { readonly text: string }) {
-  const html = useMemo(() => renderMarkdown(props.text), [props.text]);
-  return (
-    <div className="min-h-64 rounded-md border border-border">
-      {props.text.trim() === "" ? (
-        <p className="p-3 text-sm text-muted">Nothing to preview</p>
-      ) : (
-        <HtmlBody html={html} />
-      )}
-    </div>
-  );
-}
+const MarkdownPreview = lazy(() =>
+  import("./MarkdownPreview.tsx").then((module) => ({ default: module.MarkdownPreview })),
+);
 
 const textArea =
   "min-h-64 w-full resize-y rounded-md border border-border bg-surface-raised p-2.5 font-[inherit] text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent/20";
@@ -180,7 +169,13 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
         </div>
         <span className="text-xs text-muted">Markdown supported</span>
       </div>
-      {previewing ? <MarkdownPreview text={draft.text} /> : null}
+      {previewing ? (
+        <div className="min-h-64 rounded-md border border-border">
+          <Suspense fallback={null}>
+            <MarkdownPreview text={draft.text} />
+          </Suspense>
+        </div>
+      ) : null}
       <textarea
         ref={body}
         hidden={previewing}
