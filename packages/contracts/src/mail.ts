@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { IsoDateTime } from "./baseSchemas.ts";
 import { AccountId, MailboxId, MessageId } from "./ids.ts";
 import { PresetId, ServerEndpoint } from "./mailPresets.ts";
+import { OAuthProvider } from "./oauth.ts";
 
 export const ProviderKind = Schema.Literals(["imap"]);
 export type ProviderKind = typeof ProviderKind.Type;
@@ -9,7 +10,11 @@ export type ProviderKind = typeof ProviderKind.Type;
 export const SyncStatus = Schema.Union([
   Schema.TaggedStruct("idle", { lastSyncedAt: Schema.NullOr(IsoDateTime) }),
   Schema.TaggedStruct("syncing", {}),
-  Schema.TaggedStruct("error", { message: Schema.String, at: IsoDateTime }),
+  Schema.TaggedStruct("error", {
+    message: Schema.String,
+    at: IsoDateTime,
+    signInRequired: Schema.optionalKey(Schema.Boolean),
+  }),
 ]);
 export type SyncStatus = typeof SyncStatus.Type;
 
@@ -20,6 +25,12 @@ export const ImapAccountConfig = Schema.Struct({
 });
 export type ImapAccountConfig = typeof ImapAccountConfig.Type;
 
+export const AccountAuth = Schema.Union([
+  Schema.TaggedStruct("password", {}),
+  Schema.TaggedStruct("oauth", { provider: OAuthProvider }),
+]);
+export type AccountAuth = typeof AccountAuth.Type;
+
 export const Account = Schema.Struct({
   id: AccountId,
   provider: ProviderKind,
@@ -27,6 +38,7 @@ export const Account = Schema.Struct({
   email: Schema.String,
   displayName: Schema.String,
   config: ImapAccountConfig,
+  auth: AccountAuth,
   syncStatus: SyncStatus,
   createdAt: IsoDateTime,
 });
@@ -151,7 +163,15 @@ export const MailEvent = Schema.Union([
 export type MailEvent = typeof MailEvent.Type;
 
 export class AccountError extends Schema.TaggedError<AccountError>()("AccountError", {
-  reason: Schema.Literals(["unreachable", "auth", "protocol", "duplicate", "notFound"]),
+  reason: Schema.Literals([
+    "unreachable",
+    "auth",
+    "protocol",
+    "duplicate",
+    "notFound",
+    "notConfigured",
+    "signIn",
+  ]),
   message: Schema.String,
 }) {}
 

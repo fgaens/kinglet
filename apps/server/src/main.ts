@@ -7,6 +7,7 @@ import { McpRoute } from "./agents/mcp/McpRoute.ts";
 import { ServerConfig } from "./config/ServerConfig.ts";
 import { RpcRoute, StaticRoute } from "./http/HttpApp.ts";
 import { MailLive } from "./mail/MailLayer.ts";
+import { OAuthRoute } from "./oauth/OAuthRoute.ts";
 import { Notifier } from "./notifications/Notifier.ts";
 import { SqlLive } from "./persistence/Sql.ts";
 import { RpcHandlersLive } from "./rpc/handlers.ts";
@@ -18,7 +19,9 @@ const AppServices = RpcHandlersLive.pipe(
   Layer.provideMerge(SqlLive),
 );
 
-const Routes = Layer.mergeAll(RpcRoute, McpRoute, StaticRoute).pipe(Layer.provide(AppServices));
+const Routes = Layer.mergeAll(RpcRoute, McpRoute, OAuthRoute, StaticRoute).pipe(
+  Layer.provide(AppServices),
+);
 
 const HttpServerLive = Layer.unwrap(
   Effect.gen(function* () {

@@ -1,9 +1,21 @@
-import { Config, Context, Effect, Layer, Option } from "effect";
+import { Config, Context, Effect, Layer, Option, Redacted } from "effect";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
 import * as NodeFs from "node:fs";
 import { fileURLToPath } from "node:url";
 import packageJson from "../../package.json" with { type: "json" };
+
+export interface OAuthEnv {
+  readonly googleClientId: Option.Option<string>;
+  readonly googleClientSecret: Option.Option<Redacted.Redacted<string>>;
+  readonly microsoftClientId: Option.Option<string>;
+}
+
+export const noOAuthEnv: OAuthEnv = {
+  googleClientId: Option.none(),
+  googleClientSecret: Option.none(),
+  microsoftClientId: Option.none(),
+};
 
 export interface ServerConfigShape {
   readonly version: string;
@@ -14,6 +26,7 @@ export interface ServerConfigShape {
   readonly port: number;
   readonly webDistDir: Option.Option<string>;
   readonly startedAt: Date;
+  readonly oauth: OAuthEnv;
 }
 
 export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShape>()(
@@ -25,6 +38,7 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
     readonly port: number;
     readonly webDistDir: Option.Option<string>;
     readonly startedAt: Date;
+    readonly oauth?: OAuthEnv;
   }): ServerConfigShape => {
     const homeDir = Option.getOrElse(input.kingletHome, () =>
       NodePath.join(NodeOs.homedir(), ".kinglet"),
@@ -39,6 +53,7 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
       port: input.port,
       webDistDir: input.webDistDir,
       startedAt: input.startedAt,
+      oauth: input.oauth ?? noOAuthEnv,
     };
   };
 
@@ -55,8 +70,20 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
           ? Option.some(bundled)
           : Option.none();
       });
+      const nonEmpty = Option.filter((value: string) => value.trim() !== "");
+      const oauth: OAuthEnv = {
+        googleClientId: nonEmpty(yield* Config.option(Config.String("KINGLET_GOOGLE_CLIENT_ID"))),
+        googleClientSecret: Option.filter(
+          yield* Config.option(Config.Redacted("KINGLET_GOOGLE_CLIENT_SECRET")),
+          (value) => Redacted.value(value).trim() !== "",
+        ),
+        microsoftClientId: nonEmpty(
+          yield* Config.option(Config.String("KINGLET_MICROSOFT_CLIENT_ID")),
+        ),
+      };
       const config = ServerConfig.make({
         kingletHome,
+        oauth,
         host,
         port,
         webDistDir,

@@ -121,10 +121,11 @@ const make = Effect.gen(function* () {
         }),
       catch: (cause) => composeError("rejected", `Could not build the message: ${String(cause)}`),
     });
-    const { adapter, target } = yield* sync
-      .loadTarget(draft.accountId)
+    yield* sync
+      .withTarget(draft.accountId, ({ adapter, target }) =>
+        adapter.send(target, mime.envelope, mime.raw),
+      )
       .pipe(Effect.mapError(fromProvider));
-    yield* adapter.send(target, mime.envelope, mime.raw).pipe(Effect.mapError(fromProvider));
     if (!findPreset(account.value.preset).storesSentCopy) {
       yield* storeSentCopy(draft.accountId, mime.raw);
     }

@@ -18,6 +18,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useState } from "react";
+import { useOAuthSignIn } from "../../hooks/useOAuthSignIn.ts";
 import {
   accountsAtom,
   mailboxesAtom,
@@ -29,7 +30,7 @@ import {
   snoozesAtom,
   syncNowAtom,
 } from "../../state/mail.ts";
-import { IconButton } from "../ui/Button.tsx";
+import { Button, IconButton } from "../ui/Button.tsx";
 import { AddAccountDialog } from "./AddAccountDialog.tsx";
 
 const roleIcons: Record<MailboxRole, LucideIcon> = {
@@ -72,6 +73,36 @@ function NavItem(props: {
   );
 }
 
+function SignInAgain(props: { readonly account: Account }) {
+  const { signIn, abort, pending } = useOAuthSignIn();
+  const [error, setError] = useState<string | null>(null);
+  const auth = props.account.auth;
+  if (auth._tag !== "oauth") return null;
+  const start = async () => {
+    setError(null);
+    const outcome = await signIn({
+      provider: auth.provider,
+      displayName: props.account.displayName,
+      accountId: props.account.id,
+    });
+    if (outcome._tag === "failure") setError(outcome.message);
+  };
+  return (
+    <div className="flex flex-col gap-1 px-2 pb-1">
+      {pending ? (
+        <Button className="h-7 self-start text-xs" onClick={abort}>
+          Waiting for your browser… Cancel
+        </Button>
+      ) : (
+        <Button variant="primary" className="h-7 self-start text-xs" onClick={() => void start()}>
+          Sign in again
+        </Button>
+      )}
+      {error === null ? null : <p className="text-xs text-danger">{error}</p>}
+    </div>
+  );
+}
+
 function AccountSection(props: {
   readonly account: Account;
   readonly mailboxes: ReadonlyArray<Mailbox>;
@@ -102,6 +133,9 @@ function AccountSection(props: {
       </div>
       {status._tag === "error" ? (
         <p className="px-2 pb-1 text-xs text-danger">{status.message}</p>
+      ) : null}
+      {status._tag === "error" && status.signInRequired === true ? (
+        <SignInAgain account={props.account} />
       ) : null}
       {props.mailboxes.map((mailbox) => (
         <NavItem

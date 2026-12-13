@@ -59,7 +59,14 @@ export const transportOptions = (target: ConnectTarget): SMTPTransport.Options =
     secure: smtp.security === "tls",
     requireTLS: smtp.security === "starttls",
     ignoreTLS: smtp.security === "none",
-    auth: { user: username, pass: Redacted.value(target.credentials.password) },
+    auth:
+      target.credentials._tag === "oauth"
+        ? {
+            type: "OAuth2",
+            user: username,
+            accessToken: Redacted.value(target.credentials.accessToken),
+          }
+        : { user: username, pass: Redacted.value(target.credentials.password) },
     connectionTimeout: 20_000,
     greetingTimeout: 15_000,
     socketTimeout: 60_000,

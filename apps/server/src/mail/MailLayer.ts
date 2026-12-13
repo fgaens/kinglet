@@ -1,4 +1,7 @@
 import { Layer } from "effect";
+import { OAuthClients } from "../oauth/OAuthClients.ts";
+import { OAuthLogins } from "../oauth/OAuthLogins.ts";
+import { OAuthTokens } from "../oauth/OAuthTokens.ts";
 import { SecretStore } from "../secrets/SecretStore.ts";
 import { MailAccounts } from "./MailAccounts.ts";
 import { MailActions } from "./MailActions.ts";
@@ -12,7 +15,7 @@ import { MailStore } from "./MailStore.ts";
 import { MailSync } from "./MailSync.ts";
 
 export const MailCore = MailSync.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(MailStore.layer, MailEvents.layer)),
+  Layer.provideMerge(Layer.mergeAll(MailStore.layer, MailEvents.layer, OAuthTokens.layer)),
 );
 
 export const MailFeatures = Layer.mergeAll(
@@ -23,7 +26,9 @@ export const MailFeatures = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(MailAccounts.layer, MailComposer.layer, MailActions.layer)),
 );
 
-export const MailLive = MailFeatures.pipe(
+export const MailLive = OAuthLogins.layer.pipe(
+  Layer.provideMerge(MailFeatures),
   Layer.provideMerge(MailCore),
+  Layer.provideMerge(OAuthClients.layer),
   Layer.provideMerge(Layer.mergeAll(SecretStore.layer, MailProviders.layer)),
 );

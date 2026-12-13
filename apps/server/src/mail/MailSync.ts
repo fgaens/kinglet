@@ -1,5 +1,6 @@
 import {
   MailError,
+  type Account,
   type AccountId,
   type IsoDateTime,
   type MailboxId,
@@ -7,10 +8,28 @@ import {
   type MessageId,
   type MessageListScope,
 } from "@kinglet/contracts";
-import { Context, Effect, FiberMap, Layer, Option, Queue, RcMap, Schedule, Stream } from "effect";
+import {
+  Context,
+  Effect,
+  FiberMap,
+  Layer,
+  Option,
+  Queue,
+  RcMap,
+  Schedule,
+  Stream,
+  type Redacted,
+} from "effect";
+import { OAuthTokens } from "../oauth/OAuthTokens.ts";
 import { SecretStore } from "../secrets/SecretStore.ts";
 import { MailEvents } from "./MailEvents.ts";
-import { MailProviderError, type ConnectTarget, type MailConnection } from "./MailProvider.ts";
+import {
+  MailProviderError,
+  type AccountCredentials,
+  type ConnectTarget,
+  type MailConnection,
+  type MailProviderAdapter,
+} from "./MailProvider.ts";
 import { MailProviders } from "./MailProviders.ts";
 import { MailStore, type StoredMailbox } from "./MailStore.ts";
 import { parseMessage } from "./parseMessage.ts";
@@ -30,31 +49,76 @@ const make = Effect.gen(function* () {
   const events = yield* MailEvents;
   const secrets = yield* SecretStore;
   const providers = yield* MailProviders;
+  const tokens = yield* OAuthTokens;
   const workers = yield* FiberMap.make<AccountId>();
   const triggers = new Map<AccountId, Queue.Queue<void>>();
 
-  const loadTarget = Effect.fn("MailSync.loadTarget")(function* (accountId: AccountId) {
-    const account = yield* store.getAccount(accountId);
-    if (Option.isNone(account)) {
-      return yield* new MailProviderError({ reason: "notFound", message: "Account not found" });
+  const credentialsFor = Effect.fn("MailSync.credentialsFor")(function* (
+    account: Account,
+    rejected: Redacted.Redacted<string> | undefined,
+  ) {
+    if (account.auth._tag === "oauth") {
+      const accessToken = yield* tokens.accessToken(
+        { id: account.id, email: account.email, provider: account.auth.provider },
+        rejected === undefined ? {} : { rejected },
+      );
+      const credentials: AccountCredentials = { _tag: "oauth", accessToken };
+      return credentials;
     }
-    const password = yield* secrets.get(accountId);
+    const password = yield* secrets.get(account.id);
     if (Option.isNone(password)) {
       return yield* new MailProviderError({
         reason: "auth",
         message: "The account password is missing",
       });
     }
+    const credentials: AccountCredentials = { _tag: "password", password: password.value };
+    return credentials;
+  });
+
+  const loadTarget = Effect.fn("MailSync.loadTarget")(function* (
+    accountId: AccountId,
+    rejected?: Redacted.Redacted<string>,
+  ) {
+    const account = yield* store.getAccount(accountId);
+    if (Option.isNone(account)) {
+      return yield* new MailProviderError({ reason: "notFound", message: "Account not found" });
+    }
     const target: ConnectTarget = {
       config: account.value.config,
-      credentials: { _tag: "password", password: password.value },
+      credentials: yield* credentialsFor(account.value, rejected),
     };
     return { account: account.value, target, adapter: providers.forKind(account.value.provider) };
   });
 
+  const rejectedToken = (target: ConnectTarget, error: MailProviderError) =>
+    error.reason === "auth" && error.signInRequired !== true && target.credentials._tag === "oauth"
+      ? Option.some(target.credentials.accessToken)
+      : Option.none();
+
+  const withTarget = <A, R>(
+    accountId: AccountId,
+    use: (loaded: {
+      readonly target: ConnectTarget;
+      readonly adapter: MailProviderAdapter;
+    }) => Effect.Effect<A, MailProviderError, R>,
+  ) =>
+    loadTarget(accountId).pipe(
+      Effect.flatMap((loaded) =>
+        use(loaded).pipe(
+          Effect.catch((error) =>
+            Option.match(rejectedToken(loaded.target, error), {
+              onNone: () => Effect.fail(error),
+              onSome: (rejected) => loadTarget(accountId, rejected).pipe(Effect.flatMap(use)),
+            }),
+          ),
+        ),
+      ),
+    );
+
   const connections = yield* RcMap.make({
     lookup: (accountId: AccountId) =>
-      loadTarget(accountId).pipe(Effect.flatMap(({ adapter, target }) => adapter.connect(target))),
+      withTarget(accountId, ({ adapter, target }) => adapter.connect(target)),
     idleTimeToLive: "10 minutes",
   });
 
@@ -165,15 +229,30 @@ const make = Effect.gen(function* () {
     yield* events.publish({ _tag: "AccountsChanged" });
   });
 
-  const watchInbox = (accountId: AccountId, queue: Queue.Queue<void>) =>
-    Stream.unwrap(
-      loadTarget(accountId).pipe(Effect.map(({ adapter, target }) => adapter.watchInbox(target))),
+  const watchInbox = (accountId: AccountId, queue: Queue.Queue<void>) => {
+    let rejected: Redacted.Redacted<string> | undefined;
+    return Stream.unwrap(
+      Effect.suspend(() => loadTarget(accountId, rejected)).pipe(
+        Effect.map(({ adapter, target }) =>
+          adapter.watchInbox(target).pipe(
+            Stream.tapError((error) =>
+              Effect.sync(() => {
+                rejected = Option.getOrUndefined(rejectedToken(target, error));
+              }),
+            ),
+          ),
+        ),
+      ),
     ).pipe(
       Stream.debounce("1 second"),
       Stream.runForEach(() => Queue.offer(queue, undefined)),
-      Effect.retry(Schedule.spaced("30 seconds")),
+      Effect.retry({
+        schedule: Schedule.spaced("30 seconds"),
+        while: (error) => error.signInRequired !== true,
+      }),
       Effect.ignore,
     );
+  };
 
   const worker = (accountId: AccountId, queue: Queue.Queue<void>) =>
     Effect.gen(function* () {
@@ -198,13 +277,19 @@ const make = Effect.gen(function* () {
         let wait = Effect.sleep(POLL_INTERVAL);
         if (result._tag === "Failure") {
           failures++;
+          const signInRequired = result.failure.signInRequired === true;
           yield* store.setSyncStatus(accountId, {
             _tag: "error",
             message: result.failure.message,
             at: now(),
+            ...(signInRequired ? { signInRequired } : {}),
           });
           yield* events.publish({ _tag: "AccountsChanged" });
           if (result.failure.reason === "notFound") return;
+          if (signInRequired) {
+            triggers.delete(accountId);
+            return;
+          }
           wait = Effect.sleep(`${Math.min(300, 5 * 2 ** Math.min(failures, 6))} seconds`);
         } else {
           failures = 0;
@@ -332,7 +417,7 @@ const make = Effect.gen(function* () {
     loadOlder,
     getDetail,
     withConnection,
-    loadTarget,
+    withTarget,
   };
 });
 

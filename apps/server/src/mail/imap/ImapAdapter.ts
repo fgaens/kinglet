@@ -74,7 +74,10 @@ export const clientOptions = (target: ConnectTarget): ImapFlowOptions => {
     port: imap.port,
     secure: imap.security === "tls",
     doSTARTTLS: imap.security === "starttls" ? true : imap.security === "none" ? false : undefined,
-    auth: { user: username, pass: Redacted.value(target.credentials.password) },
+    auth:
+      target.credentials._tag === "oauth"
+        ? { user: username, accessToken: Redacted.value(target.credentials.accessToken) }
+        : { user: username, pass: Redacted.value(target.credentials.password) },
     logger: false,
     clientInfo: { name: "kinglet" },
     connectionTimeout: 20_000,
