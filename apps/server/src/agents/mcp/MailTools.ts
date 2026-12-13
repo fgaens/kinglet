@@ -157,7 +157,7 @@ const DeleteMessages = Tool.make("delete_messages", {
 
 const SendEmail = Tool.make("send_email", {
   description:
-    "Send an email as plain text. Recipients are comma separated, e.g. `Jane Doe <jane@example.com>, bob@example.com`. Pass replyToMessageId to answer a message in its thread. Asks the user first.",
+    "Send an email. The text is Markdown: it is sent as written for plain-text readers and rendered to HTML. Recipients are comma separated, e.g. `Jane Doe <jane@example.com>, bob@example.com`. Pass replyToMessageId to answer a message in its thread. Asks the user first.",
   parameters: Schema.Struct({
     to: Schema.String,
     cc: Schema.optional(Schema.String),

@@ -1,6 +1,7 @@
 import { it } from "@effect/vitest";
 import type { Account, AccountId } from "@kinglet/contracts";
 import { Effect } from "effect";
+import { simpleParser } from "mailparser";
 import { describe, expect } from "vitest";
 import { MailProviderError } from "../src/mail/MailProvider.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
@@ -60,6 +61,29 @@ describe("sending mail", () => {
         const copy = fake.folders.get("Sent")?.messages[0];
         expect(copy?.header.messageId).toBe(result.messageIdHeader);
         expect(copy?.header.flags.seen).toBe(true);
+      }),
+    );
+  });
+
+  it.live("sends the markdown source as text and the rendered html, also in the Sent copy", () => {
+    const fake = new FakeMailServer();
+    const text = "Agenda:\n\n- **budget**\n- [notes](https://example.com)\n\n> See you at noon";
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        const { account } = yield* setup(client);
+        yield* client["mail.send"]({ draft: draft(account.id, { text }) });
+        const sources = [
+          fake.sent[0]?.raw ?? "",
+          fake.folders.get("Sent")?.messages[0]?.source ?? "",
+        ];
+        for (const source of sources) {
+          expect(source).toMatch(/^Content-Type: multipart\/alternative;/im);
+          const parsed = yield* Effect.promise(() => simpleParser(source));
+          expect(parsed.text?.trimEnd()).toBe(text);
+          expect(parsed.html).toContain("<li><strong>budget</strong></li>");
+          expect(parsed.html).toContain('<a href="https://example.com">notes</a>');
+          expect(parsed.html).toMatch(/<blockquote style="[^"]*">\s*<p>See you at noon<\/p>/);
+        }
       }),
     );
   });
