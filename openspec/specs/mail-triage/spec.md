@@ -1,7 +1,8 @@
 # mail-triage Specification
 
 ## Purpose
-TBD - created by archiving change add-ai-triage. Update Purpose after archive.
+Lets an agent label the newest inbox messages by category so the user can filter the message list by
+them.
 
 ## Requirements
 

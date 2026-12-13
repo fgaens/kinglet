@@ -1,7 +1,8 @@
 # usage-limits Specification
 
 ## Purpose
-TBD - created by archiving change add-usage-limits. Update Purpose after archive.
+Shows the usage limits of the user's agent subscriptions and how fast they are being used, so the
+user can pace their work.
 
 ## Requirements
 

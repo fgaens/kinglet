@@ -1,7 +1,8 @@
 # assistant-threads Specification
 
 ## Purpose
-TBD - created by archiving change add-agent-providers. Update Purpose after archive.
+Lets the user hold persistent assistant conversations with an agent next to their mail, follow their
+status and usage, and resume, retry, queue, export or dictate them.
 
 ## Requirements
 

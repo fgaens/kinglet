@@ -1,7 +1,8 @@
 # assistant-suggestions Specification
 
 ## Purpose
-TBD - created by archiving change add-suggested-actions. Update Purpose after archive.
+Offers one-click prompts for the open message, such as a summary or a reply draft, that start an
+assistant conversation about it.
 
 ## Requirements
 

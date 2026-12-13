@@ -1,7 +1,8 @@
 # notifications Specification
 
 ## Purpose
-TBD - created by archiving change add-notifications. Update Purpose after archive.
+Tells the user about new mail and about assistant conversations that finish or need input, through
+desktop notifications they opt into.
 
 ## Requirements
 
