@@ -1,0 +1,18 @@
+{
+  "name": "@kinglet/markdown",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "markdown-it": "catalog:"
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
+  }
+}

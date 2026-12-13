@@ -113,6 +113,7 @@ describe.skipIf(!integrationEnabled)("ImapAdapter against GreenMail", () => {
       bcc: [],
       subject: "Lunch?",
       text: "Noon?",
+      html: "<p>Noon?</p>",
       inReplyTo: null,
       references: [],
     });
@@ -167,6 +168,7 @@ describe.skipIf(!integrationEnabled)("ImapAdapter against GreenMail", () => {
       bcc: [],
       subject: "Nope",
       text: "",
+      html: "",
       inReplyTo: null,
       references: [],
     });

@@ -8,6 +8,7 @@ import {
   type IsoDateTime,
   type SendResult,
 } from "@kinglet/contracts";
+import { markdownEmailHtml } from "@kinglet/markdown";
 import { Context, Effect, Layer, Option } from "effect";
 import * as NodeCrypto from "node:crypto";
 import { buildMime } from "./compose/buildMime.ts";
@@ -114,6 +115,7 @@ const make = Effect.gen(function* () {
           bcc: draft.bcc,
           subject: draft.subject,
           text: draft.text,
+          html: markdownEmailHtml(draft.text),
           inReplyTo: threading.inReplyTo,
           references: threading.references,
         }),

@@ -18,6 +18,7 @@
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
     "@kinglet/contracts": "workspace:*",
+    "@kinglet/markdown": "workspace:*",
     "effect": "catalog:",
     "imapflow": "catalog:",
     "mailparser": "catalog:",

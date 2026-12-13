@@ -10,6 +10,7 @@ export interface MimeInput {
   readonly bcc: ReadonlyArray<Address>;
   readonly subject: string;
   readonly text: string;
+  readonly html: string;
   readonly inReplyTo: string | null;
   readonly references: ReadonlyArray<string>;
   readonly date?: Date;
@@ -37,6 +38,7 @@ export const buildMime = (input: MimeInput): Promise<BuiltMime> => {
     bcc: input.bcc.map(toMailAddress),
     subject: input.subject,
     text: input.text,
+    html: input.html,
     messageId: messageIdHeader,
     date: input.date ?? new Date(),
     ...(input.inReplyTo === null ? {} : { inReplyTo: input.inReplyTo }),
