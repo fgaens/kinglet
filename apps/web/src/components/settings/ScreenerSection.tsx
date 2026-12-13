@@ -3,6 +3,7 @@ import type { ScreenerSettings, ScreenerSummary, ServerSettingsPatch } from "@ki
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
+import { settingsHash } from "../../lib/settingsRoute.ts";
 import { screenerSummaryAtom } from "../../state/screener.ts";
 import { settingsAtom, updateSettingsAtom } from "../../state/settings.ts";
 import { Switch } from "../ui/Switch.tsx";
@@ -85,6 +86,11 @@ export function ScreenerSettingsForm(props: {
           {props.summary.pending > 0 ? `${senders(props.summary.pending)} waiting.` : null}
         </p>
       ) : null}
+      <p className="text-sm">
+        <a href={settingsHash("destinations")} className="text-accent hover:underline">
+          Manage senders and destinations
+        </a>
+      </p>
       {props.error === null ? null : (
         <p className="text-sm text-danger" role="alert">
           {props.error}
@@ -106,7 +112,14 @@ export function ScreenerSection() {
     setError(null);
     const exit = await update({
       payload: { patch: { screener: patch } },
-      reactivityKeys: ["settings", "screener", "mailboxes", "messages:allInboxes"],
+      reactivityKeys: [
+        "settings",
+        "screener",
+        "senders",
+        "mailboxes",
+        "messages:allInboxes",
+        "messages:senderViews",
+      ],
     });
     setSaving(false);
     if (Exit.isFailure(exit)) {

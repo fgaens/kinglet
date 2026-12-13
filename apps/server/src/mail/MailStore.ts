@@ -20,6 +20,8 @@ import {
   type FollowUpId,
   type ConversationId,
   type MutedConversation,
+  type SenderBundle,
+  type SenderDestination,
   normalizeSender,
 } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Schema } from "effect";
@@ -461,16 +463,27 @@ const make = Effect.gen(function* () {
       yield* sql`UPDATE messages SET ${sql.update(updates)} WHERE id = ${messageId}`;
     }).pipe(orDie);
 
+  const inboxFilter = sql`m.mailbox_id IN (SELECT id FROM mailboxes WHERE role = 'inbox')`;
+
+  const destinationOf = sql`coalesce((SELECT d.destination FROM senders d WHERE d.address = m.sender), 'imbox')`;
+
   const scopeFilter = (scope: MessageListScope) => {
     switch (scope._tag) {
       case "mailbox":
         return sql`m.mailbox_id = ${scope.mailboxId}`;
       case "allInboxes":
-        return sql`m.mailbox_id IN (SELECT id FROM mailboxes WHERE role = 'inbox')`;
+        return sql`${inboxFilter} AND ${destinationOf} = 'imbox'`;
+      case "destination":
+        return sql`${inboxFilter} AND ${destinationOf} = ${scope.destination}`;
+      case "sender":
+        return sql`${inboxFilter} AND m.sender = ${normalizeSender(scope.address)}`;
       case "snoozed":
         return sql`m.id IN (SELECT message_id FROM message_snoozes)`;
     }
   };
+
+  const localFilter = (scope: MessageListScope) =>
+    scope._tag === "mailbox" || scope._tag === "snoozed" ? scopeFilter(scope) : inboxFilter;
 
   const screenedFilter = sql`(m.sender = '' OR m.mailbox_id NOT IN (SELECT id FROM mailboxes WHERE role = 'inbox')
     OR EXISTS (SELECT 1 FROM senders s WHERE s.address = m.sender AND s.decision = 'allowed'))`;
@@ -488,6 +501,68 @@ const make = Effect.gen(function* () {
       SELECT m.* FROM messages m WHERE ${visibleFilter(scope, options)} ORDER BY m.date DESC, m.uid DESC LIMIT ${limit}
     `.pipe(
       Effect.map((rows) => rows.map(toMessage)),
+      orDie,
+    );
+
+  const unreadIds = (scope: MessageListScope, options: ListOptions = {}) =>
+    sql<{ readonly id: string }>`
+      SELECT m.id FROM messages m WHERE ${visibleFilter(scope, options)} AND m.seen = 0
+    `.pipe(
+      Effect.map((rows) => rows.map((row) => row.id as MessageId)),
+      orDie,
+    );
+
+  const visibleInbox = (options: ListOptions) =>
+    options.hideScreened === true
+      ? sql`${inboxFilter} AND m.id NOT IN (SELECT message_id FROM message_snoozes) AND ${screenedFilter}`
+      : sql`${inboxFilter} AND m.id NOT IN (SELECT message_id FROM message_snoozes)`;
+
+  const unreadByDestination = (options: ListOptions = {}) =>
+    sql<{ readonly destination: string; readonly n: number }>`
+      SELECT ${destinationOf} AS destination, count(*) AS n FROM messages m
+      WHERE ${visibleInbox(options)} AND m.seen = 0
+      GROUP BY destination
+    `.pipe(
+      Effect.map(
+        (rows) =>
+          new Map(rows.map((row) => [row.destination as SenderDestination, row.n] as const)),
+      ),
+      orDie,
+    );
+
+  const bundles = (destination: SenderDestination, options: ListOptions = {}) =>
+    sql<{
+      readonly sender: string;
+      readonly id: string;
+      readonly subject: string;
+      readonly date: string;
+      readonly from_json: string;
+      readonly n: number;
+      readonly unread: number;
+    }>`
+      SELECT sender, id, subject, date, from_json, n, unread FROM (
+        SELECT m.sender, m.id, m.subject, m.date, m.from_json,
+          count(*) OVER bundle AS n, sum(m.seen = 0) OVER bundle AS unread,
+          row_number() OVER (PARTITION BY m.sender ORDER BY m.date DESC, m.uid DESC) AS position
+        FROM messages m
+        WHERE ${visibleInbox(options)} AND ${destinationOf} = ${destination}
+        WINDOW bundle AS (PARTITION BY m.sender)
+      ) WHERE position = 1 ORDER BY date DESC
+    `.pipe(
+      Effect.map((rows) =>
+        rows.map((row): SenderBundle => {
+          const from = decodeAddresses(row.from_json)[0];
+          return {
+            address: row.sender,
+            name: from?.name.trim() ?? "",
+            count: row.n,
+            unread: row.unread,
+            latestMessageId: row.id as MessageId,
+            latestSubject: row.subject,
+            latestAt: row.date as IsoDateTime,
+          };
+        }),
+      ),
       orDie,
     );
 
@@ -520,7 +595,7 @@ const make = Effect.gen(function* () {
   const countMessages = (scope: MessageListScope) =>
     sql<{
       readonly n: number;
-    }>`SELECT count(*) AS n FROM messages m WHERE ${scopeFilter(scope)}`.pipe(
+    }>`SELECT count(*) AS n FROM messages m WHERE ${localFilter(scope)}`.pipe(
       Effect.map((rows) => rows[0]?.n ?? 0),
       orDie,
     );
@@ -607,12 +682,10 @@ const make = Effect.gen(function* () {
       orDie,
     );
 
-  const inboxFilter = sql`m.mailbox_id IN (SELECT id FROM mailboxes WHERE role = 'inbox')`;
-
   const untriagedFilter = (options: ListOptions) =>
     options.hideScreened === true
-      ? sql`${inboxFilter} AND t.message_id IS NULL AND ${screenedFilter}`
-      : sql`${inboxFilter} AND t.message_id IS NULL`;
+      ? sql`${scopeFilter({ _tag: "allInboxes" })} AND t.message_id IS NULL AND ${screenedFilter}`
+      : sql`${scopeFilter({ _tag: "allInboxes" })} AND t.message_id IS NULL`;
 
   const untriagedInbox = (limit: number, options: ListOptions = {}) =>
     sql<MessageRow>`
@@ -953,6 +1026,9 @@ const make = Effect.gen(function* () {
     reconcileFlags,
     setLocalFlags,
     listMessages,
+    unreadIds,
+    unreadByDestination,
+    bundles,
     searchMessages,
     countMessages,
     getMessage,

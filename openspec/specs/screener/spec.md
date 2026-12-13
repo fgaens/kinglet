@@ -52,9 +52,9 @@ addresses SHALL be screened like any other sender. A denied sender SHALL stay de
 - **THEN** `jane@example.com` is pending and the mail does not count as written by the user
 
 ### Requirement: Hidden from the inbox
-While the Screener is on, the inbox and All inboxes SHALL only list mail whose sender is allowed.
-Inbox unread counts SHALL leave out hidden mail. Mail SHALL never be deleted, and turning the
-Screener off SHALL show all mail again.
+While the Screener is on, the inbox, the Imbox, The Feed and Paper Trail SHALL only list mail whose
+sender is allowed. Inbox unread counts SHALL leave out hidden mail. Mail SHALL never be deleted, and
+turning the Screener off SHALL show all mail again.
 
 #### Scenario: Pending mail is hidden
 - **WHEN** mail from a pending sender arrives
@@ -63,11 +63,18 @@ Screener off SHALL show all mail again.
 ### Requirement: Screener view
 The sidebar SHALL show "Screener" with the number of pending senders while the Screener is on. It
 SHALL list each pending sender with name, address, message count, up to three subjects, the AI
-suggestion and Allow / Deny. Opening a subject SHALL show the message in the reader.
+suggestion, Allow with a choice of Imbox, The Feed or Paper Trail, and Deny. Allow SHALL preselect
+the destination from the suggestion: person to the Imbox, newsletter to The Feed, receipt and
+notification to Paper Trail, otherwise the sender's current destination. Opening a subject SHALL
+show the message in the reader.
 
 #### Scenario: Allow
 - **WHEN** the user allows a pending sender
 - **THEN** their mail shows in the inbox and the sender leaves the Screener
+
+#### Scenario: Allow to The Feed
+- **WHEN** `news@example.org` is suggested as a newsletter and the user clicks Allow
+- **THEN** the sender is allowed and their mail is listed in The Feed
 
 #### Scenario: Deny
 - **WHEN** the user denies a pending sender
@@ -99,7 +106,8 @@ Allowing the sender SHALL move it back to the inbox. With the setting off, nothi
 The user SHALL be able to ask the selected assistant to suggest a category for pending senders
 without one: person, newsletter, receipt/transactional, notification or cold outreach, each with a
 reason of one line. Suggestions SHALL NOT change decisions. Once suggestions exist, batch actions
-SHALL allow all people, allow all receipts or deny all cold outreach.
+SHALL allow all people to the Imbox, allow all newsletters to The Feed, allow all receipts and
+notifications to Paper Trail, or deny all cold outreach.
 
 #### Scenario: Suggest
 - **WHEN** the user clicks Suggest and the assistant answers
@@ -108,11 +116,16 @@ SHALL allow all people, allow all receipts or deny all cold outreach.
 
 #### Scenario: Batch
 - **WHEN** two pending senders are suggested as people and the user clicks "Allow all people"
-- **THEN** both are allowed
+- **THEN** both are allowed and their mail is in the Imbox
+
+#### Scenario: Batch to Paper Trail
+- **WHEN** one pending sender is suggested as a receipt and one as a notification and the user
+  clicks "Allow all receipts and notifications"
+- **THEN** both are allowed and their mail is in Paper Trail
 
 ### Requirement: Screener shortcuts
 In the Screener and Screened out views, `j` and `k` SHALL select the next and previous sender, `y`
-SHALL allow and `n` SHALL deny the selected sender.
+SHALL allow the selected sender to its preselected destination and `n` SHALL deny it.
 
 #### Scenario: Allow with y
 - **WHEN** the Screener view is shown with a sender selected and the user presses `y`

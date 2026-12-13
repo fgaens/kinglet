@@ -9,7 +9,9 @@ import {
   File,
   Folder,
   Inbox,
+  Newspaper,
   Plus,
+  Receipt,
   RefreshCw,
   Send,
   ShieldAlert,
@@ -33,6 +35,7 @@ import {
   syncNowAtom,
 } from "../../state/mail.ts";
 import { screenerSummaryAtom } from "../../state/screener.ts";
+import { destinationSummaryAtom } from "../../state/senders.ts";
 import { settingsAtom } from "../../state/settings.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { AddAccountDialog } from "./AddAccountDialog.tsx";
@@ -49,8 +52,19 @@ const roleIcons: Record<MailboxRole, LucideIcon> = {
   other: Folder,
 };
 
-const sameScope = (a: MessageListScope, b: MessageListScope) =>
-  a._tag === "mailbox" ? b._tag === "mailbox" && a.mailboxId === b.mailboxId : a._tag === b._tag;
+export const sameScope = (a: MessageListScope, b: MessageListScope) => {
+  switch (a._tag) {
+    case "mailbox":
+      return b._tag === "mailbox" && a.mailboxId === b.mailboxId;
+    case "destination":
+      return b._tag === "destination" && a.destination === b.destination;
+    case "sender":
+      return b._tag === "sender" && a.address === b.address;
+    case "allInboxes":
+    case "snoozed":
+      return a._tag === b._tag;
+  }
+};
 
 function NavItem(props: {
   readonly icon: LucideIcon;
@@ -181,9 +195,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
 
   const accountList = AsyncResult.getOrElse(accounts, () => []);
   const mailboxList = AsyncResult.getOrElse(mailboxes, () => []);
-  const inboxUnread = mailboxList
-    .filter((m) => m.role === "inbox")
-    .reduce((sum, m) => sum + m.unread, 0);
+  const destinations = AsyncResult.getOrElse(useAtomValue(destinationSummaryAtom), () => null);
 
   const select = (next: MessageListScope) => {
     setListView("messages");
@@ -197,10 +209,26 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
     <nav className="px-2 pb-4">
       <NavItem
         icon={Inbox}
-        label="All inboxes"
-        count={inboxUnread}
+        label="Imbox"
+        count={destinations?.imbox.unread}
         active={showingMessages && scope._tag === "allInboxes"}
         onClick={() => select({ _tag: "allInboxes" })}
+      />
+      <NavItem
+        icon={Newspaper}
+        label="The Feed"
+        count={destinations?.feed.unread}
+        active={showingMessages && sameScope(scope, { _tag: "destination", destination: "feed" })}
+        onClick={() => select({ _tag: "destination", destination: "feed" })}
+      />
+      <NavItem
+        icon={Receipt}
+        label="Paper Trail"
+        count={destinations?.paperTrail.unread}
+        active={
+          showingMessages && sameScope(scope, { _tag: "destination", destination: "paperTrail" })
+        }
+        onClick={() => select({ _tag: "destination", destination: "paperTrail" })}
       />
       <NavItem
         icon={Clock}

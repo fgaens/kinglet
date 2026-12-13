@@ -14,6 +14,7 @@ import { AgentStore } from "../agents/AgentStore.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailScreener } from "../mail/MailScreener.ts";
 import { MailStore, type StoredMessage } from "../mail/MailStore.ts";
+import { SenderStore } from "../mail/SenderStore.ts";
 
 export interface ThreadSnapshot {
   readonly status: ThreadStatus;
@@ -56,6 +57,7 @@ const make = Effect.gen(function* () {
   const mailStore = yield* MailStore;
   const mailEvents = yield* MailEvents;
   const screener = yield* MailScreener;
+  const senders = yield* SenderStore;
   const agentStore = yield* AgentStore;
   const agentEvents = yield* AgentEvents;
   const pubsub = yield* PubSub.sliding<AppNotification>(256);
@@ -96,7 +98,12 @@ const make = Effect.gen(function* () {
         if (unmuted.length === 0) return;
         yield* screener.screen;
         const screened = yield* screener.hiddenAmong(unmuted.map((message) => message.summary.id));
-        const fresh = unmuted.filter((message) => !screened.has(message.summary.id));
+        const elsewhere = yield* senders.outsideImboxAmong(
+          unmuted.map((message) => message.summary.id),
+        );
+        const fresh = unmuted.filter(
+          (message) => !screened.has(message.summary.id) && !elsewhere.has(message.summary.id),
+        );
         if (fresh.length === 0) return;
         yield* publish({ _tag: "NewMail", messages: fresh.map(toItem) });
       }),

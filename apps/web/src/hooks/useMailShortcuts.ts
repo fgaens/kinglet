@@ -50,6 +50,8 @@ export const shortcutFor = (
       return actions.toggleRead;
     case "b":
       return actions.openSnooze;
+    case "d":
+      return actions.openMoveSender;
     case "m":
       return actions.toggleMute;
     case "r":

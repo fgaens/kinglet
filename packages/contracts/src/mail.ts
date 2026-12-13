@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { IsoDateTime } from "./baseSchemas.ts";
+import { SideDestination } from "./destinations.ts";
 import { AccountId, MailboxId, MessageId } from "./ids.ts";
 import { PresetId, ServerEndpoint } from "./mailPresets.ts";
 import { OAuthProvider } from "./oauth.ts";
@@ -134,6 +135,8 @@ export const MessageListScope = Schema.Union([
   Schema.TaggedStruct("mailbox", { mailboxId: MailboxId }),
   Schema.TaggedStruct("allInboxes", {}),
   Schema.TaggedStruct("snoozed", {}),
+  Schema.TaggedStruct("destination", { destination: SideDestination }),
+  Schema.TaggedStruct("sender", { address: Schema.String }),
 ]);
 export type MessageListScope = typeof MessageListScope.Type;
 
@@ -160,6 +163,7 @@ export const MailEvent = Schema.Union([
   Schema.TaggedStruct("TriageChanged", {}),
   Schema.TaggedStruct("FollowUpsChanged", {}),
   Schema.TaggedStruct("ScreenerChanged", {}),
+  Schema.TaggedStruct("SendersChanged", {}),
 ]);
 export type MailEvent = typeof MailEvent.Type;
 

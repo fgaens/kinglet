@@ -7,10 +7,10 @@ desktop notifications they opt into.
 ## Requirements
 
 ### Requirement: New mail notifications
-The system SHALL notify about messages that arrive in an inbox unread, except messages of a
-muted conversation and, while the Screener is on, messages from pending or denied senders.
-Messages loaded as older history and messages present before an account was added SHALL NOT be
-notified.
+The system SHALL notify about messages that arrive in an inbox unread from senders whose
+destination is the Imbox, except messages of a muted conversation and, while the Screener is on,
+messages from pending or denied senders. Messages loaded as older history and messages present
+before an account was added SHALL NOT be notified.
 
 #### Scenario: New message
 - **WHEN** an unread message from "Jane Doe" with subject "Lunch" arrives in an inbox
@@ -22,6 +22,10 @@ notified.
 
 #### Scenario: Screened sender
 - **WHEN** the Screener is on and a first message from a new sender arrives
+- **THEN** no notification is streamed
+
+#### Scenario: Feed and Paper Trail
+- **WHEN** a message arrives from a sender in The Feed or Paper Trail
 - **THEN** no notification is streamed
 
 #### Scenario: Several messages at once

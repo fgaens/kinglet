@@ -17,6 +17,7 @@ const sender = (overrides: Partial<ScreenedSender>): ScreenedSender => ({
   name: "Acme Sales",
   decision: "pending",
   decidedAt: at,
+  destination: "imbox",
   suggestion: null,
   messageCount: 2,
   samples: [
@@ -86,16 +87,16 @@ describe("SenderList", () => {
     expect(card?.textContent).toContain("Quick question");
 
     act(() => button("Deny sales@example.org")?.click());
-    expect(onDecide).toHaveBeenLastCalledWith(["sales@example.org"], "denied");
-    act(() => button("Allow jane.doe@example.com")?.click());
-    expect(onDecide).toHaveBeenLastCalledWith(["jane.doe@example.com"], "allowed");
+    expect(onDecide).toHaveBeenLastCalledWith(["sales@example.org"], "denied", undefined);
+    act(() => button("Allow jane.doe@example.com to Imbox")?.click());
+    expect(onDecide).toHaveBeenLastCalledWith(["jane.doe@example.com"], "allowed", "imbox");
     act(() => button("Dinner plans")?.click());
     expect(onOpen).toHaveBeenCalledWith("m3");
 
     act(() => button("Allow all people")?.click());
-    expect(onDecide).toHaveBeenLastCalledWith(["jane.doe@example.com"], "allowed");
+    expect(onDecide).toHaveBeenLastCalledWith(["jane.doe@example.com"], "allowed", "imbox");
     act(() => button("Deny all cold outreach")?.click());
-    expect(onDecide).toHaveBeenLastCalledWith(["sales@example.org"], "denied");
+    expect(onDecide).toHaveBeenLastCalledWith(["sales@example.org"], "denied", undefined);
   });
 
   it("only offers Allow for screened-out senders and has empty states", () => {
@@ -109,7 +110,7 @@ describe("SenderList", () => {
         onDecide={vi.fn()}
       />,
     );
-    expect(button("Allow sales@example.org")).toBeDefined();
+    expect(button("Allow sales@example.org to Imbox")).toBeDefined();
     expect(button("Deny sales@example.org")).toBeUndefined();
     expect(button("Deny all cold outreach")).toBeUndefined();
 
@@ -134,14 +135,29 @@ describe("SenderList", () => {
         sender({ address: "b@example.com", suggestion: suggestion("person") }),
         sender({ address: "c@example.com", suggestion: suggestion("transactional") }),
         sender({ address: "d@example.com", suggestion: suggestion("newsletter") }),
+        sender({ address: "e@example.com", suggestion: suggestion("notification") }),
+        sender({ address: "f@example.com", suggestion: suggestion("outreach") }),
       ]),
     ).toEqual([
       {
         label: "Allow all people",
         decision: "allowed",
+        destination: "imbox",
         addresses: ["a@example.com", "b@example.com"],
       },
-      { label: "Allow all receipts", decision: "allowed", addresses: ["c@example.com"] },
+      {
+        label: "Allow all newsletters",
+        decision: "allowed",
+        destination: "feed",
+        addresses: ["d@example.com"],
+      },
+      {
+        label: "Allow all receipts and notifications",
+        decision: "allowed",
+        destination: "paperTrail",
+        addresses: ["c@example.com", "e@example.com"],
+      },
+      { label: "Deny all cold outreach", decision: "denied", addresses: ["f@example.com"] },
     ]);
   });
 });
@@ -173,6 +189,9 @@ describe("Screener shortcuts", () => {
       snooze: vi.fn(),
       unsnooze: vi.fn(),
       openSnooze: vi.fn(),
+      currentDestination: null,
+      moveSender: vi.fn(),
+      openMoveSender: vi.fn(),
       muted: false,
       toggleMute: vi.fn(),
       next: vi.fn(),

@@ -9,8 +9,26 @@ import { Effect, Stream } from "effect";
 import { Atom, Reactivity } from "effect/reactivity";
 import { KingletClient } from "../rpc/client.ts";
 
-export const scopeKey = (scope: MessageListScope) =>
-  scope._tag === "mailbox" ? `messages:${scope.mailboxId}` : `messages:${scope._tag}`;
+export const senderViewsKey = "messages:senderViews";
+
+export const scopeKey = (scope: MessageListScope) => {
+  switch (scope._tag) {
+    case "mailbox":
+      return `messages:${scope.mailboxId}`;
+    case "destination":
+      return `messages:${scope.destination}`;
+    case "sender":
+      return `messages:sender:${scope.address}`;
+    case "allInboxes":
+    case "snoozed":
+      return `messages:${scope._tag}`;
+  }
+};
+
+export const scopeKeys = (scope: MessageListScope) =>
+  scope._tag === "mailbox" || scope._tag === "snoozed"
+    ? [scopeKey(scope)]
+    : [scopeKey(scope), senderViewsKey];
 
 export const accountsAtom = KingletClient.query("accounts.list", undefined, {
   reactivityKeys: ["accounts"],
@@ -34,7 +52,7 @@ export const messageListAtom = Atom.family((key: string) => {
   return KingletClient.query(
     "messages.list",
     { scope, limit: Number(limit) },
-    { reactivityKeys: [scopeKey(scope)] },
+    { reactivityKeys: scopeKeys(scope) },
   );
 });
 
@@ -56,17 +74,21 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
         ...event.mailboxIds.map((id) => `messages:${id}`),
         "messages:allInboxes",
         "messages:snoozed",
+        senderViewsKey,
         "snoozes",
         "muted",
         "triage",
         "screener",
+        "senders",
       ];
     case "TriageChanged":
       return ["triage"];
     case "FollowUpsChanged":
       return ["followUps"];
     case "ScreenerChanged":
-      return ["screener", "mailboxes", "messages:allInboxes"];
+      return ["screener", "senders", "mailboxes", "messages:allInboxes", senderViewsKey];
+    case "SendersChanged":
+      return ["screener", "senders", "messages:allInboxes", senderViewsKey];
   }
 };
 
@@ -99,6 +121,7 @@ export const sendMailAtom = KingletClient.mutation("mail.send");
 export const setFlagsAtom = KingletClient.mutation("messages.setFlags");
 export const moveMessagesAtom = KingletClient.mutation("messages.move");
 export const deleteMessagesAtom = KingletClient.mutation("messages.delete");
+export const markAllReadAtom = KingletClient.mutation("messages.markAllRead");
 
 export interface ComposeState {
   readonly accountId: AccountId;
@@ -131,6 +154,7 @@ export const snoozesAtom = KingletClient.query("snooze.list", undefined, {
 export const snoozeAtom = KingletClient.mutation("messages.snooze");
 export const unsnoozeAtom = KingletClient.mutation("messages.unsnooze");
 export const snoozeMenuOpenAtom = Atom.make(false).pipe(Atom.keepAlive);
+export const moveSenderMenuOpenAtom = Atom.make(false).pipe(Atom.keepAlive);
 
 export const followUpsAtom = KingletClient.query("followUps.list", undefined, {
   reactivityKeys: ["followUps"],

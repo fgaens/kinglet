@@ -7,11 +7,11 @@ them.
 ## Requirements
 
 ### Requirement: Triage run
-The system SHALL triage the newest untriaged inbox messages (at most 40 per run) with one turn of
+The system SHALL triage the newest untriaged Imbox messages (at most 40 per run) with one turn of
 the chosen agent, giving it only each message's id, sender, subject, date and snippet and no
-tools. It SHALL store for each message one category out of `reply`, `action`, `read`, `updates`
-and `promotions`, a reason of at most 120 characters, the provider and the time. Only one run
-SHALL execute at a time.
+tools. Mail from senders in The Feed or Paper Trail SHALL NOT be triaged. It SHALL store for each
+message one category out of `reply`, `action`, `read`, `updates` and `promotions`, a reason of at
+most 120 characters, the provider and the time. Only one run SHALL execute at a time.
 
 #### Scenario: Labels stored
 - **WHEN** the user runs triage and the agent answers with a JSON array labelling two of the
@@ -21,6 +21,10 @@ SHALL execute at a time.
 
 #### Scenario: Nothing to triage
 - **WHEN** every inbox message already has a label
+- **THEN** no agent turn starts and the run reports zero triaged messages
+
+#### Scenario: Feed mail is skipped
+- **WHEN** the only untriaged inbox message comes from a sender in The Feed
 - **THEN** no agent turn starts and the run reports zero triaged messages
 
 #### Scenario: Unusable answer
@@ -36,9 +40,8 @@ unknown, and SHALL truncate longer reasons.
 - **THEN** that label is ignored and the valid ones are stored
 
 ### Requirement: Triage in the message list
-The message list SHALL show the label of each triaged message, offer filter chips per category
-with a count when the list shows inbox messages, and offer a Triage button that runs triage with
-the first available agent.
+The message list SHALL show the label of each triaged message, and in the Imbox offer filter chips
+per category with a count and a Triage button that runs triage with the first available agent.
 
 #### Scenario: Filter by label
 - **WHEN** the user picks the "Needs reply" chip

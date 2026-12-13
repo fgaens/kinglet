@@ -9,6 +9,7 @@ import { ServerConfig } from "../config/ServerConfig.ts";
 import { MailAccounts } from "../mail/MailAccounts.ts";
 import { MailActions } from "../mail/MailActions.ts";
 import { MailComposer } from "../mail/MailComposer.ts";
+import { MailDestinations } from "../mail/MailDestinations.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailFollowUps } from "../mail/MailFollowUps.ts";
 import { MailMute } from "../mail/MailMute.ts";
@@ -43,6 +44,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const settings = yield* ServerSettingsStore;
     const screener = yield* MailScreener;
     const suggestions = yield* SenderSuggestions;
+    const destinations = yield* MailDestinations;
 
     return KingletRpcs.of({
       "server.getInfo": () =>
@@ -91,7 +93,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
               ? yield* store
                   .getMailbox(scope.mailboxId)
                   .pipe(Effect.map((m) => (m._tag === "Some" ? m.value.total : 0)))
-              : scope._tag === "allInboxes"
+              : scope._tag !== "snoozed"
                 ? (yield* store.listMailboxes())
                     .filter((mailbox) => mailbox.role === "inbox")
                     .reduce((sum, mailbox) => sum + mailbox.total, 0)
@@ -106,6 +108,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "messages.get": ({ messageId }) => sync.getDetail(messageId),
       "messages.setFlags": ({ messageIds, flags }) => actions.setFlags(messageIds, flags),
       "messages.move": ({ messageIds, target }) => actions.move(messageIds, target),
+      "messages.markAllRead": ({ scope }) => destinations.markAllRead(scope),
       "messages.delete": ({ messageIds }) => actions.delete(messageIds),
       "messages.snooze": ({ messageIds, until }) => snoozes.snooze(messageIds, until),
       "messages.unsnooze": ({ messageIds }) => snoozes.unsnooze(messageIds),
@@ -121,8 +124,16 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "triage.run": ({ provider }) => triage.run(provider),
       "screener.summary": () => screener.summary,
       "screener.senders": ({ decision }) => screener.listSenders(decision),
-      "screener.decide": ({ addresses, decision }) => screener.decide(addresses, decision),
+      "screener.decide": ({ addresses, decision, destination }) =>
+        screener.decide(addresses, decision, destination),
       "screener.suggest": ({ provider }) => suggestions.run(provider),
+      "senders.summary": () => destinations.summary,
+      "senders.list": (input) => destinations.list(input),
+      "senders.bundles": ({ destination }) => destinations.bundles(destination),
+      "senders.setDestination": ({ addresses, destination }) =>
+        Effect.asVoid(destinations.setDestination(addresses, destination)),
+      "senders.applySuggestions": () => destinations.applySuggestions,
+      "senders.suggest": ({ provider }) => suggestions.runForDestinations(provider),
       "agents.providers": () => threads.providerStatuses,
       "threads.list": () => threads.list,
       "threads.create": (input) => threads.create(input),

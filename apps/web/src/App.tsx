@@ -1,6 +1,8 @@
 import { useAtom, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { AssistantPanel } from "./components/assistant/AssistantPanel.tsx";
 import { ComposeDialog } from "./components/mail/ComposeDialog.tsx";
+import { FeedView } from "./components/mail/FeedView.tsx";
+import { PaperTrailView } from "./components/mail/PaperTrailView.tsx";
 import { FollowUpList } from "./components/mail/FollowUpList.tsx";
 import { MessageList } from "./components/mail/MessageList.tsx";
 import { Reader } from "./components/mail/Reader.tsx";
@@ -14,7 +16,7 @@ import { useMailShortcuts } from "./hooks/useMailShortcuts.ts";
 import { useMessageActions } from "./hooks/useMessageActions.ts";
 import { useScreenerActions } from "./hooks/useScreenerActions.ts";
 import { agentEventsAtom, assistantOpenAtom } from "./state/agents.ts";
-import { listViewAtom, mailEventsAtom } from "./state/mail.ts";
+import { listViewAtom, mailEventsAtom, selectedScopeAtom } from "./state/mail.ts";
 import { settingsEventsAtom } from "./state/settings.ts";
 
 export function App() {
@@ -26,6 +28,9 @@ export function App() {
   const actions = useMessageActions();
   const listView = useAtomValue(listViewAtom);
   const screener = useScreenerActions();
+  const scope = useAtomValue(selectedScopeAtom);
+  const destination =
+    listView === "messages" && scope._tag === "destination" ? scope.destination : null;
   useMailShortcuts(actions, screener);
   return (
     <>
@@ -38,6 +43,21 @@ export function App() {
             <ScreenerView
               view={listView === "screenedOut" ? "denied" : "pending"}
               actions={screener}
+              onShowFolders={() => navigate("sidebar")}
+              onOpenMessage={() => navigate("reader")}
+            />
+          ) : destination === "feed" ? (
+            <FeedView
+              actions={actions}
+              onShowFolders={() => navigate("sidebar")}
+              onAsk={() => {
+                setAssistantOpen(true);
+                navigate("assistant");
+              }}
+            />
+          ) : destination === "paperTrail" ? (
+            <PaperTrailView
+              destination={destination}
               onShowFolders={() => navigate("sidebar")}
               onOpenMessage={() => navigate("reader")}
             />
@@ -60,6 +80,7 @@ export function App() {
           />
         )}
         assistantOpen={assistantOpen}
+        wideList={destination === "feed"}
         assistant={(navigate) => (
           <AssistantPanel
             onClose={() => {

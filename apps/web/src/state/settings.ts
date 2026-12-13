@@ -13,7 +13,16 @@ export const settingsEventsAtom = KingletClient.runtime
     Effect.gen(function* () {
       const client = yield* KingletClient;
       yield* client("settings.events", undefined).pipe(
-        Stream.runForEach(() => Reactivity.invalidate(["settings", "screener"])),
+        Stream.runForEach(() =>
+          Reactivity.invalidate([
+            "settings",
+            "screener",
+            "senders",
+            "mailboxes",
+            "messages:allInboxes",
+            "messages:senderViews",
+          ]),
+        ),
         Effect.retry({ times: Number.POSITIVE_INFINITY }),
       );
     }),

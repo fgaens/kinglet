@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { AgentProviderKind } from "./agents.ts";
 import { IsoDateTime } from "./baseSchemas.ts";
+import { SenderDestination } from "./destinations.ts";
 import { MessageId } from "./ids.ts";
 
 export const SenderDecision = Schema.Literals(["pending", "allowed", "denied"]);
@@ -48,6 +49,7 @@ export const ScreenedSender = Schema.Struct({
   name: Schema.String,
   decision: SenderDecision,
   decidedAt: Schema.NullOr(IsoDateTime),
+  destination: SenderDestination,
   suggestion: Schema.NullOr(SenderSuggestion),
   messageCount: Schema.Int,
   samples: Schema.Array(SenderSample),
@@ -69,6 +71,7 @@ export type ScreenerListInput = typeof ScreenerListInput.Type;
 export const ScreenerDecideInput = Schema.Struct({
   addresses: Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
   decision: ScreeningDecision,
+  destination: Schema.optionalKey(SenderDestination),
 });
 export type ScreenerDecideInput = typeof ScreenerDecideInput.Type;
 
