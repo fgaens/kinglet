@@ -37,7 +37,7 @@ export function NotificationToggle() {
       aria-label={label}
       title={label}
       aria-pressed={enabled}
-      className="-mr-2 size-7"
+      className="size-7"
       onClick={toggle}
     >
       {enabled ? <Bell className="size-4 text-accent" /> : <BellOff className="size-4" />}

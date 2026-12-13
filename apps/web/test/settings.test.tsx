@@ -1,0 +1,153 @@
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { IsoDateTime } from "@kinglet/contracts";
+import {
+  AboutContent,
+  licenseUrl,
+  repositoryUrl,
+} from "../src/components/settings/AboutSection.tsx";
+import {
+  SettingsOverlay,
+  SettingsPanel,
+  type SectionEntry,
+} from "../src/components/settings/SettingsOverlay.tsx";
+import { Info } from "lucide-react";
+import { shortcutFor } from "../src/hooks/useMailShortcuts.ts";
+import type { MessageActions } from "../src/hooks/useMessageActions.ts";
+import type { SettingsSection } from "../src/lib/settingsRoute.ts";
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const sections: Record<SettingsSection, SectionEntry> = {
+  about: { label: "About", icon: Info, component: () => <p>About body</p> },
+};
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  window.history.replaceState(null, "", "/");
+});
+
+const render = (element: ReactNode) => act(() => root.render(element));
+
+describe("SettingsPanel", () => {
+  it("renders nothing while closed", () => {
+    render(
+      <SettingsPanel section={null} sections={sections} onSelect={vi.fn()} onClose={vi.fn()} />,
+    );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("shows the section nav and the selected section", () => {
+    render(
+      <SettingsPanel section="about" sections={sections} onSelect={vi.fn()} onClose={vi.fn()} />,
+    );
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain("Settings");
+    expect(dialog?.textContent).toContain("About body");
+    expect(dialog?.querySelector('[aria-current="page"]')?.textContent).toBe("About");
+  });
+
+  it("selects a section from the nav", () => {
+    const onSelect = vi.fn();
+    render(
+      <SettingsPanel section="about" sections={sections} onSelect={onSelect} onClose={vi.fn()} />,
+    );
+    act(() => document.querySelector<HTMLButtonElement>('[aria-current="page"]')?.click());
+    expect(onSelect).toHaveBeenCalledWith("about");
+  });
+
+  it("closes with the close button", () => {
+    const onClose = vi.fn();
+    render(
+      <SettingsPanel section="about" sections={sections} onSelect={vi.fn()} onClose={onClose} />,
+    );
+    act(() =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')?.click(),
+    );
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("closes with Escape", () => {
+    const onClose = vi.fn();
+    render(
+      <SettingsPanel section="about" sections={sections} onSelect={vi.fn()} onClose={onClose} />,
+    );
+    act(() => {
+      document
+        .querySelector('[role="dialog"]')
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("SettingsOverlay", () => {
+  it("follows the hash route", () => {
+    render(<SettingsOverlay />);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    act(() => {
+      window.location.hash = "#/settings/about";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    act(() =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')?.click(),
+    );
+    expect(window.location.hash).toBe("");
+  });
+});
+
+describe("AboutContent", () => {
+  const info = {
+    version: "0.1.0",
+    dataDir: "/Users/jane/.kinglet",
+    startedAt: "2026-12-13T09:00:00.000Z" as IsoDateTime,
+  };
+
+  it("shows the version, data folder and links", () => {
+    const html = renderToStaticMarkup(<AboutContent info={info} />);
+    expect(html).toContain("0.1.0");
+    expect(html).toContain("/Users/jane/.kinglet");
+    expect(html).toContain(`href="${repositoryUrl}"`);
+    expect(html).toContain(`href="${licenseUrl}"`);
+    expect(repositoryUrl).toBe("https://github.com/fgaens/kinglet");
+  });
+
+  it("shows placeholders while the server info loads", () => {
+    const html = renderToStaticMarkup(<AboutContent info={null} />);
+    expect(html).not.toContain("Copy data folder path");
+    expect(html).toContain("…");
+  });
+});
+
+describe("settings shortcut", () => {
+  const press = (key: string, modifiers = {}) => ({
+    key,
+    target: document.body,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    ...modifiers,
+  });
+
+  it("opens settings with a comma", () => {
+    shortcutFor(press(","), {} as MessageActions)?.();
+    expect(window.location.hash).toBe("#/settings/about");
+  });
+
+  it("leaves Cmd+, to the desktop menu", () => {
+    expect(shortcutFor(press(",", { metaKey: true }), {} as MessageActions)).toBeNull();
+  });
+});

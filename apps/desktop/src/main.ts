@@ -4,6 +4,7 @@ import { buildMenu } from "./menu.ts";
 import { decideNavigation, isAppUrl } from "./navigation.ts";
 import { choosePort, parsePort, readRememberedPort, rememberPort } from "./port.ts";
 import { startServer, type RunningServer } from "./server.ts";
+import { showSettings } from "./settings.ts";
 import { resolveLoginShellPath } from "./shellPath.ts";
 import { setupUpdates } from "./updates.ts";
 import { repositoryUrl } from "./links.ts";
@@ -96,6 +97,11 @@ const focusWindow = () => {
   window.focus();
 };
 
+const openSettings = () => {
+  focusWindow();
+  if (mainWindow !== null) showSettings(mainWindow.webContents);
+};
+
 const restrictPermissions = (url: string) => {
   const origin = new URL(url).origin;
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) =>
@@ -116,7 +122,10 @@ const boot = async () => {
   });
   const updates = setupUpdates();
   Menu.setApplicationMenu(
-    buildMenu({ onCheckForUpdates: () => void updates.checkInteractively() }),
+    buildMenu({
+      onCheckForUpdates: () => void updates.checkInteractively(),
+      onOpenSettings: openSettings,
+    }),
   );
 
   const portFile = userDataFile("server-port");

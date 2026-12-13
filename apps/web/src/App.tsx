@@ -5,6 +5,7 @@ import { FollowUpList } from "./components/mail/FollowUpList.tsx";
 import { MessageList } from "./components/mail/MessageList.tsx";
 import { Reader } from "./components/mail/Reader.tsx";
 import { Sidebar } from "./components/mail/Sidebar.tsx";
+import { SettingsOverlay } from "./components/settings/SettingsOverlay.tsx";
 import { AppShell } from "./components/shell/AppShell.tsx";
 import { Notice } from "./components/shell/Notice.tsx";
 import { useDesktopNotifications } from "./hooks/useDesktopNotifications.ts";
@@ -57,6 +58,7 @@ export function App() {
         )}
       />
       <ComposeDialog />
+      <SettingsOverlay />
       <Notice />
     </>
   );
