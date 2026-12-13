@@ -14,5 +14,5 @@ export default defineConfig({
       "/oauth": { target: `http://127.0.0.1:${serverPort}` },
     },
   },
-  build: { target: "es2024" },
+  build: { target: "es2024", chunkSizeWarningLimit: 800 },
 });
