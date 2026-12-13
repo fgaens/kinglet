@@ -1,10 +1,12 @@
+import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-node";
 import { it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
 import * as NodeFs from "node:fs";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
+import { migrations } from "../src/persistence/migrations.ts";
 import { makeSqlLayer } from "../src/persistence/Sql.ts";
 
 const countMigrations = Effect.gen(function* () {
@@ -21,5 +23,74 @@ it.effect("runs each migration once across restarts", () =>
     const second = yield* countMigrations.pipe(Effect.provide(makeSqlLayer(file)));
     expect(first).toBeGreaterThan(0);
     expect(second).toBe(first);
+  }),
+);
+
+it.effect("keeps Screener senders when adding destinations to an existing database", () =>
+  Effect.gen(function* () {
+    const dir = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-sql-"));
+    const file = NodePath.join(dir, "kinglet.sqlite");
+    const before = Object.fromEntries(Object.entries(migrations).filter(([name]) => name < "0012"));
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO senders (address, name, decision, decided_at, source, suggestion_category,
+          suggestion_reason, suggestion_provider, suggested_at)
+        VALUES
+          ('jane@example.com', 'Jane Doe', 'allowed', '2026-12-01T00:00:00.000Z', 'grandfathered',
+            NULL, NULL, NULL, NULL),
+          ('sales@example.org', '', 'pending', '2026-12-02T00:00:00.000Z', 'screened',
+            'outreach', 'Sales pitch', 'claude', '2026-12-03T00:00:00.000Z')
+      `;
+    }).pipe(
+      Effect.provide(
+        SqliteMigrator.layer({ loader: SqliteMigrator.fromRecord(before) }).pipe(
+          Layer.provideMerge(SqliteClient.layer({ filename: file })),
+        ),
+      ),
+    );
+    const rows = yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO senders (address, name, destination, destination_at)
+        VALUES ('news@example.org', '', 'feed', '2026-12-04T00:00:00.000Z')
+      `;
+      return yield* sql`
+        SELECT address, name, decision, decided_at, source, destination, suggestion_category,
+          suggestion_reason FROM senders ORDER BY address
+      `;
+    }).pipe(Effect.provide(makeSqlLayer(file)));
+    expect(rows).toEqual([
+      {
+        address: "jane@example.com",
+        name: "Jane Doe",
+        decision: "allowed",
+        decided_at: "2026-12-01T00:00:00.000Z",
+        source: "grandfathered",
+        destination: null,
+        suggestion_category: null,
+        suggestion_reason: null,
+      },
+      {
+        address: "news@example.org",
+        name: "",
+        decision: null,
+        decided_at: null,
+        source: null,
+        destination: "feed",
+        suggestion_category: null,
+        suggestion_reason: null,
+      },
+      {
+        address: "sales@example.org",
+        name: "",
+        decision: "pending",
+        decided_at: "2026-12-02T00:00:00.000Z",
+        source: "screened",
+        destination: null,
+        suggestion_category: "outreach",
+        suggestion_reason: "Sales pitch",
+      },
+    ]);
   }),
 );

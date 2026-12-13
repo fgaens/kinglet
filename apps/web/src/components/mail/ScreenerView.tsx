@@ -1,16 +1,20 @@
 import { useAtomSet } from "@effect/atom-react";
 import {
+  DESTINATION_LABELS,
   SENDER_CATEGORY_LABELS,
+  SENDER_DESTINATIONS,
   type MessageId,
   type ScreenedSender,
   type ScreeningDecision,
   type SenderCategory,
+  type SenderDestination,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
-import { Check, Menu, Sparkles, X } from "lucide-react";
-import { useState } from "react";
+import { Check, ChevronDown, Menu, Sparkles, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
-import type { ScreenerActions } from "../../hooks/useScreenerActions.ts";
+import { preselectedDestination, type ScreenerActions } from "../../hooks/useScreenerActions.ts";
+import { destinationIcons } from "./MoveSenderMenu.tsx";
 import { formatListDate } from "../../lib/format.ts";
 import { noticeAtom, selectedMessageIdAtom } from "../../state/mail.ts";
 import { screenerKeys, suggestSendersAtom } from "../../state/screener.ts";
@@ -19,28 +23,128 @@ import { Button, IconButton } from "../ui/Button.tsx";
 export interface BatchAction {
   readonly label: string;
   readonly decision: ScreeningDecision;
+  readonly destination?: SenderDestination;
   readonly addresses: ReadonlyArray<string>;
 }
 
 const batches: ReadonlyArray<{
-  readonly category: SenderCategory;
+  readonly categories: ReadonlyArray<SenderCategory>;
   readonly decision: ScreeningDecision;
+  readonly destination?: SenderDestination;
   readonly label: string;
 }> = [
-  { category: "person", decision: "allowed", label: "Allow all people" },
-  { category: "transactional", decision: "allowed", label: "Allow all receipts" },
-  { category: "outreach", decision: "denied", label: "Deny all cold outreach" },
+  { categories: ["person"], decision: "allowed", destination: "imbox", label: "Allow all people" },
+  {
+    categories: ["newsletter"],
+    decision: "allowed",
+    destination: "feed",
+    label: "Allow all newsletters",
+  },
+  {
+    categories: ["transactional", "notification"],
+    decision: "allowed",
+    destination: "paperTrail",
+    label: "Allow all receipts and notifications",
+  },
+  { categories: ["outreach"], decision: "denied", label: "Deny all cold outreach" },
 ];
 
 export const batchActions = (senders: ReadonlyArray<ScreenedSender>): ReadonlyArray<BatchAction> =>
-  batches.flatMap((batch) => {
+  batches.flatMap(({ categories, ...batch }) => {
     const addresses = senders
-      .filter((sender) => sender.suggestion?.category === batch.category)
+      .filter(
+        (sender) => sender.suggestion !== null && categories.includes(sender.suggestion.category),
+      )
       .map((sender) => sender.address);
-    return addresses.length === 0
-      ? []
-      : [{ label: batch.label, decision: batch.decision, addresses }];
+    return addresses.length === 0 ? [] : [{ ...batch, addresses }];
   });
+
+export function AllowButton(props: {
+  readonly sender: ScreenedSender;
+  readonly selected: boolean;
+  readonly onAllow: (destination: SenderDestination) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const preselected = preselectedDestination(props.sender);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent | KeyboardEvent) => {
+      if (
+        event instanceof KeyboardEvent
+          ? event.key === "Escape"
+          : !ref.current?.contains(event.target as Node)
+      ) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative flex">
+      <Button
+        className="h-7 rounded-r-none px-2 text-xs"
+        aria-label={`Allow ${props.sender.address} to ${DESTINATION_LABELS[preselected]}`}
+        title={props.selected ? "Allow (y)" : undefined}
+        onClick={(event) => {
+          event.stopPropagation();
+          props.onAllow(preselected);
+        }}
+      >
+        <Check className="size-3.5 text-success" />
+        Allow
+        <span className="font-normal text-muted">→ {DESTINATION_LABELS[preselected]}</span>
+      </Button>
+      <Button
+        className="h-7 rounded-l-none border-l-0 px-1"
+        aria-label={`Allow ${props.sender.address} to…`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen(!open);
+        }}
+      >
+        <ChevronDown className="size-3.5" />
+      </Button>
+      {open ? (
+        <div
+          role="menu"
+          aria-label={`Allow ${props.sender.address} to`}
+          className="absolute top-full left-0 z-20 mt-1 flex w-48 flex-col rounded-md border border-border bg-surface-raised p-1 shadow-lg"
+        >
+          {SENDER_DESTINATIONS.map((destination) => {
+            const Icon = destinationIcons[destination];
+            return (
+              <button
+                key={destination}
+                type="button"
+                role="menuitem"
+                className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-surface"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setOpen(false);
+                  props.onAllow(destination);
+                }}
+              >
+                <Icon className="size-4 text-muted" />
+                <span className="flex-1">Allow to {DESTINATION_LABELS[destination]}</span>
+                {destination === preselected ? (
+                  <Check className="size-3.5 text-accent" aria-label="Suggested" />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 const tones: Record<SenderCategory, string> = {
   person: "bg-accent-soft text-accent",
@@ -57,7 +161,7 @@ export function SenderCard(props: {
   readonly selected: boolean;
   readonly onSelect: () => void;
   readonly onOpen: (messageId: MessageId) => void;
-  readonly onDecide: (decision: ScreeningDecision) => void;
+  readonly onDecide: (decision: ScreeningDecision, destination?: SenderDestination) => void;
 }) {
   const { sender } = props;
   const label = sender.name.trim() === "" ? sender.address : sender.name;
@@ -122,18 +226,11 @@ export function SenderCard(props: {
         </ul>
       )}
       <div className="ml-12 flex gap-2">
-        <Button
-          className="h-7 px-2 text-xs"
-          aria-label={`Allow ${sender.address}`}
-          title={props.selected ? "Allow (y)" : undefined}
-          onClick={(event) => {
-            event.stopPropagation();
-            props.onDecide("allowed");
-          }}
-        >
-          <Check className="size-3.5 text-success" />
-          Allow
-        </Button>
+        <AllowButton
+          sender={sender}
+          selected={props.selected}
+          onAllow={(destination) => props.onDecide("allowed", destination)}
+        />
         {pending ? (
           <Button
             className="h-7 px-2 text-xs"
@@ -159,7 +256,11 @@ export function SenderList(props: {
   readonly selected: string | null;
   readonly onSelect: (address: string) => void;
   readonly onOpen: (messageId: MessageId) => void;
-  readonly onDecide: (addresses: ReadonlyArray<string>, decision: ScreeningDecision) => void;
+  readonly onDecide: (
+    addresses: ReadonlyArray<string>,
+    decision: ScreeningDecision,
+    destination?: SenderDestination,
+  ) => void;
 }) {
   if (props.senders === null) return <p className="p-6 text-center text-sm text-muted">Loading…</p>;
   if (props.senders.length === 0) {
@@ -181,7 +282,7 @@ export function SenderList(props: {
               key={action.label}
               type="button"
               className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs text-muted hover:border-accent hover:text-foreground"
-              onClick={() => props.onDecide(action.addresses, action.decision)}
+              onClick={() => props.onDecide(action.addresses, action.decision, action.destination)}
             >
               {action.label}
               <span className="tabular-nums opacity-70">{action.addresses.length}</span>
@@ -197,7 +298,9 @@ export function SenderList(props: {
             selected={sender.address === props.selected}
             onSelect={() => props.onSelect(sender.address)}
             onOpen={props.onOpen}
-            onDecide={(decision) => props.onDecide([sender.address], decision)}
+            onDecide={(decision, destination) =>
+              props.onDecide([sender.address], decision, destination)
+            }
           />
         ))}
       </ul>
@@ -270,7 +373,7 @@ export function ScreenerView(props: {
       </header>
       <p className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted">
         {props.view === "pending"
-          ? "First-time senders wait here. Allow them to get their mail in your inbox, or deny to keep it out. Nothing is deleted."
+          ? "First-time senders wait here. Allow them into the Imbox, The Feed or Paper Trail, or deny to keep their mail out. Nothing is deleted."
           : "Mail from these senders stays out of your inbox. Allow a sender to bring it back."}
       </p>
       <div className="min-h-0 flex-1 overflow-y-auto">

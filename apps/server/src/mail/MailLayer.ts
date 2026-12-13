@@ -7,6 +7,7 @@ import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 import { MailAccounts } from "./MailAccounts.ts";
 import { MailActions } from "./MailActions.ts";
 import { MailComposer } from "./MailComposer.ts";
+import { MailDestinations } from "./MailDestinations.ts";
 import { MailEvents } from "./MailEvents.ts";
 import { MailFollowUps } from "./MailFollowUps.ts";
 import { MailMute } from "./MailMute.ts";
@@ -28,6 +29,7 @@ export const MailFeatures = Layer.mergeAll(
   MailFollowUps.layer,
   MailMute.layer,
   MailScreener.layer,
+  MailDestinations.layer,
 ).pipe(
   Layer.provideMerge(Layer.mergeAll(MailAccounts.layer, MailComposer.layer, MailActions.layer)),
 );

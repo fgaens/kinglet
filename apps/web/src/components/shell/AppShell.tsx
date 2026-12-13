@@ -13,13 +13,17 @@ export function AppShell(props: {
   readonly reader: (navigate: (pane: Pane) => void) => ReactNode;
   readonly assistant: (navigate: (pane: Pane) => void) => ReactNode;
   readonly assistantOpen: boolean;
+  readonly wideList?: boolean;
 }) {
+  const wide = props.wideList === true;
   const [active, setActive] = useState<Pane>("list");
-  const readerVisibility = props.assistantOpen
-    ? active === "reader"
-      ? "flex md:hidden xl:flex"
-      : "hidden xl:flex"
-    : paneVisibility("reader", active);
+  const readerVisibility = wide
+    ? "hidden"
+    : props.assistantOpen
+      ? active === "reader"
+        ? "flex md:hidden xl:flex"
+        : "hidden xl:flex"
+      : paneVisibility("reader", active);
   const assistantVisibility = props.assistantOpen
     ? active === "assistant"
       ? "flex"
@@ -44,7 +48,9 @@ export function AppShell(props: {
         </div>
       </aside>
       <section
-        className={`${paneVisibility("list", active)} w-full min-w-0 flex-col border-border md:w-96 md:shrink-0 md:border-r`}
+        className={`${paneVisibility(wide && active === "reader" ? "reader" : "list", active)} w-full min-w-0 flex-col border-border ${
+          wide ? "md:flex-1" : "md:w-96 md:shrink-0 md:border-r"
+        }`}
       >
         {props.list(setActive)}
       </section>

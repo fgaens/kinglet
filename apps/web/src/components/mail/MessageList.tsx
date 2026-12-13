@@ -1,5 +1,11 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { Account, MessageSummary, MessageTriage } from "@kinglet/contracts";
+import {
+  DESTINATION_LABELS,
+  type Account,
+  type MessageListScope,
+  type MessageSummary,
+  type MessageTriage,
+} from "@kinglet/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { Clock, Flag, Menu, Paperclip, SquarePen } from "lucide-react";
 import { useState } from "react";
@@ -12,6 +18,7 @@ import {
   messageListAtom,
   messageListKey,
   scopeKey,
+  scopeKeys,
   selectedMessageIdAtom,
   selectedScopeAtom,
   snoozesAtom,
@@ -30,7 +37,7 @@ const accountColors = [
   "bg-violet-500",
 ];
 
-function MessageRow(props: {
+export function MessageRow(props: {
   readonly message: MessageSummary;
   readonly selected: boolean;
   readonly accountColor: string | null;
@@ -95,6 +102,19 @@ function MessageRow(props: {
   );
 }
 
+export const scopeTitle = (scope: Exclude<MessageListScope, { readonly _tag: "mailbox" }>) => {
+  switch (scope._tag) {
+    case "allInboxes":
+      return DESTINATION_LABELS.imbox;
+    case "snoozed":
+      return "Snoozed";
+    case "destination":
+      return DESTINATION_LABELS[scope.destination];
+    case "sender":
+      return scope.address;
+  }
+};
+
 export function MessageList(props: {
   readonly onShowFolders: () => void;
   readonly onOpenMessage: () => void;
@@ -113,11 +133,9 @@ export function MessageList(props: {
   const [loadingOlder, setLoadingOlder] = useState(false);
 
   const title =
-    scope._tag === "allInboxes"
-      ? "All inboxes"
-      : scope._tag === "snoozed"
-        ? "Snoozed"
-        : (mailboxes.find((m) => m.id === scope.mailboxId)?.name ?? "Folder");
+    scope._tag === "mailbox"
+      ? (mailboxes.find((m) => m.id === scope.mailboxId)?.name ?? "Folder")
+      : scopeTitle(scope);
   const colorFor = (accountId: Account["id"]) =>
     scope._tag !== "mailbox" && accounts.length > 1
       ? (accountColors[accounts.findIndex((a) => a.id === accountId) % accountColors.length] ??
@@ -125,9 +143,7 @@ export function MessageList(props: {
       : null;
 
   const list = AsyncResult.getOrElse(result, () => null);
-  const inboxView =
-    scope._tag === "allInboxes" ||
-    (scope._tag === "mailbox" && mailboxes.find((m) => m.id === scope.mailboxId)?.role === "inbox");
+  const inboxView = scope._tag === "allInboxes";
   const snoozeTimes = new Map(
     scope._tag === "snoozed"
       ? snoozes.map((entry) => [entry.messageId as string, entry.until])
@@ -149,7 +165,7 @@ export function MessageList(props: {
       return;
     }
     setLoadingOlder(true);
-    await loadOlder({ payload: { scope }, reactivityKeys: [scopeKey(scope)] });
+    await loadOlder({ payload: { scope }, reactivityKeys: scopeKeys(scope) });
     setLoadingOlder(false);
     setLimit(limit + 100);
   };

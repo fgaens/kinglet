@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { MessageId } from "@kinglet/contracts";
+import type { MessageDetail, MessageId } from "@kinglet/contracts";
 import { AsyncResult } from "effect/reactivity";
 import {
   Archive,
@@ -26,10 +26,11 @@ import { messageDetailAtom, selectedMessageIdAtom } from "../../state/mail.ts";
 import { SuggestionChips } from "../assistant/SuggestionChips.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { HtmlBody, PlainTextBody } from "./EmailBody.tsx";
+import { MoveSenderMenu } from "./MoveSenderMenu.tsx";
 import { SnoozeMenu } from "./SnoozeMenu.tsx";
 import { WorkItemLinks } from "./WorkItemLinks.tsx";
 
-function Toolbar(props: { readonly actions: MessageActions; readonly onAsk: () => void }) {
+export function Toolbar(props: { readonly actions: MessageActions; readonly onAsk: () => void }) {
   const { actions } = props;
   const current = actions.current;
   return (
@@ -73,6 +74,7 @@ function Toolbar(props: { readonly actions: MessageActions; readonly onAsk: () =
         <Trash2 className="size-4" />
       </IconButton>
       <SnoozeMenu actions={actions} />
+      <MoveSenderMenu actions={actions} />
       <IconButton
         aria-label={actions.muted ? "Unmute conversation (m)" : "Mute conversation (m)"}
         title={actions.muted ? "Unmute conversation (m)" : "Mute conversation (m)"}
@@ -122,6 +124,54 @@ function Toolbar(props: { readonly actions: MessageActions; readonly onAsk: () =
   );
 }
 
+export function MessageBody(props: {
+  readonly messageId: MessageId;
+  readonly detail: MessageDetail;
+}) {
+  const { detail } = props;
+  return (
+    <article className="mx-auto flex max-w-3xl flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <h2 className="text-lg font-semibold">{detail.summary.subject || "(no subject)"}</h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-sm">
+          <span>
+            <span className="font-medium">{displayName(detail.summary.from[0])}</span>{" "}
+            <span className="text-muted">{detail.summary.from[0]?.address}</span>
+          </span>
+          <time className="text-xs text-muted">{formatFullDate(detail.summary.date)}</time>
+        </div>
+        <p className="text-xs text-muted">To: {formatAddressList(detail.summary.to)}</p>
+        {detail.summary.cc.length > 0 ? (
+          <p className="text-xs text-muted">Cc: {formatAddressList(detail.summary.cc)}</p>
+        ) : null}
+      </div>
+      <WorkItemLinks detail={detail} />
+      <SuggestionChips messageId={props.messageId} />
+      {detail.html !== null ? (
+        <HtmlBody html={detail.html} />
+      ) : (
+        <PlainTextBody text={detail.text ?? ""} />
+      )}
+      {detail.attachments.filter((a) => !a.inline).length > 0 ? (
+        <ul className="flex flex-wrap gap-2">
+          {detail.attachments
+            .filter((attachment) => !attachment.inline)
+            .map((attachment, index) => (
+              <li
+                key={`${attachment.filename}-${index}`}
+                className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs"
+              >
+                <Paperclip className="size-3.5 text-muted" />
+                <span className="max-w-48 truncate">{attachment.filename}</span>
+                <span className="text-muted">{formatBytes(attachment.size)}</span>
+              </li>
+            ))}
+        </ul>
+      ) : null}
+    </article>
+  );
+}
+
 function MessageView(props: {
   readonly messageId: MessageId;
   readonly actions: MessageActions;
@@ -153,45 +203,7 @@ function MessageView(props: {
             {AsyncResult.isFailure(result) ? "Could not load this message." : "Loading…"}
           </p>
         ) : (
-          <article className="mx-auto flex max-w-3xl flex-col gap-4">
-            <div className="flex flex-col gap-1">
-              <h2 className="text-lg font-semibold">{detail.summary.subject || "(no subject)"}</h2>
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-sm">
-                <span>
-                  <span className="font-medium">{displayName(detail.summary.from[0])}</span>{" "}
-                  <span className="text-muted">{detail.summary.from[0]?.address}</span>
-                </span>
-                <time className="text-xs text-muted">{formatFullDate(detail.summary.date)}</time>
-              </div>
-              <p className="text-xs text-muted">To: {formatAddressList(detail.summary.to)}</p>
-              {detail.summary.cc.length > 0 ? (
-                <p className="text-xs text-muted">Cc: {formatAddressList(detail.summary.cc)}</p>
-              ) : null}
-            </div>
-            <WorkItemLinks detail={detail} />
-            <SuggestionChips messageId={props.messageId} />
-            {detail.html !== null ? (
-              <HtmlBody html={detail.html} />
-            ) : (
-              <PlainTextBody text={detail.text ?? ""} />
-            )}
-            {detail.attachments.filter((a) => !a.inline).length > 0 ? (
-              <ul className="flex flex-wrap gap-2">
-                {detail.attachments
-                  .filter((attachment) => !attachment.inline)
-                  .map((attachment, index) => (
-                    <li
-                      key={`${attachment.filename}-${index}`}
-                      className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs"
-                    >
-                      <Paperclip className="size-3.5 text-muted" />
-                      <span className="max-w-48 truncate">{attachment.filename}</span>
-                      <span className="text-muted">{formatBytes(attachment.size)}</span>
-                    </li>
-                  ))}
-              </ul>
-            ) : null}
-          </article>
+          <MessageBody messageId={props.messageId} detail={detail} />
         )}
       </div>
     </>

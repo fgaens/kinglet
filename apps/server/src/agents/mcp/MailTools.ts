@@ -5,7 +5,9 @@ import {
   MailboxId,
   MessageId,
   parseAddressList,
+  DESTINATION_LABELS,
   SENDER_CATEGORY_LABELS,
+  SenderDestination,
   normalizeSender,
   type Account,
   type Address,
@@ -18,6 +20,7 @@ import { Context, Effect, Option, Schema } from "effect";
 import { Tool, Toolkit } from "effect/ai";
 import { MailActions } from "../../mail/MailActions.ts";
 import { MailComposer } from "../../mail/MailComposer.ts";
+import { MailDestinations } from "../../mail/MailDestinations.ts";
 import { MailScreener } from "../../mail/MailScreener.ts";
 import { MailStore, type StoredMailbox, type StoredMessage } from "../../mail/MailStore.ts";
 import { MailSync } from "../../mail/MailSync.ts";
@@ -210,6 +213,44 @@ const ScreenSender = Tool.make("screen_sender", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const SenderEntry = Schema.Struct({
+  address: Schema.String,
+  name: Schema.String,
+  destination: SenderDestination,
+  decision: Schema.NullOr(Schema.String),
+  messageCount: Schema.Number,
+  unread: Schema.Number,
+});
+
+const ListSenders = Tool.make("list_senders", {
+  description:
+    "List senders with their destination (imbox: people and what needs attention, feed: newsletters and updates, paperTrail: receipts and notifications), Screener decision and inbox message count, newest first. Filter by destination or by text in the name or address.",
+  parameters: Schema.Struct({
+    destination: Schema.optional(SenderDestination),
+    query: Schema.optional(Schema.String),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+  }),
+  success: Schema.Struct({ senders: Schema.Array(SenderEntry), total: Schema.Number }),
+  failure: ToolFailure,
+})
+  .annotate(Tool.Title, "List senders")
+  .annotate(Tool.Readonly, true);
+
+const SetSenderDestination = Tool.make("set_sender_destination", {
+  description:
+    "Move a sender to the Imbox, The Feed or Paper Trail. Applies to all their past and future mail; nothing is moved on the mail server. Asks the user first.",
+  parameters: Schema.Struct({
+    address: Schema.String.check(Schema.isMinLength(3)),
+    destination: SenderDestination,
+  }),
+  success: Schema.Struct({ address: Schema.String, destination: SenderDestination }),
+  failure: ToolFailure,
+  dependencies: [McpCaller],
+})
+  .annotate(Tool.Title, "Set sender destination")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
 const AskOption = Schema.Struct({
   label: Schema.String.check(Schema.isMinLength(1)),
   description: Schema.String,
@@ -248,6 +289,8 @@ export const MailToolkit = Toolkit.make(
   SendEmail,
   ListPendingSenders,
   ScreenSender,
+  ListSenders,
+  SetSenderDestination,
   AskUser,
 );
 
@@ -327,6 +370,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
     const composer = yield* MailComposer;
     const threads = yield* AgentThreads;
     const screener = yield* MailScreener;
+    const destinations = yield* MailDestinations;
 
     const approved = (request: ApprovalRequest) =>
       Effect.gen(function* () {
@@ -535,6 +579,38 @@ export const MailToolHandlers = MailToolkit.toLayer(
             .decide([normalized], decision === "allow" ? "allowed" : "denied")
             .pipe(Effect.mapError(failure));
           return { address: normalized, decision: decision === "allow" ? "allowed" : "denied" };
+        }),
+      list_senders: ({ destination, query, limit }) =>
+        destinations.list({ destination, query, limit: limit ?? 50 }).pipe(
+          Effect.map((result) => ({
+            total: result.total,
+            senders: result.senders.map((sender) => ({
+              address: sender.address,
+              name: sender.name,
+              destination: sender.destination,
+              decision: sender.decision,
+              messageCount: sender.messageCount,
+              unread: sender.unread,
+            })),
+          })),
+        ),
+      set_sender_destination: ({ address, destination }) =>
+        Effect.gen(function* () {
+          const normalized = normalizeSender(address);
+          if (normalized === "") return yield* fail("Give a sender address");
+          const known = yield* destinations.list({ query: normalized, limit: 1 });
+          const match = known.senders.find((sender) => sender.address === normalized);
+          const label =
+            match === undefined || match.name === "" ? normalized : `${match.name} <${normalized}>`;
+          const from = match === undefined ? "" : ` from ${DESTINATION_LABELS[match.destination]}`;
+          yield* approved({
+            toolName: "set_sender_destination",
+            detail: `Move ${label}${from} to ${DESTINATION_LABELS[destination]}\nApplies to their past and future mail; nothing is moved on the mail server.`,
+          });
+          yield* destinations
+            .setDestination([normalized], destination)
+            .pipe(Effect.mapError(failure));
+          return { address: normalized, destination };
         }),
       ask_user: (input) =>
         Effect.gen(function* () {

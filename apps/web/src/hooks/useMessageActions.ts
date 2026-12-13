@@ -1,7 +1,10 @@
 import { RegistryContext, useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
+  DESTINATION_LABELS,
   type IsoDateTime,
+  type SenderDestination,
   formatAddressInput,
+  normalizeSender,
   emailSpeech,
   replyDraft,
   type AccountId,
@@ -22,6 +25,7 @@ import {
   messageListAtom,
   messageListKey,
   moveMessagesAtom,
+  moveSenderMenuOpenAtom,
   muteAtom,
   mutedAtom,
   noticeAtom,
@@ -36,6 +40,7 @@ import {
   unsnoozeAtom,
 } from "../state/mail.ts";
 import { assistantOpenAtom } from "../state/agents.ts";
+import { destinationChangeKeys, setDestinationAtom } from "../state/senders.ts";
 import { useSpeech } from "../lib/speech.ts";
 
 const failureText = (cause: Cause.Cause<{ readonly message: string }>) => {
@@ -67,6 +72,8 @@ export function useMessageActions() {
   const muteConversation = useAtomSet(muteAtom, { mode: "promiseExit" });
   const unmuteConversation = useAtomSet(unmuteAtom, { mode: "promiseExit" });
   const mutedConversations = AsyncResult.getOrElse(useAtomValue(mutedAtom), () => []);
+  const setMoveSenderMenuOpen = useAtomSet(moveSenderMenuOpenAtom);
+  const setDestination = useAtomSet(setDestinationAtom, { mode: "promiseExit" });
 
   const messages = list?.messages ?? [];
   const index = messages.findIndex((message) => message.id === selectedId);
@@ -81,22 +88,28 @@ export function useMessageActions() {
     if (target !== undefined) setSelectedId(target.id);
   };
 
-  const neighbourOf = (message: MessageSummary) => {
+  const neighbourOf = (message: MessageSummary, leaves: (entry: MessageSummary) => boolean) => {
     const at = messages.findIndex((entry) => entry.id === message.id);
-    return messages[at + 1] ?? messages[at - 1] ?? null;
+    return (
+      messages.slice(at + 1).find((entry) => !leaves(entry)) ??
+      messages.slice(0, Math.max(at, 0)).findLast((entry) => !leaves(entry)) ??
+      null
+    );
   };
 
   const removeFromView = async (
     run: () => Promise<Exit.Exit<void, { readonly message: string }>>,
+    leaves: (entry: MessageSummary) => boolean = (entry) => entry.id === current?.id,
   ) => {
-    if (current === null) return;
-    const neighbour = neighbourOf(current);
+    if (current === null) return false;
+    const neighbour = neighbourOf(current, leaves);
     const exit = await run();
     if (Exit.isFailure(exit)) {
       notify(failureText(exit.cause));
-      return;
+      return false;
     }
     setSelectedId(neighbour?.id ?? null);
+    return true;
   };
 
   const moveTo = (target: MoveTarget) =>
@@ -145,6 +158,40 @@ export function useMessageActions() {
     });
     if (Exit.isFailure(exit)) notify(failureText(exit.cause));
     else notify("Conversation unmuted");
+  };
+
+  const currentDestination: SenderDestination | null =
+    scope._tag === "allInboxes" ? "imbox" : scope._tag === "destination" ? scope.destination : null;
+
+  const moveSender = async (destination: SenderDestination) => {
+    const sender = current?.from[0];
+    if (current === null || sender === undefined || sender.address.trim() === "") {
+      notify("This message has no sender address");
+      return;
+    }
+    const label = sender.name.trim() === "" ? sender.address : sender.name;
+    const run = async () =>
+      Exit.asVoid(
+        await setDestination({
+          payload: { addresses: [sender.address], destination },
+          reactivityKeys: destinationChangeKeys,
+        }),
+      );
+    const address = normalizeSender(sender.address);
+    if (currentDestination !== null && currentDestination !== destination) {
+      const moved = await removeFromView(
+        run,
+        (entry) => normalizeSender(entry.from[0]?.address ?? "") === address,
+      );
+      if (!moved) return;
+    } else {
+      const exit = await run();
+      if (Exit.isFailure(exit)) {
+        notify(failureText(exit.cause));
+        return;
+      }
+    }
+    notify(`Moved ${label} to ${DESTINATION_LABELS[destination]}`);
   };
 
   const toggle = async (flag: "seen" | "flagged") => {
@@ -226,6 +273,11 @@ export function useMessageActions() {
     toggleMute,
     openSnooze: () => {
       if (current !== null) setSnoozeMenuOpen(true);
+    },
+    currentDestination,
+    moveSender,
+    openMoveSender: () => {
+      if (current !== null) setMoveSenderMenuOpen(true);
     },
     next: () => step(1),
     previous: () => step(-1),

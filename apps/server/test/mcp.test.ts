@@ -132,6 +132,8 @@ describe("mail MCP tools", () => {
             "send_email",
             "list_pending_senders",
             "screen_sender",
+            "list_senders",
+            "set_sender_destination",
             "ask_user",
           ]),
         );
@@ -274,6 +276,64 @@ describe("mail MCP tools", () => {
         expect(denied.data).toEqual({ address: "sales@example.org", decision: "denied" });
         const screenedOut = yield* client["screener.senders"]({ decision: "denied" });
         expect(screenedOut.map((sender) => sender.address)).toEqual(["sales@example.org"]);
+      }),
+    ),
+  );
+
+  it.live("lists senders and moves one to a destination after approval", () =>
+    withMcp(({ client, fake, start }) =>
+      Effect.gen(function* () {
+        const { threadId, endpoint } = yield* start("approval-required");
+        const mcp = yield* connect(endpoint);
+        fake.deliver("INBOX", "This week", {
+          from: { name: "Weekly News", address: "news@example.org" },
+        });
+        fake.signal();
+        yield* eventually(
+          call(mcp, "list_senders", { query: "news" }).pipe(
+            Effect.map((result) => (result.data["total"] === 1 ? result : undefined)),
+            Effect.orDie,
+          ),
+        );
+
+        const declining = yield* Effect.forkChild(
+          call(mcp, "set_sender_destination", { address: "news@example.org", destination: "feed" }),
+        );
+        const first = yield* pendingApproval(client, threadId);
+        expect(first._tag === "Approval" && first.toolName).toBe("set_sender_destination");
+        expect(first._tag === "Approval" && first.detail).toContain(
+          "Move Weekly News <news@example.org> from Imbox to The Feed",
+        );
+        yield* client["threads.respond"]({ threadId, approvalId: first.id, decision: "decline" });
+        const declined = yield* Fiber.join(declining);
+        expect(declined.isError).toBe(true);
+        expect(declined.text).toContain("declined");
+        const feed = yield* call(mcp, "list_senders", { destination: "feed" });
+        expect(feed.data["senders"]).toEqual([]);
+
+        const moving = yield* Effect.forkChild(
+          call(mcp, "set_sender_destination", { address: "News@Example.org", destination: "feed" }),
+        );
+        const second = yield* pendingApproval(client, threadId);
+        yield* client["threads.respond"]({ threadId, approvalId: second.id, decision: "approve" });
+        const moved = yield* Fiber.join(moving);
+        expect(moved.data).toEqual({ address: "news@example.org", destination: "feed" });
+        const listed = yield* call(mcp, "list_senders", { destination: "feed" });
+        expect(listed.data["senders"]).toEqual([
+          {
+            address: "news@example.org",
+            name: "Weekly News",
+            destination: "feed",
+            decision: null,
+            messageCount: 1,
+            unread: 1,
+          },
+        ]);
+        const inFeed = yield* client["messages.list"]({
+          scope: { _tag: "destination", destination: "feed" },
+          limit: 10,
+        });
+        expect(inFeed.messages.map((message) => message.subject)).toEqual(["This week"]);
       }),
     ),
   );

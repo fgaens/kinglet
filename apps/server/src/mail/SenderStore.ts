@@ -11,6 +11,12 @@ import {
   type ScreenerSummary,
   type SenderCategory,
   type SenderDecision,
+  type SenderDestination,
+  type SenderInfo,
+  type SenderSuggestion,
+  DEFAULT_DESTINATION,
+  SENDER_CATEGORIES,
+  destinationForCategory,
 } from "@kinglet/contracts";
 import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
@@ -59,8 +65,9 @@ export interface MessageRef {
 interface SenderRow {
   readonly address: string;
   readonly name: string;
-  readonly decision: string;
-  readonly decided_at: string;
+  readonly decision: string | null;
+  readonly decided_at: string | null;
+  readonly destination: string | null;
   readonly suggestion_category: string | null;
   readonly suggestion_reason: string | null;
   readonly suggestion_provider: string | null;
@@ -83,6 +90,26 @@ const chunks = <A>(items: ReadonlyArray<A>, size: number) =>
 const firstName = (fromJson: string) => decodeAddresses(fromJson)[0]?.name.trim() ?? "";
 
 const SAMPLE_COUNT = 3;
+
+const suggestionOf = (row: {
+  readonly suggestion_category: string | null;
+  readonly suggestion_reason: string | null;
+  readonly suggestion_provider: string | null;
+  readonly suggested_at: string | null;
+}): SenderSuggestion | null =>
+  row.suggestion_category === null
+    ? null
+    : {
+        category: row.suggestion_category as SenderCategory,
+        reason: row.suggestion_reason ?? "",
+        provider: (row.suggestion_provider ?? "claude") as AgentProviderKind,
+        suggestedAt: (row.suggested_at ?? new Date(0).toISOString()) as IsoDateTime,
+      };
+
+const PROPOSAL_CATEGORIES = SENDER_CATEGORIES.filter((category) => {
+  const destination = destinationForCategory(category);
+  return destination !== null && destination !== DEFAULT_DESTINATION;
+});
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -127,7 +154,9 @@ const make = Effect.gen(function* () {
               UNION
               ${sentRecipients}
             ) WHERE address IS NOT NULL AND address <> '' AND address NOT IN ${ownAddresses}
-            ON CONFLICT (address) DO NOTHING
+            ON CONFLICT (address) DO UPDATE SET
+              decision = excluded.decision, decided_at = excluded.decided_at, source = excluded.source
+            WHERE senders.decision IS NULL
           `;
           const after = yield* sql<{ readonly n: number }>`
             SELECT count(*) AS n FROM senders WHERE decision = 'allowed'
@@ -170,7 +199,7 @@ const make = Effect.gen(function* () {
       JOIN screener_marks k ON k.mailbox_id = m.mailbox_id
       LEFT JOIN message_bodies mb ON mb.message_id = m.id
       LEFT JOIN senders s ON s.address = m.sender
-      WHERE m.sender <> '' AND (s.address IS NULL OR s.decision = 'pending')
+      WHERE m.sender <> '' AND (s.decision IS NULL OR s.decision = 'pending')
       ORDER BY m.date, m.uid
     `;
     const referenced = rows.map((row) => [
@@ -217,7 +246,8 @@ const make = Effect.gen(function* () {
             VALUES (${entry.address}, ${entry.name}, ${entry.decision}, ${now}, ${entry.source})
             ON CONFLICT (address) DO UPDATE SET
               decision = excluded.decision, decided_at = excluded.decided_at, source = excluded.source
-            WHERE senders.decision = 'pending' AND excluded.decision <> 'pending'
+            WHERE senders.decision IS NULL
+              OR (senders.decision = 'pending' AND excluded.decision <> 'pending')
           `,
           { discard: true },
         ),
@@ -295,22 +325,15 @@ const make = Effect.gen(function* () {
           name: named ?? row.name,
           decision: row.decision as SenderDecision,
           decidedAt: row.decided_at as IsoDateTime,
-          suggestion:
-            row.suggestion_category === null
-              ? null
-              : {
-                  category: row.suggestion_category as SenderCategory,
-                  reason: row.suggestion_reason ?? "",
-                  provider: (row.suggestion_provider ?? "claude") as AgentProviderKind,
-                  suggestedAt: (row.suggested_at ?? row.decided_at) as IsoDateTime,
-                },
+          destination: (row.destination ?? DEFAULT_DESTINATION) as SenderDestination,
+          suggestion: suggestionOf(row),
           messageCount: list.length,
           samples: list.slice(0, SAMPLE_COUNT).map((message) => ({
             messageId: message.id as MessageId,
             subject: message.subject,
             date: message.date as IsoDateTime,
           })),
-          latest: list[0]?.date ?? row.decided_at,
+          latest: list[0]?.date ?? row.decided_at ?? "",
         };
       });
       return result
@@ -405,6 +428,11 @@ const make = Effect.gen(function* () {
       `;
       const addresses = senders.map((row) => row.address);
       if (addresses.length === 0) return [] as ReadonlyArray<SuggestionInput>;
+      return yield* suggestionInputs(addresses);
+    }).pipe(orDie);
+
+  const suggestionInputs = (addresses: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
       const messages = yield* sql<{
         readonly sender: string;
         readonly subject: string;
@@ -441,15 +469,198 @@ const make = Effect.gen(function* () {
         Effect.forEach(
           entries,
           (entry) => sql`
-            UPDATE senders SET suggestion_category = ${entry.category},
-              suggestion_reason = ${entry.reason}, suggestion_provider = ${entry.provider},
-              suggested_at = ${entry.suggestedAt}
-            WHERE address = ${entry.address}
+            INSERT INTO senders (address, name, suggestion_category, suggestion_reason,
+              suggestion_provider, suggested_at)
+            VALUES (${entry.address}, '', ${entry.category}, ${entry.reason}, ${entry.provider},
+              ${entry.suggestedAt})
+            ON CONFLICT (address) DO UPDATE SET suggestion_category = excluded.suggestion_category,
+              suggestion_reason = excluded.suggestion_reason,
+              suggestion_provider = excluded.suggestion_provider,
+              suggested_at = excluded.suggested_at
           `,
           { discard: true },
         ),
       )
       .pipe(orDie);
+
+  const destinationOf = sql`coalesce((SELECT d.destination FROM senders d WHERE d.address = m.sender), 'imbox')`;
+
+  const setDestination = (
+    addresses: ReadonlyArray<string>,
+    destination: SenderDestination,
+    now: IsoDateTime,
+  ) =>
+    sql
+      .withTransaction(
+        Effect.forEach(
+          addresses,
+          (address) => sql`
+            INSERT INTO senders (address, name, destination, destination_at)
+            VALUES (${address}, '', ${destination}, ${now})
+            ON CONFLICT (address) DO UPDATE SET
+              destination = excluded.destination, destination_at = excluded.destination_at
+          `,
+          { discard: true },
+        ),
+      )
+      .pipe(orDie);
+
+  const outsideImboxAmong = (ids: ReadonlyArray<MessageId>) =>
+    ids.length === 0
+      ? Effect.succeed(new Set<MessageId>())
+      : sql<{ readonly id: string }>`
+          SELECT m.id FROM messages m WHERE ${sql.in("m.id", ids)} AND ${destinationOf} <> 'imbox'
+        `.pipe(
+          Effect.map((rows) => new Set(rows.map((row) => row.id as MessageId))),
+          orDie,
+        );
+
+  const knownSenders = sql`
+    SELECT address FROM senders
+    UNION
+    SELECT m.sender FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id
+    WHERE m.sender <> '' AND ${screenedMailbox}
+  `;
+
+  const mailStats = sql`
+    SELECT m.sender, count(*) AS n, sum(m.seen = 0) AS unread, max(m.date) AS latest
+    FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id
+    WHERE m.sender <> '' AND ${screenedMailbox}
+    GROUP BY m.sender
+  `;
+
+  const sendersPerDestination = sql<{ readonly destination: string; readonly n: number }>`
+    SELECT coalesce(s.destination, 'imbox') AS destination, count(*) AS n
+    FROM (${knownSenders}) k LEFT JOIN senders s ON s.address = k.address
+    WHERE k.address NOT IN ${ownAddresses}
+    GROUP BY 1
+  `.pipe(
+    Effect.map(
+      (rows) => new Map(rows.map((row) => [row.destination as SenderDestination, row.n] as const)),
+    ),
+    orDie,
+  );
+
+  const proposalFilter = sql`s.destination IS NULL AND (s.decision IS NULL OR s.decision = 'allowed')
+    AND ${sql.in("s.suggestion_category", PROPOSAL_CATEGORIES)}`;
+
+  const countProposals = sql<{ readonly n: number }>`
+    SELECT count(*) AS n FROM senders s WHERE ${proposalFilter}
+  `.pipe(
+    Effect.map((rows) => rows[0]?.n ?? 0),
+    orDie,
+  );
+
+  const listAll = (input: {
+    readonly query?: string | undefined;
+    readonly destination?: SenderDestination | undefined;
+    readonly proposals?: boolean | undefined;
+    readonly limit: number;
+  }) =>
+    Effect.gen(function* () {
+      const conditions = [sql`k.address NOT IN ${ownAddresses}`];
+      if (input.proposals === true)
+        conditions.push(sql`s.address IS NOT NULL AND ${proposalFilter}`);
+      if (input.destination !== undefined)
+        conditions.push(sql`coalesce(s.destination, 'imbox') = ${input.destination}`);
+      for (const term of (input.query ?? "").trim().toLowerCase().split(/\s+/)) {
+        if (term === "") continue;
+        const pattern = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+        conditions.push(
+          sql`(k.address LIKE ${pattern} ESCAPE '\\' OR lower(coalesce(s.name, '')) LIKE ${pattern} ESCAPE '\\'
+            OR lower(coalesce(l.from_json, '')) LIKE ${pattern} ESCAPE '\\')`,
+        );
+      }
+      const from = sql`
+        FROM (${knownSenders}) k
+        LEFT JOIN senders s ON s.address = k.address
+        LEFT JOIN (${mailStats}) t ON t.sender = k.address
+        LEFT JOIN messages l ON l.id = (
+          SELECT x.id FROM messages x WHERE x.sender = k.address ORDER BY x.date DESC LIMIT 1)
+        WHERE ${sql.and(conditions)}
+      `;
+      const rows = yield* sql<
+        Omit<SenderRow, "address" | "name"> & {
+          readonly address: string;
+          readonly name: string | null;
+          readonly destination_at: string | null;
+          readonly n: number | null;
+          readonly unread: number | null;
+          readonly latest: string | null;
+          readonly from_json: string | null;
+        }
+      >`
+        SELECT k.address, s.name, s.decision, s.decided_at, s.destination, s.destination_at,
+          s.suggestion_category, s.suggestion_reason, s.suggestion_provider, s.suggested_at,
+          t.n, t.unread, t.latest, l.from_json
+        ${from}
+        ORDER BY t.latest IS NULL, t.latest DESC, k.address
+        LIMIT ${input.limit}
+      `;
+      const total = yield* sql<{ readonly n: number }>`SELECT count(*) AS n ${from}`;
+      return {
+        total: total[0]?.n ?? 0,
+        senders: rows.map((row): SenderInfo => ({
+          address: row.address,
+          name: (row.from_json === null ? "" : firstName(row.from_json)) || (row.name ?? ""),
+          destination: (row.destination ?? DEFAULT_DESTINATION) as SenderDestination,
+          destinationChosen: row.destination !== null,
+          decision: row.decision as SenderDecision | null,
+          suggestion: suggestionOf(row),
+          messageCount: row.n ?? 0,
+          unread: row.unread ?? 0,
+          latestAt: row.latest as IsoDateTime | null,
+        })),
+      };
+    }).pipe(orDie);
+
+  const applyProposals = (now: IsoDateTime) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<{ readonly address: string; readonly category: string }>`
+            SELECT s.address, s.suggestion_category AS category FROM senders s WHERE ${proposalFilter}
+          `;
+          for (const row of rows) {
+            const destination = destinationForCategory(row.category as SenderCategory);
+            if (destination === null) continue;
+            yield* sql`
+              UPDATE senders SET destination = ${destination}, destination_at = ${now}
+              WHERE address = ${row.address}
+            `;
+          }
+          return rows.length;
+        }),
+      )
+      .pipe(orDie);
+
+  const destinationCandidates = sql`
+    FROM (
+      SELECT m.sender AS address, max(m.date) AS latest FROM messages m
+      JOIN mailboxes b ON b.id = m.mailbox_id AND b.role = 'inbox'
+      WHERE m.sender <> '' AND m.sender NOT IN ${ownAddresses}
+      GROUP BY m.sender
+    ) c LEFT JOIN senders s ON s.address = c.address
+    WHERE s.address IS NULL OR (s.destination IS NULL AND s.suggestion_category IS NULL
+      AND (s.decision IS NULL OR s.decision = 'allowed'))
+  `;
+
+  const unsuggestedForDestinations = (limit: number) =>
+    Effect.gen(function* () {
+      const rows = yield* sql<{ readonly address: string }>`
+        SELECT c.address ${destinationCandidates} ORDER BY c.latest DESC LIMIT ${limit}
+      `;
+      const addresses = rows.map((row) => row.address);
+      if (addresses.length === 0) return [] as ReadonlyArray<SuggestionInput>;
+      return yield* suggestionInputs(addresses);
+    }).pipe(orDie);
+
+  const countUnsuggestedForDestinations = sql<{ readonly n: number }>`
+    SELECT count(*) AS n ${destinationCandidates}
+  `.pipe(
+    Effect.map((rows) => rows[0]?.n ?? 0),
+    orDie,
+  );
 
   return {
     ownAddresses: ownAddressList,
@@ -471,6 +682,14 @@ const make = Effect.gen(function* () {
     unsuggestedPending,
     countUnsuggestedPending,
     saveSuggestions,
+    setDestination,
+    outsideImboxAmong,
+    sendersPerDestination,
+    countProposals,
+    applyProposals,
+    listAll,
+    unsuggestedForDestinations,
+    countUnsuggestedForDestinations,
   };
 });
 

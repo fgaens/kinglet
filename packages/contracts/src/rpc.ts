@@ -47,6 +47,17 @@ import {
   ScreenerSuggestResult,
   ScreenerSummary,
 } from "./screener.ts";
+import {
+  DestinationSummary,
+  SenderBundle,
+  SenderError,
+  SenderListInput,
+  SenderListResult,
+  SenderSuggestInput,
+  SenderSuggestResult,
+  SetDestinationInput,
+} from "./senders.ts";
+import { SideDestination } from "./destinations.ts";
 import { ServerInfo } from "./server.ts";
 import { ServerSettings, ServerSettingsPatch, SettingsError } from "./settings.ts";
 import { Snooze } from "./snooze.ts";
@@ -100,6 +111,7 @@ export class KingletRpcs extends RpcGroup.make(
     payload: { messageIds: MessageIds, target: MoveTarget },
     error: MailError,
   }),
+  Rpc.make("messages.markAllRead", { payload: { scope: MessageListScope }, error: MailError }),
   Rpc.make("messages.delete", { payload: { messageIds: MessageIds }, error: MailError }),
   Rpc.make("messages.snooze", {
     payload: { messageIds: MessageIds, until: IsoDateTime },
@@ -134,6 +146,19 @@ export class KingletRpcs extends RpcGroup.make(
     payload: ScreenerSuggestInput,
     success: ScreenerSuggestResult,
     error: ScreenerError,
+  }),
+  Rpc.make("senders.summary", { success: DestinationSummary }),
+  Rpc.make("senders.list", { payload: SenderListInput, success: SenderListResult }),
+  Rpc.make("senders.bundles", {
+    payload: { destination: SideDestination },
+    success: Schema.Array(SenderBundle),
+  }),
+  Rpc.make("senders.setDestination", { payload: SetDestinationInput, error: SenderError }),
+  Rpc.make("senders.applySuggestions", { success: Schema.Int }),
+  Rpc.make("senders.suggest", {
+    payload: SenderSuggestInput,
+    success: SenderSuggestResult,
+    error: SenderError,
   }),
   Rpc.make("agents.providers", { success: Schema.Array(ProviderStatus) }),
   Rpc.make("threads.list", { success: Schema.Array(AssistantThread) }),

@@ -203,4 +203,33 @@ export const migrations = {
       )
     `;
   }),
+  "0012_sender_destinations": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE senders_next (
+        address TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        decision TEXT,
+        decided_at TEXT,
+        source TEXT,
+        destination TEXT,
+        destination_at TEXT,
+        suggestion_category TEXT,
+        suggestion_reason TEXT,
+        suggestion_provider TEXT,
+        suggested_at TEXT
+      )
+    `;
+    yield* sql`
+      INSERT INTO senders_next (address, name, decision, decided_at, source, suggestion_category,
+        suggestion_reason, suggestion_provider, suggested_at)
+      SELECT address, name, decision, decided_at, source, suggestion_category, suggestion_reason,
+        suggestion_provider, suggested_at
+      FROM senders
+    `;
+    yield* sql`DROP TABLE senders`;
+    yield* sql`ALTER TABLE senders_next RENAME TO senders`;
+    yield* sql`CREATE INDEX senders_decision ON senders (decision)`;
+    yield* sql`CREATE INDEX senders_destination ON senders (destination)`;
+  }),
 };

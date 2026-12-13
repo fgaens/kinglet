@@ -7,6 +7,7 @@ import {
   type MailboxId,
   type MessageId,
   type ScreeningDecision,
+  type SenderDestination,
   type ServerSettings,
 } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Semaphore, Stream } from "effect";
@@ -245,6 +246,7 @@ const make = Effect.gen(function* () {
   const decide = Effect.fn("MailScreener.decide")(function* (
     addresses: ReadonlyArray<string>,
     decision: ScreeningDecision,
+    destination?: SenderDestination,
   ) {
     const current = yield* requireEnabled;
     const normalized = [
@@ -259,6 +261,10 @@ const make = Effect.gen(function* () {
     yield* lock.withPermits(1)(
       Effect.gen(function* () {
         yield* senders.userDecide(normalized, decision, now());
+        if (decision === "allowed" && destination !== undefined) {
+          yield* senders.setDestination(normalized, destination, now());
+          yield* events.publish({ _tag: "SendersChanged" });
+        }
         const moving =
           decision === "allowed"
             ? moveBack(normalized)

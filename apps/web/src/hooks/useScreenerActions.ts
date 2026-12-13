@@ -1,5 +1,10 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { ScreenedSender, ScreeningDecision } from "@kinglet/contracts";
+import {
+  destinationForCategory,
+  type ScreenedSender,
+  type ScreeningDecision,
+  type SenderDestination,
+} from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { listViewAtom, noticeAtom } from "../state/mail.ts";
@@ -16,12 +21,26 @@ export interface ScreenerActions {
   readonly select: (address: string) => void;
   readonly next: () => void;
   readonly previous: () => void;
-  readonly decide: (addresses: ReadonlyArray<string>, decision: ScreeningDecision) => void;
+  readonly decide: (
+    addresses: ReadonlyArray<string>,
+    decision: ScreeningDecision,
+    destination?: SenderDestination,
+  ) => void;
   readonly allow: () => void;
   readonly deny: () => void;
 }
 
-export const decisionKeys = ["screener", "mailboxes", "messages:allInboxes"];
+export const decisionKeys = [
+  "screener",
+  "senders",
+  "mailboxes",
+  "messages:allInboxes",
+  "messages:senderViews",
+];
+
+export const preselectedDestination = (sender: ScreenedSender): SenderDestination =>
+  (sender.suggestion === null ? null : destinationForCategory(sender.suggestion.category)) ??
+  sender.destination;
 
 export const neighbour = (
   addresses: ReadonlyArray<string>,
@@ -64,11 +83,19 @@ export function useScreenerActions(): ScreenerActions | null {
   const selected =
     selectedRaw !== null && addresses.includes(selectedRaw) ? selectedRaw : (addresses[0] ?? null);
 
-  const decide = (targets: ReadonlyArray<string>, decision: ScreeningDecision) => {
+  const decide = (
+    targets: ReadonlyArray<string>,
+    decision: ScreeningDecision,
+    destination?: SenderDestination,
+  ) => {
     if (targets.length === 0) return;
     setSelected(afterRemoval(addresses, targets, selected));
     void decideMutation({
-      payload: { addresses: [...targets], decision },
+      payload: {
+        addresses: [...targets],
+        decision,
+        ...(decision === "allowed" && destination !== undefined ? { destination } : {}),
+      },
       reactivityKeys: decisionKeys,
     }).then((exit) => {
       if (Exit.isFailure(exit)) {
@@ -84,7 +111,12 @@ export function useScreenerActions(): ScreenerActions | null {
   const decideSelected = (decision: ScreeningDecision) => {
     if (selected === null) return;
     if (view === "denied" && decision === "denied") return;
-    decide([selected], decision);
+    const sender = (senders ?? []).find((entry) => entry.address === selected);
+    decide(
+      [selected],
+      decision,
+      sender === undefined || decision === "denied" ? undefined : preselectedDestination(sender),
+    );
   };
 
   return {

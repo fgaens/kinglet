@@ -9,6 +9,9 @@ const actions = () =>
     snooze: vi.fn(),
     unsnooze: vi.fn(),
     openSnooze: vi.fn(),
+    currentDestination: null,
+    moveSender: vi.fn(),
+    openMoveSender: vi.fn(),
     muted: false,
     toggleMute: vi.fn(),
     next: vi.fn(),
@@ -42,6 +45,8 @@ describe("shortcutFor", () => {
     shortcutFor(press("b"), a)?.();
     shortcutFor(press("m"), a)?.();
     shortcutFor(press("v"), a)?.();
+    shortcutFor(press("d"), a)?.();
+    expect(a.openMoveSender).toHaveBeenCalledOnce();
     expect(a.archive).toHaveBeenCalledOnce();
     expect(a.openSnooze).toHaveBeenCalledOnce();
     expect(a.toggleMute).toHaveBeenCalledOnce();
