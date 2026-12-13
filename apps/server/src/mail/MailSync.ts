@@ -356,7 +356,7 @@ const make = Effect.gen(function* () {
     });
 
   const loadOlder = Effect.fn("MailSync.loadOlder")(function* (scope: MessageListScope) {
-    if (scope._tag === "snoozed") return;
+    if (scope._tag === "snoozed" || scope._tag === "replyLater") return;
     if (scope._tag === "mailbox") {
       return yield* loadOlderIn(yield* requireMailbox(scope.mailboxId));
     }

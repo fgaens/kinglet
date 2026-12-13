@@ -137,6 +137,7 @@ export const MessageListScope = Schema.Union([
   Schema.TaggedStruct("snoozed", {}),
   Schema.TaggedStruct("destination", { destination: SideDestination }),
   Schema.TaggedStruct("sender", { address: Schema.String }),
+  Schema.TaggedStruct("replyLater", {}),
 ]);
 export type MessageListScope = typeof MessageListScope.Type;
 
@@ -164,6 +165,7 @@ export const MailEvent = Schema.Union([
   Schema.TaggedStruct("FollowUpsChanged", {}),
   Schema.TaggedStruct("ScreenerChanged", {}),
   Schema.TaggedStruct("SendersChanged", {}),
+  Schema.TaggedStruct("ReplyLaterChanged", {}),
 ]);
 export type MailEvent = typeof MailEvent.Type;
 

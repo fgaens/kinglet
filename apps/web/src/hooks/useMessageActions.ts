@@ -42,6 +42,7 @@ import {
 import { assistantOpenAtom } from "../state/agents.ts";
 import { destinationChangeKeys, setDestinationAtom } from "../state/senders.ts";
 import { useSpeech } from "../lib/speech.ts";
+import { useReplyLater } from "./useReplyLater.ts";
 
 const failureText = (cause: Cause.Cause<{ readonly message: string }>) => {
   const error = Cause.findErrorOption(cause);
@@ -74,6 +75,7 @@ export function useMessageActions() {
   const mutedConversations = AsyncResult.getOrElse(useAtomValue(mutedAtom), () => []);
   const setMoveSenderMenuOpen = useAtomSet(moveSenderMenuOpenAtom);
   const setDestination = useAtomSet(setDestinationAtom, { mode: "promiseExit" });
+  const replyLater = useReplyLater();
 
   const messages = list?.messages ?? [];
   const index = messages.findIndex((message) => message.id === selectedId);
@@ -158,6 +160,20 @@ export function useMessageActions() {
     });
     if (Exit.isFailure(exit)) notify(failureText(exit.cause));
     else notify("Conversation unmuted");
+  };
+
+  const replyLaterEntry = current === null ? null : replyLater.entryFor(current.id);
+
+  const toggleReplyLater = async () => {
+    if (current === null) return;
+    if (replyLaterEntry === null) {
+      await replyLater.addMessages([current.id]);
+      return;
+    }
+    const neighbour =
+      scope._tag === "replyLater" ? neighbourOf(current, (entry) => entry.id === current.id) : null;
+    const removed = await replyLater.removeEntries([replyLaterEntry.id]);
+    if (removed && scope._tag === "replyLater") setSelectedId(neighbour?.id ?? null);
   };
 
   const currentDestination: SenderDestination | null =
@@ -271,6 +287,9 @@ export function useMessageActions() {
     unsnooze,
     muted: muted !== null,
     toggleMute,
+    inReplyLater: replyLaterEntry !== null,
+    toggleReplyLater,
+    focusReply: replyLater.focus,
     openSnooze: () => {
       if (current !== null) setSnoozeMenuOpen(true);
     },

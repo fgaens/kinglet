@@ -467,6 +467,19 @@ const make = Effect.gen(function* () {
 
   const destinationOf = sql`coalesce((SELECT d.destination FROM senders d WHERE d.address = m.sender), 'imbox')`;
 
+  const replyLaterTargets = sql`
+    SELECT r.id AS entry_id, r.added_at, (
+      SELECT t.id FROM messages t JOIN mailboxes tb ON tb.id = t.mailbox_id
+      WHERE t.account_id = r.account_id
+        AND tb.role NOT IN ('sent', 'drafts', 'trash', 'junk')
+        AND t.message_id IN (
+          SELECT x.message_id_header FROM reply_later_message_ids x WHERE x.entry_id = r.id
+        )
+      ORDER BY t.date DESC, t.uid DESC LIMIT 1
+    ) AS target
+    FROM reply_later r
+  `;
+
   const scopeFilter = (scope: MessageListScope) => {
     switch (scope._tag) {
       case "mailbox":
@@ -479,11 +492,15 @@ const make = Effect.gen(function* () {
         return sql`${inboxFilter} AND m.sender = ${normalizeSender(scope.address)}`;
       case "snoozed":
         return sql`m.id IN (SELECT message_id FROM message_snoozes)`;
+      case "replyLater":
+        return sql`m.id IN (SELECT target FROM (${replyLaterTargets}))`;
     }
   };
 
   const localFilter = (scope: MessageListScope) =>
-    scope._tag === "mailbox" || scope._tag === "snoozed" ? scopeFilter(scope) : inboxFilter;
+    scope._tag === "mailbox" || scope._tag === "snoozed" || scope._tag === "replyLater"
+      ? scopeFilter(scope)
+      : inboxFilter;
 
   const screenedFilter = sql`(m.sender = '' OR m.mailbox_id NOT IN (SELECT id FROM mailboxes WHERE role = 'inbox')
     OR EXISTS (SELECT 1 FROM senders s WHERE s.address = m.sender AND s.decision = 'allowed'))`;
@@ -497,9 +514,15 @@ const make = Effect.gen(function* () {
   };
 
   const listMessages = (scope: MessageListScope, limit: number, options: ListOptions = {}) =>
-    sql<MessageRow>`
-      SELECT m.* FROM messages m WHERE ${visibleFilter(scope, options)} ORDER BY m.date DESC, m.uid DESC LIMIT ${limit}
-    `.pipe(
+    (scope._tag === "replyLater"
+      ? sql<MessageRow>`
+          SELECT m.* FROM (${replyLaterTargets}) rl JOIN messages m ON m.id = rl.target
+          WHERE ${visibleFilter(scope, options)} ORDER BY rl.added_at, rl.entry_id LIMIT ${limit}
+        `
+      : sql<MessageRow>`
+          SELECT m.* FROM messages m WHERE ${visibleFilter(scope, options)} ORDER BY m.date DESC, m.uid DESC LIMIT ${limit}
+        `
+    ).pipe(
       Effect.map((rows) => rows.map(toMessage)),
       orDie,
     );

@@ -10,6 +10,7 @@ import {
   Forward,
   Mail,
   MailOpen,
+  MessageSquareReply,
   Paperclip,
   Reply,
   ReplyAll,
@@ -83,6 +84,17 @@ export function Toolbar(props: { readonly actions: MessageActions; readonly onAs
         onClick={actions.toggleMute}
       >
         {actions.muted ? <Bell className="size-4 text-accent" /> : <BellOff className="size-4" />}
+      </IconButton>
+      <IconButton
+        aria-label={actions.inReplyLater ? "Remove from Reply later (l)" : "Add to Reply later (l)"}
+        title={actions.inReplyLater ? "Remove from Reply later (l)" : "Add to Reply later (l)"}
+        aria-pressed={actions.inReplyLater}
+        disabled={current === null}
+        onClick={actions.toggleReplyLater}
+      >
+        <MessageSquareReply
+          className={`size-4 ${actions.inReplyLater ? "fill-accent-soft text-accent" : ""}`}
+        />
       </IconButton>
       {speechSupported ? (
         <IconButton

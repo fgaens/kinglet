@@ -134,6 +134,9 @@ describe("mail MCP tools", () => {
             "screen_sender",
             "list_senders",
             "set_sender_destination",
+            "list_reply_later",
+            "add_to_reply_later",
+            "remove_from_reply_later",
             "ask_user",
           ]),
         );
@@ -276,6 +279,50 @@ describe("mail MCP tools", () => {
         expect(denied.data).toEqual({ address: "sales@example.org", decision: "denied" });
         const screenedOut = yield* client["screener.senders"]({ decision: "denied" });
         expect(screenedOut.map((sender) => sender.address)).toEqual(["sales@example.org"]);
+      }),
+    ),
+  );
+
+  it.live("adds to and removes from Reply later only after approval", () =>
+    withMcp(({ client, start }) =>
+      Effect.gen(function* () {
+        const { threadId, endpoint } = yield* start("approval-required");
+        const mcp = yield* connect(endpoint);
+        const id = yield* messageIdOf(mcp, "Lunch on Thursday?");
+
+        const declining = yield* Effect.forkChild(
+          call(mcp, "add_to_reply_later", { messageId: id }),
+        );
+        const first = yield* pendingApproval(client, threadId);
+        expect(first._tag === "Approval" && first.toolName).toBe("add_to_reply_later");
+        expect(first._tag === "Approval" && first.detail).toContain("Lunch on Thursday?");
+        yield* client["threads.respond"]({ threadId, approvalId: first.id, decision: "decline" });
+        const declined = yield* Fiber.join(declining);
+        expect(declined.isError).toBe(true);
+        expect(declined.text).toContain("declined");
+        expect(yield* client["replyLater.list"]()).toEqual([]);
+
+        const adding = yield* Effect.forkChild(call(mcp, "add_to_reply_later", { messageId: id }));
+        const second = yield* pendingApproval(client, threadId);
+        yield* client["threads.respond"]({ threadId, approvalId: second.id, decision: "approve" });
+        yield* Fiber.join(adding);
+        const [entry] = yield* client["replyLater.list"]();
+        expect(entry?.subject).toBe("Lunch on Thursday?");
+
+        const listed = yield* call(mcp, "list_reply_later");
+        expect(listed.isError).toBe(false);
+        expect(listed.data["entries"]).toMatchObject([
+          { id: entry!.id, subject: "Lunch on Thursday?", messageId: id, draft: null },
+        ]);
+
+        const removing = yield* Effect.forkChild(
+          call(mcp, "remove_from_reply_later", { id: entry!.id }),
+        );
+        const third = yield* pendingApproval(client, threadId);
+        expect(third._tag === "Approval" && third.toolName).toBe("remove_from_reply_later");
+        yield* client["threads.respond"]({ threadId, approvalId: third.id, decision: "approve" });
+        expect((yield* Fiber.join(removing)).data).toEqual({ removed: true });
+        expect(yield* client["replyLater.list"]()).toEqual([]);
       }),
     ),
   );

@@ -21,12 +21,13 @@ export const scopeKey = (scope: MessageListScope) => {
       return `messages:sender:${scope.address}`;
     case "allInboxes":
     case "snoozed":
+    case "replyLater":
       return `messages:${scope._tag}`;
   }
 };
 
 export const scopeKeys = (scope: MessageListScope) =>
-  scope._tag === "mailbox" || scope._tag === "snoozed"
+  scope._tag === "mailbox" || scope._tag === "snoozed" || scope._tag === "replyLater"
     ? [scopeKey(scope)]
     : [scopeKey(scope), senderViewsKey];
 
@@ -74,6 +75,8 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
         ...event.mailboxIds.map((id) => `messages:${id}`),
         "messages:allInboxes",
         "messages:snoozed",
+        "messages:replyLater",
+        "replyLater",
         senderViewsKey,
         "snoozes",
         "muted",
@@ -86,9 +89,19 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
     case "FollowUpsChanged":
       return ["followUps"];
     case "ScreenerChanged":
-      return ["screener", "senders", "mailboxes", "messages:allInboxes", senderViewsKey];
+      return [
+        "screener",
+        "senders",
+        "mailboxes",
+        "messages:allInboxes",
+        senderViewsKey,
+        "replyLater",
+        "messages:replyLater",
+      ];
     case "SendersChanged":
       return ["screener", "senders", "messages:allInboxes", senderViewsKey];
+    case "ReplyLaterChanged":
+      return ["replyLater", "messages:replyLater"];
   }
 };
 

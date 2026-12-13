@@ -7,9 +7,11 @@ import {
   type TriageCategory,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
-import { Sparkles } from "lucide-react";
+import { MessageSquareReply, Sparkles } from "lucide-react";
 import { useState } from "react";
+import type { ReplyLaterActions } from "../../hooks/useReplyLater.ts";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
+import { replyCandidates } from "../../state/replyLater.ts";
 import { noticeAtom, runTriageAtom, triageFilterAtom } from "../../state/mail.ts";
 
 const tones: Record<TriageCategory, string> = {
@@ -41,6 +43,7 @@ const chipClass = (active: boolean) =>
 export function TriageBar(props: {
   readonly messages: ReadonlyArray<MessageSummary>;
   readonly triage: ReadonlyMap<string, MessageTriage>;
+  readonly replyLater: Pick<ReplyLaterActions, "inPile" | "addMessages">;
 }) {
   const [filter, setFilter] = useAtom(triageFilterAtom);
   const run = useAtomSet(runTriageAtom, { mode: "promiseExit" });
@@ -54,6 +57,7 @@ export function TriageBar(props: {
     if (category !== undefined) counts.set(category, (counts.get(category) ?? 0) + 1);
   }
   const untriaged = props.messages.filter((message) => !props.triage.has(message.id)).length;
+  const candidates = replyCandidates(props.messages, props.triage, props.replyLater.inPile);
 
   const triage = async () => {
     if (provider === null) return;
@@ -114,6 +118,17 @@ export function TriageBar(props: {
           ))}
         </>
       )}
+      {filter === "reply" && candidates.length > 0 ? (
+        <button
+          type="button"
+          className={`${chipClass(false)} ml-auto`}
+          onClick={() => void props.replyLater.addMessages(candidates)}
+        >
+          <MessageSquareReply className="size-3 text-accent" />
+          Add all to Reply later
+          <span className="tabular-nums opacity-70">{candidates.length}</span>
+        </button>
+      ) : null}
     </div>
   );
 }

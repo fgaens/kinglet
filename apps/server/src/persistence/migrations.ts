@@ -232,4 +232,32 @@ export const migrations = {
     yield* sql`CREATE INDEX senders_decision ON senders (decision)`;
     yield* sql`CREATE INDEX senders_destination ON senders (destination)`;
   }),
+  "0013_reply_later": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE reply_later (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        subject TEXT NOT NULL,
+        from_name TEXT NOT NULL,
+        from_address TEXT NOT NULL,
+        added_at TEXT NOT NULL,
+        draft_status TEXT,
+        draft_text TEXT,
+        draft_error TEXT,
+        draft_provider TEXT,
+        draft_for TEXT,
+        draft_updated_at TEXT
+      )
+    `;
+    yield* sql`CREATE INDEX reply_later_account ON reply_later (account_id)`;
+    yield* sql`
+      CREATE TABLE reply_later_message_ids (
+        entry_id TEXT NOT NULL REFERENCES reply_later(id) ON DELETE CASCADE,
+        message_id_header TEXT NOT NULL,
+        PRIMARY KEY (entry_id, message_id_header)
+      )
+    `;
+    yield* sql`CREATE INDEX reply_later_message_ids_header ON reply_later_message_ids (message_id_header)`;
+  }),
 };

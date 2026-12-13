@@ -16,6 +16,7 @@ import { MailEvents } from "./MailEvents.ts";
 import type { MailProviderError } from "./MailProvider.ts";
 import { MailStore, type StoredMessage } from "./MailStore.ts";
 import { MailSync } from "./MailSync.ts";
+import { ReplyLaterStore, conversationHeaders } from "./ReplyLaterStore.ts";
 import { SenderStore } from "./SenderStore.ts";
 
 const composeError = (
@@ -32,6 +33,7 @@ const make = Effect.gen(function* () {
   const sync = yield* MailSync;
   const events = yield* MailEvents;
   const senders = yield* SenderStore;
+  const replyLater = yield* ReplyLaterStore;
 
   const validate = (draft: Draft) => {
     const recipients = [...draft.to, ...draft.cc, ...draft.bcc];
@@ -135,7 +137,14 @@ const make = Effect.gen(function* () {
     if (!findPreset(account.value.preset).storesSentCopy) {
       yield* storeSentCopy(draft.accountId, mime.raw);
     }
-    if (Option.isSome(original)) yield* markAnswered(original.value.message);
+    if (Option.isSome(original)) {
+      yield* markAnswered(original.value.message);
+      const removed = yield* replyLater.removeForReply(
+        draft.accountId,
+        conversationHeaders(original.value.message, original.value.references),
+      );
+      if (removed > 0) yield* events.publish({ _tag: "ReplyLaterChanged" });
+    }
     if (draft.followUpDays !== undefined) {
       const sentAt = new Date();
       yield* store.insertFollowUp({

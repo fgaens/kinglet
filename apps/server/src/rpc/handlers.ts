@@ -4,6 +4,7 @@ import { AgentUsage } from "../agents/AgentUsage.ts";
 import { AgentEvents } from "../agents/AgentEvents.ts";
 import { AgentThreads } from "../agents/AgentThreads.ts";
 import { MailTriage } from "../agents/MailTriage.ts";
+import { ReplyDrafts } from "../agents/ReplyDrafts.ts";
 import { SenderSuggestions } from "../agents/SenderSuggestions.ts";
 import { ServerConfig } from "../config/ServerConfig.ts";
 import { MailAccounts } from "../mail/MailAccounts.ts";
@@ -17,6 +18,7 @@ import { MailScreener } from "../mail/MailScreener.ts";
 import { MailSnooze } from "../mail/MailSnooze.ts";
 import { MailStore, sortMailboxes } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
+import { ReplyLater } from "../mail/ReplyLater.ts";
 import { Notifier } from "../notifications/Notifier.ts";
 import { OAuthClients } from "../oauth/OAuthClients.ts";
 import { OAuthLogins } from "../oauth/OAuthLogins.ts";
@@ -45,6 +47,8 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const screener = yield* MailScreener;
     const suggestions = yield* SenderSuggestions;
     const destinations = yield* MailDestinations;
+    const replyLater = yield* ReplyLater;
+    const drafts = yield* ReplyDrafts;
 
     return KingletRpcs.of({
       "server.getInfo": () =>
@@ -93,7 +97,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
               ? yield* store
                   .getMailbox(scope.mailboxId)
                   .pipe(Effect.map((m) => (m._tag === "Some" ? m.value.total : 0)))
-              : scope._tag !== "snoozed"
+              : scope._tag !== "snoozed" && scope._tag !== "replyLater"
                 ? (yield* store.listMailboxes())
                     .filter((mailbox) => mailbox.role === "inbox")
                     .reduce((sum, mailbox) => sum + mailbox.total, 0)
@@ -115,6 +119,12 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "snooze.list": () => snoozes.list,
       "followUps.list": () => followUps.list,
       "followUps.dismiss": ({ id }) => followUps.dismiss(id),
+      "replyLater.list": () => replyLater.list,
+      "replyLater.add": ({ messageIds }) => replyLater.add(messageIds),
+      "replyLater.remove": ({ ids }) => replyLater.remove(ids),
+      "replyLater.draft": ({ id, provider }) => drafts.draft(id, provider),
+      "replyLater.draftAll": ({ provider }) => drafts.draftAll(provider),
+      "replyLater.discardDraft": ({ id }) => drafts.discard(id),
       "conversations.mute": ({ messageId }) => mutes.mute(messageId),
       "conversations.unmute": ({ id }) => mutes.unmute(id),
       "conversations.muted": () => mutes.list,
