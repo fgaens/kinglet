@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent } from "react";
+import { openSettings } from "../lib/settingsRoute.ts";
 import { composeAtom } from "../state/mail.ts";
 import type { MessageActions } from "./useMessageActions.ts";
 
@@ -43,6 +44,8 @@ export const shortcutFor = (
       return actions.ask;
     case "v":
       return actions.toggleReadAloud;
+    case ",":
+      return () => openSettings();
     default:
       return null;
   }

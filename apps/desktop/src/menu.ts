@@ -1,13 +1,18 @@
 import { Menu, shell, type MenuItemConstructorOptions } from "electron";
 import { issuesUrl, repositoryUrl } from "./links.ts";
 
-export const buildMenu = (input: { readonly onCheckForUpdates: () => void }) => {
+export const buildMenu = (input: {
+  readonly onCheckForUpdates: () => void;
+  readonly onOpenSettings: () => void;
+}) => {
   const template: Array<MenuItemConstructorOptions> = [
     {
       label: "Kinglet",
       submenu: [
         { role: "about" },
         { label: "Check for Updates…", click: input.onCheckForUpdates },
+        { type: "separator" },
+        { label: "Settings…", accelerator: "CmdOrCtrl+,", click: input.onOpenSettings },
         { type: "separator" },
         { role: "services" },
         { type: "separator" },
