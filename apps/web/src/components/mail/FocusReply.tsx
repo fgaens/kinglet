@@ -47,6 +47,7 @@ import {
   type ComposeState,
 } from "../../state/mail.ts";
 import {
+  cancelDraftsAtom,
   discardDraftAtom,
   draftAllRepliesAtom,
   draftReplyAtom,
@@ -480,7 +481,11 @@ export function FocusReply() {
   const state = stored === null || !replyLater.loaded ? stored : settle(stored, available);
 
   const popup = useRef<HTMLDivElement>(null);
-  const exit = () => setState(null);
+  const cancelDrafts = useAtomSet(cancelDraftsAtom, { mode: "promiseExit" });
+  const exit = () => {
+    setState(null);
+    void cancelDrafts({ payload: undefined, reactivityKeys: replyLaterKeys });
+  };
   const id = state === null ? null : currentId(state);
   const entry = id === null ? undefined : waiting.find((candidate) => candidate.id === id);
 

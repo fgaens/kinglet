@@ -6,8 +6,9 @@ import type {
   MessageListScope,
   ReplyLaterEntry,
 } from "@kinglet/contracts";
-import { Effect, Exit, Fiber, Stream, type Scope } from "effect";
+import { Effect, Exit, Fiber, Queue, Stream, type Scope } from "effect";
 import { describe, expect } from "vitest";
+import type { RuntimeEvent } from "../src/agents/AgentProvider.ts";
 import { cleanDraft, replyDraftPrompt } from "../src/agents/replyDraftPrompt.ts";
 import { FakeAgent, reply, type Script } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
@@ -392,6 +393,57 @@ describe("Reply Later drafts", () => {
           expect(fake.seenFlagsSet).toEqual([]);
           expect(fake.folders.get("INBOX")!.messages[0]!.header.flags.seen).toBe(false);
           expect((yield* pile)[0]?.unread).toBe(true);
+        }),
+      [agent],
+    );
+  });
+
+  it.live("skips queued drafts that were cancelled or removed before they started", () => {
+    const release = Effect.runSync(Queue.unbounded<void>());
+    const agent = new FakeAgent("claude", (_input, turn) =>
+      Stream.fromEffect(Queue.take(release)).pipe(
+        Stream.flatMap(() =>
+          Stream.fromIterable<RuntimeEvent>([
+            { _tag: "SessionStarted", sessionId: "s" },
+            { _tag: "MessageCompleted", messageId: `m${turn}`, text: `Draft ${turn}` },
+            { _tag: "TurnCompleted", usage: null },
+          ]),
+        ),
+      ),
+    );
+    return withPile(
+      (fake) => {
+        lunch(fake);
+        fake.deliver("INBOX", "Contract review", { messageId: "<contract@example.com>" });
+      },
+      ({ client, idOf, pile }) =>
+        Effect.gen(function* () {
+          const ids = yield* Effect.forEach(
+            ["Lunch on Friday?", "Quarterly report", "Contract review"],
+            idOf,
+          );
+          const added = yield* client["replyLater.add"]({ messageIds: ids });
+          const [lunchEntry, reportEntry] = added.ids;
+          yield* client["replyLater.draft"]({ id: lunchEntry!, provider: "claude" });
+          yield* eventually(Effect.sync(() => (agent.turns.length === 1 ? true : undefined)));
+          expect(yield* client["replyLater.draftAll"]({ provider: "claude" })).toEqual({
+            queued: 2,
+          });
+          yield* client["replyLater.remove"]({ ids: [reportEntry!] });
+          yield* client["replyLater.cancelDrafts"]();
+          const statuses = (yield* pile).map((entry) => [entry.subject, entry.draft?.status]);
+          expect(statuses).toEqual([
+            ["Lunch on Friday?", "pending"],
+            ["Contract review", undefined],
+          ]);
+          yield* Queue.offer(release, undefined);
+          expect((yield* draftOf(pile, "Lunch on Friday?", "ready")).text).toBe("Draft 1");
+          yield* Queue.offerAll(release, [undefined, undefined]);
+          yield* Effect.sleep("200 millis");
+          expect(agent.turns).toHaveLength(1);
+          expect(
+            (yield* pile).find((entry) => entry.subject === "Contract review")?.draft,
+          ).toBeNull();
         }),
       [agent],
     );

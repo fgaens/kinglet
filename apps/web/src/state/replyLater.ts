@@ -20,6 +20,7 @@ export const removeFromReplyLaterAtom = KingletClient.mutation("replyLater.remov
 export const draftReplyAtom = KingletClient.mutation("replyLater.draft");
 export const draftAllRepliesAtom = KingletClient.mutation("replyLater.draftAll");
 export const discardDraftAtom = KingletClient.mutation("replyLater.discardDraft");
+export const cancelDraftsAtom = KingletClient.mutation("replyLater.cancelDrafts");
 
 export const focusReplyAtom = Atom.make<FocusState | null>(null).pipe(Atom.keepAlive);
 

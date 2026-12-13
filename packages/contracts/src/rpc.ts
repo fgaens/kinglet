@@ -152,6 +152,7 @@ export class KingletRpcs extends RpcGroup.make(
     error: ReplyLaterError,
   }),
   Rpc.make("replyLater.discardDraft", { payload: { id: ReplyLaterId }, error: ReplyLaterError }),
+  Rpc.make("replyLater.cancelDrafts"),
   Rpc.make("followUps.dismiss", { payload: { id: FollowUpId }, error: FollowUpError }),
   Rpc.make("mail.send", { payload: { draft: Draft }, success: SendResult, error: ComposeError }),
   Rpc.make("mail.events", { success: MailEvent, stream: true }),

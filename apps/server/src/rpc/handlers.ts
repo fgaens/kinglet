@@ -125,6 +125,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "replyLater.draft": ({ id, provider }) => drafts.draft(id, provider),
       "replyLater.draftAll": ({ provider }) => drafts.draftAll(provider),
       "replyLater.discardDraft": ({ id }) => drafts.discard(id),
+      "replyLater.cancelDrafts": () => drafts.cancelQueued(),
       "conversations.mute": ({ messageId }) => mutes.mute(messageId),
       "conversations.unmute": ({ id }) => mutes.unmute(id),
       "conversations.muted": () => mutes.list,

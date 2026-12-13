@@ -325,11 +325,16 @@ const make = Effect.gen(function* () {
       return true;
     }).pipe(orDie);
 
-  const clearPendingDrafts = sql`
-    UPDATE reply_later SET draft_status = NULL, draft_text = NULL, draft_error = NULL,
-      draft_provider = NULL, draft_for = NULL, draft_updated_at = NULL
-    WHERE draft_status = 'pending'
-  `.pipe(Effect.asVoid, orDie);
+  const clearPendingDrafts = (except: ReplyLaterId | null) =>
+    sql<{ readonly id: ReplyLaterId }>`
+      UPDATE reply_later SET draft_status = NULL, draft_text = NULL, draft_error = NULL,
+        draft_provider = NULL, draft_for = NULL, draft_updated_at = NULL
+      WHERE draft_status = 'pending' AND id IS NOT ${except}
+      RETURNING id
+    `.pipe(
+      Effect.map((cleared) => cleared.length),
+      orDie,
+    );
 
   return {
     rows,

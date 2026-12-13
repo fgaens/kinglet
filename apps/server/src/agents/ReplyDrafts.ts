@@ -5,7 +5,7 @@ import {
   type IsoDateTime,
   type ReplyLaterId,
 } from "@kinglet/contracts";
-import { Context, Effect, Layer, Option, Queue } from "effect";
+import { Context, Effect, Layer, Option, Queue, Ref } from "effect";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailStore } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
@@ -29,8 +29,9 @@ const make = Effect.gen(function* () {
   const events = yield* MailEvents;
   const turns = yield* OneShotTurns;
   const queue = yield* Queue.unbounded<ReplyLaterId>();
+  const running = yield* Ref.make<ReplyLaterId | null>(null);
 
-  yield* entries.clearPendingDrafts;
+  yield* entries.clearPendingDrafts(null);
 
   const generate = (id: ReplyLaterId) =>
     Effect.gen(function* () {
@@ -112,7 +113,13 @@ const make = Effect.gen(function* () {
       Effect.withSpan("ReplyDrafts.generate"),
     );
 
-  yield* Effect.forever(Queue.take(queue).pipe(Effect.flatMap(generate))).pipe(Effect.forkScoped);
+  const work = (id: ReplyLaterId) =>
+    Ref.set(running, id).pipe(
+      Effect.andThen(generate(id)),
+      Effect.ensuring(Ref.set(running, null)),
+    );
+
+  yield* Effect.forever(Queue.take(queue).pipe(Effect.flatMap(work))).pipe(Effect.forkScoped);
 
   const unavailable = (error: { readonly message: string }) =>
     new ReplyLaterError({ reason: "unavailable", message: error.message });
@@ -165,7 +172,12 @@ const make = Effect.gen(function* () {
     yield* events.publish({ _tag: "ReplyLaterChanged" });
   });
 
-  return { draft, draftAll, discard };
+  const cancelQueued = Effect.fn("ReplyDrafts.cancelQueued")(function* () {
+    const cleared = yield* entries.clearPendingDrafts(yield* Ref.get(running));
+    if (cleared > 0) yield* replyLater.changed;
+  });
+
+  return { draft, draftAll, discard, cancelQueued };
 });
 
 export class ReplyDrafts extends Context.Service<ReplyDrafts, Effect.Success<typeof make>>()(
