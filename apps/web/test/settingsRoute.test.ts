@@ -13,12 +13,13 @@ afterEach(() => {
 describe("parseSettingsHash", () => {
   it("reads the section from the hash", () => {
     expect(parseSettingsHash("#/settings/about")).toBe("about");
+    expect(parseSettingsHash("#/settings/accounts")).toBe("accounts");
   });
 
   it("falls back to the first section", () => {
-    expect(parseSettingsHash("#/settings")).toBe("about");
-    expect(parseSettingsHash("#/settings/")).toBe("about");
-    expect(parseSettingsHash("#/settings/unknown")).toBe("about");
+    expect(parseSettingsHash("#/settings")).toBe("accounts");
+    expect(parseSettingsHash("#/settings/")).toBe("accounts");
+    expect(parseSettingsHash("#/settings/unknown")).toBe("accounts");
   });
 
   it("ignores other hashes", () => {
@@ -32,7 +33,9 @@ describe("parseSettingsHash", () => {
 describe("open and close", () => {
   it("opens settings by setting the hash", () => {
     openSettings();
-    expect(window.location.hash).toBe(settingsHash("about"));
+    expect(window.location.hash).toBe(settingsHash("accounts"));
+    openSettings("about");
+    expect(window.location.hash).toBe("#/settings/about");
   });
 
   it("closes by clearing the hash and notifying listeners", () => {

@@ -14,7 +14,7 @@ import { oauthProvidersAtom, setGoogleClientAtom } from "../../state/mail.ts";
 import { Button } from "../ui/Button.tsx";
 import { Field, Input } from "../ui/Field.tsx";
 
-function GuideLink(props: { readonly label: string }) {
+export function GuideLink(props: { readonly label: string }) {
   return (
     <a
       href={oauthGuideUrl}
@@ -27,8 +27,12 @@ function GuideLink(props: { readonly label: string }) {
   );
 }
 
-function GoogleClientForm(props: { readonly onSaved: () => void }) {
-  const [clientId, setClientId] = useState("");
+export function GoogleClientForm(props: {
+  readonly initialClientId?: string;
+  readonly onSaved: () => void;
+  readonly onCancel?: () => void;
+}) {
+  const [clientId, setClientId] = useState(props.initialClientId ?? "");
   const [clientSecret, setClientSecret] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -76,7 +80,12 @@ function GoogleClientForm(props: { readonly onSaved: () => void }) {
           {error}
         </p>
       )}
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        {props.onCancel === undefined ? null : (
+          <Button variant="ghost" onClick={props.onCancel}>
+            Cancel
+          </Button>
+        )}
         <Button type="submit" disabled={busy}>
           {busy ? "Saving…" : "Save client"}
         </Button>

@@ -51,6 +51,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "accounts.syncNow": ({ accountId }) => accounts.syncNow(accountId),
       "oauth.providers": () => oauthClients.status,
       "oauth.setGoogleClient": (input) => oauthClients.setGoogleClient(input),
+      "oauth.clearGoogleClient": () => oauthClients.clearGoogleClient,
       "oauth.start": (input) => oauthLogins.start(input),
       "oauth.finish": ({ loginId }) => oauthLogins.finish(loginId),
       "oauth.cancel": ({ loginId }) => oauthLogins.cancel(loginId),

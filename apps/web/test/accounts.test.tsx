@@ -1,0 +1,324 @@
+import type {
+  Account,
+  AccountId,
+  IsoDateTime,
+  Mailbox,
+  MailboxId,
+  MessageId,
+  MessageSummary,
+  OAuthProviderStatus,
+} from "@kinglet/contracts";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AccountsList, SignInClientRow } from "../src/components/settings/AccountsSection.tsx";
+import { ConfirmDialog } from "../src/components/ui/ConfirmDialog.tsx";
+import {
+  authLabel,
+  clientSourceText,
+  providerLabel,
+  selectionAfterRemoval,
+  syncStatusView,
+} from "../src/lib/accounts.ts";
+import { formatFullDate } from "../src/lib/format.ts";
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const endpoint = { host: "mail.example.com", port: 993, security: "tls" as const };
+
+const account = (overrides: Partial<Account>): Account => ({
+  id: "acc-1" as AccountId,
+  provider: "imap",
+  preset: "icloud",
+  email: "jane@example.com",
+  displayName: "Jane Doe",
+  config: { imap: endpoint, smtp: endpoint, username: "jane@example.com" },
+  auth: { _tag: "password" },
+  syncStatus: { _tag: "idle", lastSyncedAt: null },
+  createdAt: "2026-12-01T09:00:00.000Z" as IsoDateTime,
+  ...overrides,
+});
+
+const icloud = account({
+  syncStatus: { _tag: "idle", lastSyncedAt: "2026-12-13T09:30:00.000Z" as IsoDateTime },
+});
+const gmail = account({
+  id: "acc-2" as AccountId,
+  preset: "gmail",
+  email: "jane.doe@example.com",
+  auth: { _tag: "oauth", provider: "google" },
+  syncStatus: {
+    _tag: "error",
+    message: "Login failed",
+    at: "2026-12-13T09:00:00.000Z" as IsoDateTime,
+  },
+});
+
+const status = (overrides: Partial<OAuthProviderStatus>): OAuthProviderStatus => ({
+  provider: "google",
+  configured: false,
+  source: "none",
+  clientId: null,
+  editable: true,
+  missing: "Google sign-in needs your own Google Cloud OAuth client (Desktop app).",
+  ...overrides,
+});
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+const render = (element: ReactNode) => act(() => root.render(element));
+
+const button = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (element) => element.getAttribute("aria-label") === label || element.textContent === label,
+  );
+
+describe("account labels", () => {
+  it("names the provider and how the account signs in", () => {
+    expect(`${providerLabel(icloud)} · ${authLabel(icloud)}`).toBe("iCloud Mail · Password");
+    expect(`${providerLabel(gmail)} · ${authLabel(gmail)}`).toBe("Gmail · Google sign-in");
+    expect(authLabel(account({ auth: { _tag: "oauth", provider: "microsoft" } }))).toBe(
+      "Microsoft sign-in",
+    );
+  });
+
+  it("describes the sync status", () => {
+    expect(syncStatusView({ _tag: "idle", lastSyncedAt: null })).toEqual({
+      text: "Not synced yet",
+      tone: "muted",
+    });
+    expect(syncStatusView(icloud.syncStatus).text).toBe(
+      `Last synced ${formatFullDate("2026-12-13T09:30:00.000Z")}`,
+    );
+    expect(syncStatusView({ _tag: "syncing" }).text).toBe("Syncing…");
+    expect(syncStatusView(gmail.syncStatus)).toEqual({ text: "Login failed", tone: "error" });
+  });
+
+  it("explains where a sign-in client comes from", () => {
+    expect(clientSourceText(status({ source: "env", configured: true }))).toBe(
+      "Set by KINGLET_GOOGLE_CLIENT_ID and KINGLET_GOOGLE_CLIENT_SECRET. Change them in the server's environment.",
+    );
+    expect(clientSourceText(status({ provider: "microsoft", source: "env" }))).toContain(
+      "KINGLET_MICROSOFT_CLIENT_ID",
+    );
+    expect(clientSourceText(status({ provider: "microsoft", source: "builtin" }))).toBe(
+      "Built into Kinglet.",
+    );
+    expect(clientSourceText(status({ source: "settings" }))).toBe("Saved in Kinglet.");
+    expect(clientSourceText(status({}))).toContain("Google Cloud OAuth client");
+  });
+});
+
+describe("selectionAfterRemoval", () => {
+  const mailbox = (id: string, accountId: string): Mailbox => ({
+    id: id as MailboxId,
+    accountId: accountId as AccountId,
+    path: "INBOX",
+    name: "Inbox",
+    role: "inbox",
+    unread: 0,
+    total: 0,
+  });
+  const mailboxes = [mailbox("box-1", "acc-1"), mailbox("box-2", "acc-2")];
+  const message = (accountId: string) =>
+    ({ id: "msg-1" as MessageId, accountId: accountId as AccountId }) as MessageSummary;
+
+  it("switches to all inboxes when the open folder belongs to the account", () => {
+    expect(
+      selectionAfterRemoval({
+        accountId: "acc-1" as AccountId,
+        scope: { _tag: "mailbox", mailboxId: "box-1" as MailboxId },
+        mailboxes,
+        selectedMessage: undefined,
+      }),
+    ).toEqual({ scope: { _tag: "allInboxes" }, clearMessage: true });
+  });
+
+  it("clears a selected message of the account in another view", () => {
+    const scope = { _tag: "allInboxes" } as const;
+    const result = selectionAfterRemoval({
+      accountId: "acc-1" as AccountId,
+      scope,
+      mailboxes,
+      selectedMessage: message("acc-1"),
+    });
+    expect(result.scope).toBe(scope);
+    expect(result.clearMessage).toBe(true);
+  });
+
+  it("keeps a selection from another account", () => {
+    const scope = { _tag: "mailbox", mailboxId: "box-2" as MailboxId } as const;
+    expect(
+      selectionAfterRemoval({
+        accountId: "acc-1" as AccountId,
+        scope,
+        mailboxes,
+        selectedMessage: message("acc-2"),
+      }),
+    ).toEqual({ scope, clearMessage: false });
+  });
+});
+
+describe("AccountsList", () => {
+  it("lists accounts with provider, sign-in and sync status", () => {
+    render(<AccountsList accounts={[icloud, gmail]} onSyncNow={vi.fn()} onRemove={vi.fn()} />);
+    const rows = [...container.querySelectorAll("li")];
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
+      "jane@example.com",
+      "jane.doe@example.com",
+    ]);
+    expect(rows[0]?.textContent).toContain("Jane Doe");
+    expect(rows[0]?.textContent).toContain("iCloud Mail · Password");
+    expect(rows[0]?.textContent).toContain("Last synced");
+    expect(rows[1]?.textContent).toContain("Gmail · Google sign-in");
+    expect(rows[1]?.querySelector('[role="alert"]')?.textContent).toBe("Login failed");
+  });
+
+  it("syncs and removes the chosen account", () => {
+    const onSyncNow = vi.fn();
+    const onRemove = vi.fn();
+    render(<AccountsList accounts={[icloud, gmail]} onSyncNow={onSyncNow} onRemove={onRemove} />);
+    act(() => button("Sync jane.doe@example.com now")?.click());
+    act(() => button("Remove jane@example.com")?.click());
+    expect(onSyncNow).toHaveBeenCalledWith(gmail);
+    expect(onRemove).toHaveBeenCalledWith(icloud);
+  });
+
+  it("disables sync while syncing", () => {
+    render(
+      <AccountsList
+        accounts={[account({ syncStatus: { _tag: "syncing" } })]}
+        onSyncNow={vi.fn()}
+        onRemove={vi.fn()}
+      />,
+    );
+    expect(button("Sync jane@example.com now")?.disabled).toBe(true);
+  });
+
+  it("shows an empty state", () => {
+    render(<AccountsList accounts={[]} onSyncNow={vi.fn()} onRemove={vi.fn()} />);
+    expect(container.textContent).toBe("No accounts yet.");
+  });
+});
+
+describe("ConfirmDialog", () => {
+  const dialog = (onConfirm: () => Promise<string | null>, onOpenChange = vi.fn()) => (
+    <ConfirmDialog
+      open
+      onOpenChange={onOpenChange}
+      title="Remove jane@example.com?"
+      description="Mail on the server is not touched."
+      confirmLabel="Remove"
+      onConfirm={onConfirm}
+    />
+  );
+
+  it("does nothing on cancel", () => {
+    const onConfirm = vi.fn(() => Promise.resolve(null));
+    const onOpenChange = vi.fn();
+    render(dialog(onConfirm, onOpenChange));
+    act(() => button("Cancel")?.click());
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("closes after a successful confirm", async () => {
+    const onConfirm = vi.fn(() => Promise.resolve(null));
+    const onOpenChange = vi.fn();
+    render(dialog(onConfirm, onOpenChange));
+    await act(async () => button("Remove")?.click());
+    expect(onConfirm).toHaveBeenCalledOnce();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("stays open and shows the error when confirm fails", async () => {
+    const onOpenChange = vi.fn();
+    render(dialog(() => Promise.resolve("Account not found"), onOpenChange));
+    await act(async () => button("Remove")?.click());
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("Account not found");
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("SignInClientRow", () => {
+  it("lets the user change or clear a Google client saved in Kinglet", () => {
+    const onChange = vi.fn();
+    const onClear = vi.fn();
+    render(
+      <SignInClientRow
+        status={status({
+          configured: true,
+          source: "settings",
+          clientId: "test-client.apps.googleusercontent.com",
+          missing: null,
+        })}
+        onChange={onChange}
+        onClear={onClear}
+      />,
+    );
+    expect(container.textContent).toContain("Configured");
+    expect(container.textContent).toContain("test-client.apps.googleusercontent.com");
+    act(() => button("Change")?.click());
+    act(() => button("Clear")?.click());
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(onClear).toHaveBeenCalledOnce();
+  });
+
+  it("is read-only when the environment sets the Google client", () => {
+    render(
+      <SignInClientRow
+        status={status({
+          configured: true,
+          source: "env",
+          clientId: "env-client.apps.googleusercontent.com",
+          editable: false,
+          missing: null,
+        })}
+        onChange={vi.fn()}
+        onClear={vi.fn()}
+      />,
+    );
+    expect(button("Change")).toBeUndefined();
+    expect(button("Clear")).toBeUndefined();
+    expect(container.textContent).toContain("KINGLET_GOOGLE_CLIENT_ID");
+  });
+
+  it("offers setup and the guide when Google is not configured", () => {
+    const onChange = vi.fn();
+    render(<SignInClientRow status={status({})} onChange={onChange} />);
+    expect(container.textContent).toContain("Not configured");
+    expect(container.querySelector("a")?.textContent).toContain("Setup guide");
+    act(() => button("Set up")?.click());
+    expect(onChange).toHaveBeenCalledOnce();
+  });
+
+  it("shows a built-in Microsoft client as read-only", () => {
+    render(
+      <SignInClientRow
+        status={status({
+          provider: "microsoft",
+          configured: true,
+          source: "builtin",
+          clientId: "00000000-0000-0000-0000-000000000000",
+          editable: false,
+          missing: null,
+        })}
+      />,
+    );
+    expect(container.textContent).toContain("Microsoft");
+    expect(container.textContent).toContain("Built into Kinglet.");
+    expect(container.querySelectorAll("button")).toHaveLength(0);
+  });
+});

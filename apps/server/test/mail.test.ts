@@ -1,6 +1,7 @@
 import { it } from "@effect/vitest";
-import { Deferred, Effect } from "effect";
+import { Deferred, Effect, Option } from "effect";
 import { describe, expect } from "vitest";
+import { SecretStore } from "../src/secrets/SecretStore.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, subjects, withApp } from "./support/mailClient.ts";
 
@@ -206,6 +207,21 @@ describe("mail accounts", () => {
         expect(yield* client["mailboxes.list"]()).toEqual([]);
         const all = yield* client["messages.list"]({ scope: { _tag: "allInboxes" }, limit: 10 });
         expect(all.messages).toEqual([]);
+      }),
+    );
+  });
+
+  it.live("removing an account deletes its saved password", () => {
+    const fake = new FakeMailServer();
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        const secrets = yield* SecretStore;
+        const account = yield* client["accounts.addImap"](input);
+        expect(Option.isSome(yield* secrets.get(account.id))).toBe(true);
+        yield* client["accounts.remove"]({ accountId: account.id });
+        expect(Option.isNone(yield* secrets.get(account.id))).toBe(true);
+        const again = yield* client["accounts.remove"]({ accountId: account.id }).pipe(Effect.flip);
+        expect(again.reason).toBe("notFound");
       }),
     );
   });

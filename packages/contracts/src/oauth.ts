@@ -18,6 +18,7 @@ export const OAuthProviderStatus = Schema.Struct({
   provider: OAuthProvider,
   configured: Schema.Boolean,
   source: OAuthClientSource,
+  clientId: Schema.NullOr(Schema.String),
   editable: Schema.Boolean,
   missing: Schema.NullOr(Schema.String),
 });
