@@ -22,6 +22,7 @@ pnpm test:it      # integration tests against GreenMail (needs Docker)
 | -------------------- | --------------------------------------------------------------- |
 | `apps/server`        | Effect 4 server: SQLite, WebSocket RPC, mail and agent adapters |
 | `apps/web`           | React 19 + Vite + Tailwind 4 client                             |
+| `apps/desktop`       | Electron macOS app that bundles the server and web client       |
 | `packages/contracts` | Schema + RPC contracts shared by server and clients             |
 | `packages/markdown`  | Markdown to mail-safe HTML, shared by server and web            |
 | `openspec/`          | Specs and change proposals                                      |
@@ -82,6 +83,47 @@ Kinglet has a built-in Microsoft client id (`MICROSOFT_CLIENT_ID` in
 
 Work or school accounts may need an administrator to consent to these permissions and to allow IMAP
 and SMTP AUTH for the mailbox.
+
+## Mac app
+
+Install: download `Kinglet-<version>-universal.dmg` from
+[GitHub Releases](https://github.com/fgaens/kinglet/releases), open it and drag Kinglet to
+Applications. The app starts its own server on a free `127.0.0.1` port, keeps data in `~/.kinglet`
+(or `$KINGLET_HOME`) and updates itself from GitHub Releases. Agent CLIs (`claude`, `codex`) are
+found through your login shell's `PATH`.
+
+Build locally:
+
+```sh
+pnpm desktop:dev    # build and run the app from apps/desktop/dist
+pnpm desktop:dist   # universal .dmg + .zip in apps/desktop/release (unsigned without secrets)
+pnpm --filter @kinglet/desktop icon   # regenerate build/icon.icns from assets/icon.svg
+```
+
+Unsigned builds get a new ad-hoc signature on every build, so macOS asks once per build for access
+to the "Kinglet Safe Storage" keychain item; the window stays blank until you answer. Signed
+releases keep their identity and don't ask again after updates.
+
+Release:
+
+1. Bump `version` in `apps/desktop/package.json` and merge to `main`.
+2. Tag the merge commit `v<version>` and push the tag.
+3. `release.yml` builds on macOS, signs and notarizes when the secrets below exist, and uploads
+   the `.dmg`, `.zip` and `latest-mac.yml` to a draft release.
+4. Review the draft and publish it; installed apps pick it up on their next update check.
+
+Repository secrets (unsigned builds still work without them, but cannot auto-update):
+
+| Secret                        | Use                                                   |
+| ----------------------------- | ----------------------------------------------------- |
+| `CSC_LINK`                    | Developer ID Application certificate, base64 `.p12`   |
+| `CSC_KEY_PASSWORD`            | Password of that `.p12`                               |
+| `APPLE_API_KEY`               | App Store Connect API key, contents of the `.p8` file |
+| `APPLE_API_KEY_ID`            | Key ID of that API key                                |
+| `APPLE_API_ISSUER`            | Issuer ID of that API key                             |
+| `APPLE_ID`                    | Alternative to the API key: Apple ID                  |
+| `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for that Apple ID               |
+| `APPLE_TEAM_ID`               | Team ID for that Apple ID                             |
 
 ## License
 

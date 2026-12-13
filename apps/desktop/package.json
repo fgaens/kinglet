@@ -1,0 +1,23 @@
+{
+  "name": "@kinglet/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/app/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "start": "electron dist/app",
+    "dist": "node scripts/build.ts && node scripts/dist.ts",
+    "icon": "node scripts/icon.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@kinglet/web": "workspace:*",
+    "electron": "catalog:",
+    "electron-builder": "catalog:",
+    "electron-updater": "catalog:",
+    "esbuild": "catalog:",
+    "vitest": "catalog:"
+  }
+}

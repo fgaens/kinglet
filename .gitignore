@@ -7,3 +7,4 @@ dist/
 !.env.example
 .kinglet-dev/
 coverage/
+apps/desktop/release/
