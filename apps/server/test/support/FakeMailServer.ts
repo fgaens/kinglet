@@ -33,13 +33,19 @@ export interface FakeFolder {
 
 const noFlags: MessageFlags = { seen: false, flagged: false, answered: false, draft: false };
 
-export const rawMessage = (subject: string, body: string, from = "sender@example.com") =>
+export const rawMessage = (
+  subject: string,
+  body: string,
+  from = "sender@example.com",
+  references: ReadonlyArray<string> = [],
+) =>
   [
     `From: Sender <${from}>`,
     "To: jane@example.com",
     `Subject: ${subject}`,
     "Date: Tue, 01 Dec 2026 10:00:00 +0000",
     `Message-ID: <${subject.replace(/\W/g, "")}@example.com>`,
+    ...(references.length === 0 ? [] : [`References: ${references.join(" ")}`]),
     "Content-Type: text/plain; charset=utf-8",
     "",
     body,
@@ -80,6 +86,7 @@ export class FakeMailServer {
       readonly from?: { readonly name: string; readonly address: string };
       readonly to?: ReadonlyArray<{ readonly name: string; readonly address: string }>;
       readonly messageId?: string;
+      readonly references?: ReadonlyArray<string>;
     } = {},
   ) {
     const folder = this.folders.get(path);
@@ -88,7 +95,7 @@ export class FakeMailServer {
     const from = options.from ?? { name: "Sender", address: "sender@example.com" };
     folder.messages.push({
       uid,
-      source: rawMessage(subject, `Body of ${subject}`, from.address),
+      source: rawMessage(subject, `Body of ${subject}`, from.address, options.references),
       header: {
         uid,
         messageId: options.messageId ?? `<${uid}@example.com>`,

@@ -30,21 +30,25 @@ rewrites it. Updates run under a semaphore and publish the new settings on a Pub
 `messages.sender` holds the normalized (trimmed, lower-case) first `From` address, filled on insert
 and backfilled by the migration, with an index. `senders(address PK, name, decision, decided_at,
 source, suggestion_*)` is global across accounts. `source` records why a decision exists (`user`,
-`grandfathered`, `contacted`, `reply`, `self`). The next change can add a destination column to
+`grandfathered`, `contacted`, `reply`). The next change can add a destination column to
 the same table.
 
 ### When mail is screened
 
 The Screener only looks at inbox-role mailboxes. `screener_marks(mailbox_id, uid)` stores, per
 inbox, the highest UID present when screening started for it. Turning the Screener on clears the
-marks and grandfathers every sender in local mail and every recipient of local sent mail. On each
-pass (`MessagesChanged`, settings change), an inbox without a mark that has synced gets one at its
-current highest UID, so a newly added account's existing mail is grandfathered like it is not
-notified. Messages at or below the mark with an undecided sender are allowed (`grandfathered`).
-Above the mark, an undecided or pending sender becomes `allowed` when it is one of the user's
-addresses (`self`), appears in `To`/`Cc` of local sent mail or of mail sent from Kinglet
-(`contacted`), or the message replies to a message the user sent (`reply`, via `In-Reply-To` or
-`References`). Otherwise it becomes `pending`. User decisions are never overridden; writing to a
+marks and grandfathers every sender in local mail and every recipient of local sent mail that has no
+row yet, leaving pending and denied senders alone and never grandfathering the user's own addresses.
+On each pass (`MessagesChanged`, settings change), Sent folders that are not synced yet are marked
+synced, and an inbox without a mark that has synced gets one at its current highest UID, so a newly
+added account's existing mail is grandfathered like it is not notified. A UIDVALIDITY reset drops the
+inbox's mark to 0, since the new UIDs say nothing about what was there before. Messages at or below
+the mark from a sender without a row are allowed (`grandfathered`). Otherwise an undecided or pending
+sender becomes `allowed` when it appears in `To`/`Cc` of mail in a Sent folder or sent from Kinglet
+(`contacted`), or the message replies to a message in a Sent folder (`reply`, via `In-Reply-To` or
+`References`, looked up with one indexed `IN` on `message_id`). Mail claiming one of the user's own
+addresses only counts as written by the user when it sits in a Sent folder; in the inbox that sender
+is screened. Otherwise it becomes `pending`. User decisions are never overridden; writing to a
 denied sender keeps them denied. Sending from Kinglet records the recipients as contacted right
 away; turning the Screener on also syncs the Sent folders so later replies are recognised.
 

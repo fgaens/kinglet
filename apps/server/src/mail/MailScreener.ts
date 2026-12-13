@@ -38,8 +38,8 @@ export const decideAutomatically = (
     const decision: AutoDecision & { readonly current: UndecidedMessage["current"] } = own.has(
       message.sender,
     )
-      ? { ...base, decision: "allowed", source: "self" }
-      : message.belowMark
+      ? { ...base, decision: "pending", source: "screened" }
+      : message.belowMark && message.current === null
         ? { ...base, decision: "allowed", source: "grandfathered" }
         : contacted.has(message.sender)
           ? { ...base, decision: "allowed", source: "contacted" }
@@ -150,9 +150,20 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const syncSentFolders = Effect.gen(function* () {
+    for (const account of yield* store.listAccounts) {
+      const sent = yield* store.findMailboxByRole(account.id, "sent");
+      if (Option.isSome(sent) && !sent.value.synced) {
+        yield* store.markSynced(sent.value.id);
+        yield* sync.trigger(account.id);
+      }
+    }
+  });
+
   const pass = (current: ServerSettings) =>
     Effect.gen(function* () {
       if (!current.screener.enabled) return;
+      yield* syncSentFolders;
       yield* senders.markNewInboxes;
       const undecided = yield* senders.undecidedInboxMessages;
       const own = yield* senders.ownAddresses;
@@ -179,13 +190,7 @@ const make = Effect.gen(function* () {
   const enable = Effect.gen(function* () {
     yield* senders.clearMarks;
     yield* senders.grandfather(now());
-    for (const account of yield* store.listAccounts) {
-      const sent = yield* store.findMailboxByRole(account.id, "sent");
-      if (Option.isSome(sent) && !sent.value.synced) {
-        yield* store.markSynced(sent.value.id);
-        yield* sync.trigger(account.id);
-      }
-    }
+    yield* syncSentFolders;
   });
 
   const onSettingsChange = (previous: ServerSettings, next: ServerSettings) =>
@@ -245,7 +250,12 @@ const make = Effect.gen(function* () {
     const normalized = [
       ...new Set(addresses.map(normalizeSender).filter((address) => address !== "")),
     ];
-    if (normalized.length === 0) return;
+    if (normalized.length === 0) {
+      return yield* new ScreenerError({
+        reason: "invalidAddress",
+        message: "Give at least one sender address",
+      });
+    }
     yield* lock.withPermits(1)(
       Effect.gen(function* () {
         yield* senders.userDecide(normalized, decision, now());

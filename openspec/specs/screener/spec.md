@@ -1,7 +1,8 @@
 # screener Specification
 
 ## Purpose
-TBD - created by archiving change add-screener. Update Purpose after archive.
+Defines the Screener: how Kinglet holds back mail from first-time senders until the user allows or
+denies them, which senders skip it, and how the assistant can suggest decisions.
 
 ## Requirements
 
@@ -16,7 +17,9 @@ suggestion. A decision the user made SHALL only change when the user changes it.
 
 ### Requirement: Grandfathering
 When the Screener is turned on, every sender of local mail and every recipient of local sent mail
-SHALL be allowed. Mail already in an account's inbox when the account is added SHALL be allowed too.
+without a decision SHALL be allowed, except the user's own addresses. Turning it on SHALL NOT change
+pending or denied senders. Mail already in an account's inbox when the account is added SHALL be
+allowed too, and that account's sent mail SHALL be synced so its recipients count as written to.
 
 #### Scenario: Turning it on
 - **WHEN** the inbox holds mail from `jane@example.com` and the user turns the Screener on
@@ -26,10 +29,15 @@ SHALL be allowed. Mail already in an account's inbox when the account is added S
 - **WHEN** after that a first message from `sales@example.org` arrives
 - **THEN** `sales@example.org` is pending
 
+#### Scenario: Turning it off and on again
+- **WHEN** `sales@example.org` is pending and the user turns the Screener off and on again
+- **THEN** `sales@example.org` is still pending
+
 ### Requirement: Bypass rules
-Mail SHALL skip the Screener and its sender SHALL be allowed when the sender is one of the user's
-own addresses, when the user has written to the address, or when the message replies to a message
-the user sent. A denied sender SHALL stay denied.
+Mail SHALL skip the Screener and its sender SHALL be allowed when the user has written to the
+address or when the message replies to a message the user sent. Only mail in a Sent folder or sent
+from Kinglet SHALL count as written by the user. Mail claiming to be from one of the user's own
+addresses SHALL be screened like any other sender. A denied sender SHALL stay denied.
 
 #### Scenario: Written to before
 - **WHEN** the user sent mail to `john@example.com` and then mail from `john@example.com` arrives
@@ -38,6 +46,10 @@ the user sent. A denied sender SHALL stay denied.
 #### Scenario: Reply in the user's thread
 - **WHEN** `sam@example.net` replies to a message the user sent
 - **THEN** the reply shows in the inbox
+
+#### Scenario: Mail that claims to be from the user
+- **WHEN** inbox mail from `jane@example.com`, the user's own address, arrives that is not in the Sent folder
+- **THEN** `jane@example.com` is pending and the mail does not count as written by the user
 
 ### Requirement: Hidden from the inbox
 While the Screener is on, the inbox and All inboxes SHALL only list mail whose sender is allowed.

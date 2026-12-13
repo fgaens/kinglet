@@ -249,6 +249,10 @@ describe("mail MCP tools", () => {
           suggestion: null,
         });
 
+        const blank = yield* call(mcp, "screen_sender", { address: "   ", decision: "deny" });
+        expect(blank.isError).toBe(true);
+        expect(blank.text).toContain("Give a sender address");
+
         const declining = yield* Effect.forkChild(
           call(mcp, "screen_sender", { address: "sales@example.org", decision: "deny" }),
         );

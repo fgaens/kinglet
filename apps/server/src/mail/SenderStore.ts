@@ -15,7 +15,7 @@ import {
 import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 
-export type DecisionSource = "user" | "screened" | "grandfathered" | "contacted" | "reply" | "self";
+export type DecisionSource = "user" | "screened" | "grandfathered" | "contacted" | "reply";
 
 export interface AutoDecision {
   readonly address: string;
@@ -70,6 +70,16 @@ interface SenderRow {
 const decodeAddresses = (text: string) =>
   Schema.decodeUnknownSync(Schema.Array(Address))(JSON.parse(text));
 
+const decodeReferences = (text: string | null) =>
+  text === null ? [] : Schema.decodeUnknownSync(Schema.Array(Schema.String))(JSON.parse(text));
+
+const LOOKUP_CHUNK = 500;
+
+const chunks = <A>(items: ReadonlyArray<A>, size: number) =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, index) =>
+    items.slice(index * size, index * size + size),
+  );
+
 const firstName = (fromJson: string) => decodeAddresses(fromJson)[0]?.name.trim() ?? "";
 
 const SAMPLE_COUNT = 3;
@@ -79,7 +89,13 @@ const make = Effect.gen(function* () {
   const orDie = Effect.orDie;
 
   const ownAddresses = sql`(SELECT lower(trim(email)) FROM accounts)`;
-  const userMessage = sql`(ub.role = 'sent' OR u.sender IN ${ownAddresses})`;
+  const sentRecipients = sql`
+    SELECT lower(trim(json_extract(j.value, '$.address'))) AS address
+    FROM messages u JOIN mailboxes ub ON ub.id = u.mailbox_id AND ub.role = 'sent', json_each(u.to_json) j
+    UNION
+    SELECT lower(trim(json_extract(j.value, '$.address'))) AS address
+    FROM messages u JOIN mailboxes ub ON ub.id = u.mailbox_id AND ub.role = 'sent', json_each(u.cc_json) j
+  `;
   const screenedMailbox = sql`(b.role = 'inbox' OR b.path = ${SCREENED_OUT_FOLDER})`;
 
   const ownAddressList = sql<{ readonly email: string }>`SELECT email FROM accounts`.pipe(
@@ -109,17 +125,9 @@ const make = Effect.gen(function* () {
             SELECT address, '', 'allowed', ${now}, 'grandfathered' FROM (
               SELECT m.sender AS address FROM messages m WHERE m.sender <> ''
               UNION
-              SELECT lower(trim(json_extract(j.value, '$.address'))) AS address
-              FROM messages u JOIN mailboxes ub ON ub.id = u.mailbox_id, json_each(u.to_json) j
-              WHERE ${userMessage}
-              UNION
-              SELECT lower(trim(json_extract(j.value, '$.address'))) AS address
-              FROM messages u JOIN mailboxes ub ON ub.id = u.mailbox_id, json_each(u.cc_json) j
-              WHERE ${userMessage}
-            ) WHERE address IS NOT NULL AND address <> ''
-            ON CONFLICT (address) DO UPDATE SET
-              decision = 'allowed', decided_at = excluded.decided_at, source = 'grandfathered'
-            WHERE senders.decision = 'pending'
+              ${sentRecipients}
+            ) WHERE address IS NOT NULL AND address <> '' AND address NOT IN ${ownAddresses}
+            ON CONFLICT (address) DO NOTHING
           `;
           const after = yield* sql<{ readonly n: number }>`
             SELECT count(*) AS n FROM senders WHERE decision = 'allowed'
@@ -129,59 +137,71 @@ const make = Effect.gen(function* () {
       )
       .pipe(orDie);
 
-  const undecidedInboxMessages = sql<{
-    readonly id: string;
-    readonly account_id: string;
-    readonly mailbox_id: string;
-    readonly sender: string;
-    readonly from_json: string;
-    readonly below_mark: number;
-    readonly is_reply: number;
-    readonly current: string | null;
-  }>`
-    SELECT m.id, m.account_id, m.mailbox_id, m.sender, m.from_json, s.decision AS current,
-      m.uid <= k.uid AS below_mark,
-      EXISTS (
-        SELECT 1 FROM messages u JOIN mailboxes ub ON ub.id = u.mailbox_id
-        WHERE u.account_id = m.account_id AND u.message_id IS NOT NULL AND ${userMessage}
-          AND (u.message_id = m.in_reply_to OR instr(coalesce(mb.references_json, ''), u.message_id) > 0)
-      ) AS is_reply
-    FROM messages m
-    JOIN mailboxes b ON b.id = m.mailbox_id AND b.role = 'inbox'
-    JOIN screener_marks k ON k.mailbox_id = m.mailbox_id
-    LEFT JOIN message_bodies mb ON mb.message_id = m.id
-    LEFT JOIN senders s ON s.address = m.sender
-    WHERE m.sender <> '' AND (s.address IS NULL OR s.decision = 'pending')
-    ORDER BY m.date, m.uid
-  `.pipe(
-    Effect.map((rows) =>
-      rows.map((row): UndecidedMessage => ({
-        id: row.id as MessageId,
-        accountId: row.account_id as AccountId,
-        mailboxId: row.mailbox_id as MailboxId,
-        sender: row.sender,
-        name: firstName(row.from_json),
-        belowMark: row.below_mark === 1,
-        isReply: row.is_reply === 1,
-        current: row.current === "pending" ? "pending" : null,
-      })),
-    ),
-    orDie,
-  );
+  const sentMessageIds = (accountIds: ReadonlyArray<string>, messageIds: ReadonlyArray<string>) =>
+    Effect.forEach(
+      chunks(messageIds, LOOKUP_CHUNK),
+      (chunk) => sql<{ readonly account_id: string; readonly message_id: string }>`
+        SELECT u.account_id, u.message_id
+        FROM messages u JOIN mailboxes ub ON ub.id = u.mailbox_id AND ub.role = 'sent'
+        WHERE ${sql.in("u.message_id", chunk)} AND ${sql.in("u.account_id", accountIds)}
+      `,
+    ).pipe(
+      Effect.map(
+        (groups) => new Set(groups.flat().map((row) => `${row.account_id}\n${row.message_id}`)),
+      ),
+    );
+
+  const undecidedInboxMessages = Effect.gen(function* () {
+    const rows = yield* sql<{
+      readonly id: string;
+      readonly account_id: string;
+      readonly mailbox_id: string;
+      readonly sender: string;
+      readonly from_json: string;
+      readonly below_mark: number;
+      readonly in_reply_to: string | null;
+      readonly references_json: string | null;
+      readonly current: string | null;
+    }>`
+      SELECT m.id, m.account_id, m.mailbox_id, m.sender, m.from_json, s.decision AS current,
+        m.uid <= k.uid AS below_mark, m.in_reply_to, mb.references_json
+      FROM messages m
+      JOIN mailboxes b ON b.id = m.mailbox_id AND b.role = 'inbox'
+      JOIN screener_marks k ON k.mailbox_id = m.mailbox_id
+      LEFT JOIN message_bodies mb ON mb.message_id = m.id
+      LEFT JOIN senders s ON s.address = m.sender
+      WHERE m.sender <> '' AND (s.address IS NULL OR s.decision = 'pending')
+      ORDER BY m.date, m.uid
+    `;
+    const referenced = rows.map((row) => [
+      ...(row.in_reply_to === null ? [] : [row.in_reply_to]),
+      ...decodeReferences(row.references_json),
+    ]);
+    const known =
+      rows.length === 0
+        ? new Set<string>()
+        : yield* sentMessageIds(
+            [...new Set(rows.map((row) => row.account_id))],
+            [...new Set(referenced.flat())],
+          );
+    return rows.map((row, index): UndecidedMessage => ({
+      id: row.id as MessageId,
+      accountId: row.account_id as AccountId,
+      mailboxId: row.mailbox_id as MailboxId,
+      sender: row.sender,
+      name: firstName(row.from_json),
+      belowMark: row.below_mark === 1,
+      isReply: (referenced[index] ?? []).some((id) => known.has(`${row.account_id}\n${id}`)),
+      current: row.current === "pending" ? "pending" : null,
+    }));
+  }).pipe(orDie);
 
   const contacted = (addresses: ReadonlyArray<string>) =>
     addresses.length === 0
       ? Effect.succeed(new Set<string>())
       : sql<{ readonly address: string }>`
-          SELECT DISTINCT address FROM (
-            SELECT lower(trim(json_extract(j.value, '$.address'))) AS address
-            FROM messages u JOIN mailboxes ub ON ub.id = u.mailbox_id, json_each(u.to_json) j
-            WHERE ${userMessage}
-            UNION
-            SELECT lower(trim(json_extract(j.value, '$.address'))) AS address
-            FROM messages u JOIN mailboxes ub ON ub.id = u.mailbox_id, json_each(u.cc_json) j
-            WHERE ${userMessage}
-          ) WHERE ${sql.in("address", addresses)}
+          SELECT DISTINCT address FROM (${sentRecipients})
+          WHERE ${sql.in("address", addresses)} AND address NOT IN ${ownAddresses}
         `.pipe(
           Effect.map((rows) => new Set(rows.map((row) => row.address))),
           orDie,
@@ -205,12 +225,17 @@ const make = Effect.gen(function* () {
       .pipe(orDie);
 
   const recordContacted = (addresses: ReadonlyArray<string>, now: IsoDateTime) =>
-    autoDecide(
-      [...new Set(addresses.map(normalizeSender).filter((address) => address !== ""))].map(
-        (address) => ({ address, name: "", decision: "allowed", source: "contacted" }),
-      ),
-      now,
-    );
+    Effect.gen(function* () {
+      const own = yield* ownAddressList;
+      yield* autoDecide(
+        [
+          ...new Set(
+            addresses.map(normalizeSender).filter((address) => address !== "" && !own.has(address)),
+          ),
+        ].map((address) => ({ address, name: "", decision: "allowed", source: "contacted" })),
+        now,
+      );
+    });
 
   const userDecide = (
     addresses: ReadonlyArray<string>,

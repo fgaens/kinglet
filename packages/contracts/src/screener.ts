@@ -84,7 +84,14 @@ export const ScreenerSuggestResult = Schema.Struct({
 export type ScreenerSuggestResult = typeof ScreenerSuggestResult.Type;
 
 export class ScreenerError extends Schema.TaggedError<ScreenerError>()("ScreenerError", {
-  reason: Schema.Literals(["disabled", "unavailable", "failed", "invalidAnswer", "mail"]),
+  reason: Schema.Literals([
+    "disabled",
+    "unavailable",
+    "failed",
+    "invalidAnswer",
+    "invalidAddress",
+    "mail",
+  ]),
   message: Schema.String,
 }) {}
 

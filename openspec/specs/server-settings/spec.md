@@ -1,7 +1,8 @@
 # server-settings Specification
 
 ## Purpose
-TBD - created by archiving change add-screener. Update Purpose after archive.
+Defines how the Kinglet server stores user settings, which defaults apply, and how clients read,
+change and follow them.
 
 ## Requirements
 

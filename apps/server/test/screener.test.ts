@@ -100,7 +100,7 @@ describe("decideAutomatically", () => {
   it("applies the rules in order and lets one allowed message win", () => {
     const decisions = decideAutomatically(
       [
-        message({ sender: "me@example.com" }),
+        message({ sender: "me@example.com", belowMark: true, isReply: true }),
         message({ sender: "old@example.com", belowMark: true }),
         message({ sender: "friend@example.com" }),
         message({ sender: "thread@example.com", isReply: true }),
@@ -108,12 +108,13 @@ describe("decideAutomatically", () => {
         message({ sender: "mixed@example.com" }),
         message({ sender: "mixed@example.com", isReply: true }),
         message({ sender: "waiting@example.com", current: "pending" }),
+        message({ sender: "still@example.com", current: "pending", belowMark: true }),
       ],
       new Set(["me@example.com"]),
       new Set(["friend@example.com"]),
     );
     expect(decisions.map((entry) => [entry.address, entry.decision, entry.source])).toEqual([
-      ["me@example.com", "allowed", "self"],
+      ["me@example.com", "pending", "screened"],
       ["old@example.com", "allowed", "grandfathered"],
       ["friend@example.com", "allowed", "contacted"],
       ["thread@example.com", "allowed", "reply"],
@@ -327,6 +328,10 @@ describe("screener", () => {
   it.live("allows the existing mail of an account added while the Screener is on", () => {
     const fake = new FakeMailServer();
     fake.deliver("INBOX", "Grow your pipeline", { from: sales });
+    fake.deliver("Sent", "Project kickoff", {
+      from: { name: "Jane", address: "jane@example.com" },
+      to: [john],
+    });
     return Effect.gen(function* () {
       const client = yield* makeClient;
       yield* client["settings.update"]({ patch: { screener: { enabled: true } } });
@@ -335,11 +340,130 @@ describe("screener", () => {
       yield* waitForSubjects(client, inbox, ["Grow your pipeline"]);
       expect(yield* pending(client)).toEqual([]);
       fake.deliver("INBOX", "This week", { from: news });
+      fake.deliver("INBOX", "Notes from John", { from: john });
       fake.signal();
       yield* waitForPending(client, [news.address]);
-      expect(yield* subjects(client, inbox)).toEqual(["Grow your pipeline"]);
+      yield* waitForSubjects(client, inbox, ["Grow your pipeline", "Notes from John"]);
     }).pipe(Effect.scoped, Effect.provide(makeTestApp({ fake })));
   });
+
+  it.live("keeps pending and denied senders when the Screener is turned off and on", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Dinner plans", { from: jane });
+    return withScreener(fake, (client, inbox) =>
+      Effect.gen(function* () {
+        yield* enable(client);
+        fake.deliver("INBOX", "Grow your pipeline", { from: sales });
+        fake.deliver("INBOX", "This week", { from: news });
+        fake.signal();
+        yield* waitForPending(client, [sales.address, news.address]);
+        yield* client["screener.decide"]({ addresses: [news.address], decision: "denied" });
+
+        yield* client["settings.update"]({ patch: { screener: { enabled: false } } });
+        yield* waitForSubjects(client, inbox, ["Dinner plans", "Grow your pipeline", "This week"]);
+        yield* client["settings.update"]({ patch: { screener: { enabled: true } } });
+        yield* waitForSubjects(client, inbox, ["Dinner plans"]);
+        expect(yield* pending(client)).toEqual([sales.address]);
+        const denied = yield* client["screener.senders"]({ decision: "denied" });
+        expect(denied.map((sender) => sender.address)).toEqual([news.address]);
+      }),
+    );
+  });
+
+  it.live("screens new senders after the inbox UIDVALIDITY changes", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Dinner plans", { from: jane });
+    fake.deliver("INBOX", "Movie night", { from: jane });
+    return withScreener(fake, (client, inbox) =>
+      Effect.gen(function* () {
+        yield* enable(client);
+        fake.folders.set("INBOX", {
+          path: "INBOX",
+          role: "inbox",
+          uidValidity: "2",
+          nextUid: 1,
+          messages: [],
+        });
+        fake.deliver("INBOX", "Grow your pipeline", { from: sales });
+        fake.deliver("INBOX", "Dinner plans", { from: jane });
+        fake.signal();
+        yield* waitForPending(client, [sales.address]);
+        yield* waitForSubjects(client, inbox, ["Dinner plans"]);
+      }),
+    );
+  });
+
+  it.live("lets a reply through once its References point at the user's mail", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Dinner plans", { from: jane });
+    fake.deliver("Sent", "Project kickoff", {
+      from: { name: "Jane", address: "jane@example.com" },
+      to: [john],
+      messageId: "<kickoff@example.com>",
+    });
+    return withScreener(fake, (client, inbox) =>
+      Effect.gen(function* () {
+        yield* enable(client);
+        fake.deliver("INBOX", "Re: Project kickoff", {
+          from: sam,
+          references: ["<elsewhere@example.net>", "<kickoff@example.com>"],
+        });
+        fake.signal();
+        const waiting = yield* eventually(
+          Effect.gen(function* () {
+            if ((yield* subjects(client, inbox)).includes("Re: Project kickoff")) return [];
+            const listed = yield* client["screener.senders"]({ decision: "pending" });
+            return listed.length > 0 ? listed : undefined;
+          }),
+        );
+        for (const entry of waiting) {
+          yield* client["messages.get"]({ messageId: entry.samples[0]!.messageId });
+        }
+        fake.deliver("INBOX", "Movie night", { from: jane });
+        fake.signal();
+        yield* waitForPending(client, []);
+        yield* waitForSubjects(client, inbox, [
+          "Dinner plans",
+          "Re: Project kickoff",
+          "Movie night",
+        ]);
+      }),
+    );
+  });
+
+  it.live("screens mail that only claims to come from the user", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Dinner plans", { from: jane });
+    return withScreener(fake, (client, inbox) =>
+      Effect.gen(function* () {
+        yield* enable(client);
+        fake.deliver("INBOX", "Invoice attached", {
+          from: { name: "Jane", address: "Jane@Example.com" },
+          to: [sam],
+          messageId: "<spoofed@example.com>",
+        });
+        fake.deliver("INBOX", "Re: Invoice attached", {
+          from: sam,
+          inReplyTo: "<spoofed@example.com>",
+        });
+        fake.signal();
+        yield* waitForPending(client, ["jane@example.com", sam.address]);
+        expect(yield* subjects(client, inbox)).toEqual(["Dinner plans"]);
+      }),
+    );
+  });
+
+  it.live("rejects a decision without a usable address", () =>
+    withScreener(new FakeMailServer(), (client) =>
+      Effect.gen(function* () {
+        yield* client["settings.update"]({ patch: { screener: { enabled: true } } });
+        const error = yield* Effect.flip(
+          client["screener.decide"]({ addresses: ["  "], decision: "denied" }),
+        );
+        expect(error.reason).toBe("invalidAddress");
+      }),
+    ),
+  );
 
   it.live("refuses decisions while the Screener is off", () =>
     withScreener(new FakeMailServer(), (client) =>

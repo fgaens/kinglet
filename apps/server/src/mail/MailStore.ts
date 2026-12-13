@@ -347,7 +347,14 @@ const make = Effect.gen(function* () {
     sql`UPDATE mailboxes SET synced = 1 WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
 
   const clearMessages = (mailboxId: MailboxId) =>
-    sql`DELETE FROM messages WHERE mailbox_id = ${mailboxId}`.pipe(Effect.asVoid, orDie);
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`DELETE FROM messages WHERE mailbox_id = ${mailboxId}`;
+          yield* sql`UPDATE screener_marks SET uid = 0 WHERE mailbox_id = ${mailboxId}`;
+        }),
+      )
+      .pipe(orDie);
 
   const uidBounds = (mailboxId: MailboxId) =>
     sql<{ readonly min_uid: number | null; readonly max_uid: number | null; readonly n: number }>`

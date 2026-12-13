@@ -520,6 +520,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
         Effect.gen(function* () {
           yield* screener.requireEnabled.pipe(Effect.mapError(failure));
           const normalized = normalizeSender(address);
+          if (normalized === "") return yield* fail("Give a sender address");
           const pending = yield* screener.listSenders("pending");
           const known = pending.find((sender) => sender.address === normalized);
           const label =
