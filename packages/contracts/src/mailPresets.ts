@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import type { OAuthProvider } from "./oauth.ts";
 
 export const ConnectionSecurity = Schema.Literals(["tls", "starttls", "none"]);
 export type ConnectionSecurity = typeof ConnectionSecurity.Type;
@@ -30,6 +31,7 @@ export interface ProviderPreset {
   readonly passwordHelpUrl: string | null;
   readonly domains: ReadonlyArray<string>;
   readonly storesSentCopy: boolean;
+  readonly oauth: OAuthProvider | null;
 }
 
 export const providerPresets: ReadonlyArray<ProviderPreset> = [
@@ -43,6 +45,7 @@ export const providerPresets: ReadonlyArray<ProviderPreset> = [
     passwordHelpUrl: "https://support.apple.com/102654",
     domains: ["icloud.com", "me.com", "mac.com"],
     storesSentCopy: false,
+    oauth: null,
   },
   {
     id: "gmail",
@@ -54,6 +57,7 @@ export const providerPresets: ReadonlyArray<ProviderPreset> = [
     passwordHelpUrl: "https://myaccount.google.com/apppasswords",
     domains: ["gmail.com", "googlemail.com"],
     storesSentCopy: true,
+    oauth: "google",
   },
   {
     id: "outlook",
@@ -66,6 +70,7 @@ export const providerPresets: ReadonlyArray<ProviderPreset> = [
       "https://support.microsoft.com/account-billing/5896ed9b-4263-e681-128a-a6f2979a7944",
     domains: ["outlook.com", "hotmail.com", "live.com", "msn.com"],
     storesSentCopy: true,
+    oauth: "microsoft",
   },
   {
     id: "yahoo",
@@ -77,6 +82,7 @@ export const providerPresets: ReadonlyArray<ProviderPreset> = [
     passwordHelpUrl: "https://help.yahoo.com/kb/SLN15241.html",
     domains: ["yahoo.com", "ymail.com"],
     storesSentCopy: false,
+    oauth: null,
   },
   {
     id: "fastmail",
@@ -88,6 +94,7 @@ export const providerPresets: ReadonlyArray<ProviderPreset> = [
     passwordHelpUrl: "https://www.fastmail.help/hc/en-us/articles/360058752854",
     domains: ["fastmail.com", "fastmail.fm"],
     storesSentCopy: false,
+    oauth: null,
   },
   {
     id: "custom",
@@ -99,6 +106,7 @@ export const providerPresets: ReadonlyArray<ProviderPreset> = [
     passwordHelpUrl: null,
     domains: [],
     storesSentCopy: false,
+    oauth: null,
   },
 ];
 

@@ -15,6 +15,13 @@ import {
 import { ComposeError, Draft, FlagUpdate, MessageIds, MoveTarget, SendResult } from "./compose.ts";
 import { AccountId, MailboxId, MessageId, ThreadId, ThreadItemId } from "./ids.ts";
 import { AppNotification } from "./notifications.ts";
+import {
+  GoogleClientInput,
+  OAuthLoginId,
+  OAuthProviderStatus,
+  OAuthStartInput,
+  OAuthStartResult,
+} from "./oauth.ts";
 import { ProviderUsage } from "./usage.ts";
 import { IsoDateTime } from "./baseSchemas.ts";
 import {
@@ -45,6 +52,19 @@ export class KingletRpcs extends RpcGroup.make(
   }),
   Rpc.make("accounts.remove", { payload: { accountId: AccountId }, error: AccountError }),
   Rpc.make("accounts.syncNow", { payload: { accountId: AccountId }, error: AccountError }),
+  Rpc.make("oauth.providers", { success: Schema.Array(OAuthProviderStatus) }),
+  Rpc.make("oauth.setGoogleClient", { payload: GoogleClientInput, error: AccountError }),
+  Rpc.make("oauth.start", {
+    payload: OAuthStartInput,
+    success: OAuthStartResult,
+    error: AccountError,
+  }),
+  Rpc.make("oauth.finish", {
+    payload: { loginId: OAuthLoginId },
+    success: Account,
+    error: AccountError,
+  }),
+  Rpc.make("oauth.cancel", { payload: { loginId: OAuthLoginId } }),
   Rpc.make("mailboxes.list", { success: Schema.Array(Mailbox) }),
   Rpc.make("mailboxes.open", { payload: { mailboxId: MailboxId }, error: MailError }),
   Rpc.make("messages.list", { payload: MessageListInput, success: MessageListResult }),

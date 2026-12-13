@@ -1,5 +1,6 @@
 import {
   Account,
+  AccountAuth,
   Address,
   AttachmentInfo,
   ImapAccountConfig,
@@ -33,6 +34,7 @@ const decodeJson =
 const decodeAddresses = decodeJson(Schema.Array(Address));
 const decodeConfig = decodeJson(ImapAccountConfig);
 const decodeSyncStatus = decodeJson(SyncStatus);
+const decodeAuth = decodeJson(AccountAuth);
 const decodeAttachments = decodeJson(Schema.Array(AttachmentInfo));
 const decodeStrings = decodeJson(Schema.Array(Schema.String));
 
@@ -46,6 +48,7 @@ interface AccountRow {
   readonly display_name: string;
   readonly config_json: string;
   readonly sync_status_json: string;
+  readonly auth_json: string;
   readonly created_at: string;
 }
 
@@ -138,6 +141,7 @@ export interface NewAccount {
   readonly email: string;
   readonly displayName: string;
   readonly config: ImapAccountConfig;
+  readonly auth?: AccountAuth;
 }
 
 const toAccount = (row: AccountRow): Account => ({
@@ -147,6 +151,7 @@ const toAccount = (row: AccountRow): Account => ({
   email: row.email,
   displayName: row.display_name,
   config: decodeConfig(row.config_json),
+  auth: decodeAuth(row.auth_json),
   syncStatus: decodeSyncStatus(row.sync_status_json),
   createdAt: row.created_at as IsoDateTime,
 });
@@ -247,6 +252,7 @@ const make = Effect.gen(function* () {
         email: input.email,
         displayName: input.displayName,
         config: input.config,
+        auth: input.auth ?? { _tag: "password" },
         syncStatus: { _tag: "idle", lastSyncedAt: null },
         createdAt: iso(new Date()),
       };
@@ -258,6 +264,7 @@ const make = Effect.gen(function* () {
         display_name: account.displayName,
         config_json: JSON.stringify(account.config),
         sync_status_json: JSON.stringify(account.syncStatus),
+        auth_json: JSON.stringify(account.auth),
         created_at: account.createdAt,
       })}`;
       return account;

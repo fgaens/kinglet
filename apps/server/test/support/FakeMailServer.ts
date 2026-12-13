@@ -2,6 +2,7 @@ import type { MailboxRole, MessageFlags } from "@kinglet/contracts";
 import { Effect, PubSub, Redacted, Stream } from "effect";
 import {
   MailProviderError,
+  type ConnectTarget,
   type MailConnection,
   type MailProviderAdapter,
   type RemoteHeader,
@@ -48,6 +49,8 @@ export const rawMessage = (subject: string, body: string, from = "sender@example
 export class FakeMailServer {
   readonly folders = new Map<string, FakeFolder>();
   password = "secret";
+  accessTokens = new Set<string>();
+  readonly logins: Array<{ readonly user: string; readonly method: "password" | "oauth" }> = [];
   unreachable = false;
   connects = 0;
   readonly seenFlagsSet: Array<number> = [];
@@ -242,6 +245,21 @@ export class FakeMailServer {
     };
   }
 
+  private rejectCredentials(target: ConnectTarget) {
+    const credentials = target.credentials;
+    const accepted =
+      credentials._tag === "oauth"
+        ? this.accessTokens.has(Redacted.value(credentials.accessToken))
+        : Redacted.value(credentials.password) === this.password;
+    this.logins.push({ user: target.config.username, method: credentials._tag });
+    return accepted
+      ? null
+      : new MailProviderError({
+          reason: "auth",
+          message: "The server rejected the username or password",
+        });
+  }
+
   readonly adapter: MailProviderAdapter = {
     kind: "imap",
     connect: (target) =>
@@ -254,21 +272,17 @@ export class FakeMailServer {
             }),
           );
         }
-        if (Redacted.value(target.credentials.password) !== this.password) {
-          return Effect.fail(
-            new MailProviderError({
-              reason: "auth",
-              message: "The server rejected the username or password",
-            }),
-          );
-        }
+        const rejected = this.rejectCredentials(target);
+        if (rejected !== null) return Effect.fail(rejected);
         this.connects++;
         return Effect.succeed(this.connection());
       }),
     watchInbox: () => Stream.fromPubSub(this.signals),
-    send: (_target, envelope, raw) =>
+    send: (target, envelope, raw) =>
       Effect.suspend(() => {
         if (this.smtpError !== null) return Effect.fail(this.smtpError);
+        const rejected = this.rejectCredentials(target);
+        if (rejected !== null) return Effect.fail(rejected);
         this.sent.push({ envelope, raw: new TextDecoder().decode(raw) });
         return Effect.void;
       }),

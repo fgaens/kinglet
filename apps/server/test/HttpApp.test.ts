@@ -9,12 +9,13 @@ import * as NodeFs from "node:fs";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
 import { RpcRoute, StaticRoute } from "../src/http/HttpApp.ts";
+import { OAuthRoute } from "../src/oauth/OAuthRoute.ts";
 import { makeTestApp } from "./support/testApp.ts";
 
 const root = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-web-"));
 NodeFs.writeFileSync(NodePath.join(root, "index.html"), "<!doctype html><title>Kinglet</title>");
 
-const TestServer = HttpRouter.serve(Layer.mergeAll(StaticRoute, RpcRoute)).pipe(
+const TestServer = HttpRouter.serve(Layer.mergeAll(OAuthRoute, StaticRoute, RpcRoute)).pipe(
   Layer.provide(makeTestApp({ home: root, webDistDir: root })),
   Layer.provideMerge(NodeHttpServer.layerTest),
 );
@@ -29,6 +30,19 @@ it.layer(TestServer)("HttpApp", (it) => {
       );
       expect(response.status).toBe(200);
       expect(yield* response.text).toContain("<title>Kinglet</title>");
+    }),
+  );
+
+  it.effect("answers the OAuth callback instead of the client app", () =>
+    Effect.gen(function* () {
+      const response = yield* HttpClient.execute(
+        HttpClientRequest.get("/oauth/callback?state=forged&code=code-1").pipe(
+          HttpClientRequest.setHeader("accept", "text/html"),
+        ),
+      );
+      expect(response.status).toBe(400);
+      expect(response.headers["content-type"]).toContain("text/html");
+      expect(yield* response.text).toContain("Sign-in link not recognized");
     }),
   );
 

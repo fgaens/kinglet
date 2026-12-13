@@ -84,6 +84,13 @@ export const loadOlderAtom = KingletClient.mutation("messages.loadOlder");
 export const addAccountAtom = KingletClient.mutation("accounts.addImap");
 export const removeAccountAtom = KingletClient.mutation("accounts.remove");
 export const syncNowAtom = KingletClient.mutation("accounts.syncNow");
+export const oauthProvidersAtom = KingletClient.query("oauth.providers", undefined, {
+  reactivityKeys: ["oauthProviders"],
+});
+export const setGoogleClientAtom = KingletClient.mutation("oauth.setGoogleClient");
+export const startOAuthAtom = KingletClient.mutation("oauth.start");
+export const finishOAuthAtom = KingletClient.mutation("oauth.finish");
+export const cancelOAuthAtom = KingletClient.mutation("oauth.cancel");
 export const sendMailAtom = KingletClient.mutation("mail.send");
 export const setFlagsAtom = KingletClient.mutation("messages.setFlags");
 export const moveMessagesAtom = KingletClient.mutation("messages.move");

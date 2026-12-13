@@ -11,6 +11,7 @@ export class MailProviderError extends Data.TaggedError("MailProviderError")<{
   readonly reason: "unreachable" | "auth" | "protocol" | "notFound";
   readonly message: string;
   readonly cause?: unknown;
+  readonly signInRequired?: boolean;
 }> {}
 
 export interface RemoteFolder {
@@ -102,10 +103,15 @@ export interface MailConnection {
   ) => Effect.Effect<void, MailProviderError>;
 }
 
-export type AccountCredentials = {
-  readonly _tag: "password";
-  readonly password: Redacted.Redacted<string>;
-};
+export type AccountCredentials =
+  | {
+      readonly _tag: "password";
+      readonly password: Redacted.Redacted<string>;
+    }
+  | {
+      readonly _tag: "oauth";
+      readonly accessToken: Redacted.Redacted<string>;
+    };
 
 export interface ConnectTarget {
   readonly config: ImapAccountConfig;

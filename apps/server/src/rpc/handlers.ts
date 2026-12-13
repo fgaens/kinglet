@@ -15,6 +15,8 @@ import { MailSnooze } from "../mail/MailSnooze.ts";
 import { MailStore, sortMailboxes } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
 import { Notifier } from "../notifications/Notifier.ts";
+import { OAuthClients } from "../oauth/OAuthClients.ts";
+import { OAuthLogins } from "../oauth/OAuthLogins.ts";
 
 export const RpcHandlersLive = KingletRpcs.toLayer(
   Effect.gen(function* () {
@@ -33,6 +35,8 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const usage = yield* AgentUsage;
     const triage = yield* MailTriage;
     const notifier = yield* Notifier;
+    const oauthClients = yield* OAuthClients;
+    const oauthLogins = yield* OAuthLogins;
 
     return KingletRpcs.of({
       "server.getInfo": () =>
@@ -45,6 +49,11 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "accounts.addImap": (input) => accounts.addImap(input),
       "accounts.remove": ({ accountId }) => accounts.remove(accountId),
       "accounts.syncNow": ({ accountId }) => accounts.syncNow(accountId),
+      "oauth.providers": () => oauthClients.status,
+      "oauth.setGoogleClient": (input) => oauthClients.setGoogleClient(input),
+      "oauth.start": (input) => oauthLogins.start(input),
+      "oauth.finish": ({ loginId }) => oauthLogins.finish(loginId),
+      "oauth.cancel": ({ loginId }) => oauthLogins.cancel(loginId),
       "mailboxes.list": () =>
         store.listMailboxes().pipe(
           Effect.map((mailboxes) =>
