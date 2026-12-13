@@ -9,8 +9,9 @@ navigation, and what each section shows.
 ### Requirement: Settings overlay
 The client SHALL show a Settings overlay over the mail view when the URL hash is
 `#/settings/<section>`, with a navigation list of sections on the left and the selected section on
-the right. `#/settings` and unknown sections SHALL show the first section. Pressing Esc, the close
-button or the browser's Back SHALL close the overlay and return to the mail view as it was.
+the right. The sections SHALL be Accounts and About, in that order. `#/settings` and unknown
+sections SHALL show the first section. Pressing Esc, the close button or the browser's Back SHALL
+close the overlay and return to the mail view as it was.
 
 #### Scenario: Deep link
 - **WHEN** the client loads with the hash `#/settings/about`
@@ -18,7 +19,7 @@ button or the browser's Back SHALL close the overlay and return to the mail view
 
 #### Scenario: Unknown section
 - **WHEN** the hash is `#/settings/unknown`
-- **THEN** the Settings overlay shows About
+- **THEN** the Settings overlay shows Accounts
 
 #### Scenario: Close with Esc
 - **WHEN** the overlay is open and the user presses Esc
@@ -35,7 +36,7 @@ toggle, and from the `,` key when focus is not in a text field or dialog.
 
 #### Scenario: Gear button
 - **WHEN** the user clicks the gear button in the sidebar footer
-- **THEN** the hash becomes `#/settings/about` and the overlay opens
+- **THEN** the hash becomes `#/settings/accounts` and the overlay opens
 
 #### Scenario: Keyboard shortcut
 - **WHEN** the user presses `,` in the message list
@@ -56,3 +57,57 @@ copy the data folder path, and links to the GitHub repository and the license.
 #### Scenario: Links
 - **WHEN** the user opens About
 - **THEN** it links to `https://github.com/fgaens/kinglet` and to the repository's MIT license
+
+### Requirement: Accounts section
+The Accounts section SHALL list every account with its display name, address, provider, whether it
+signs in with a password or with Google or Microsoft, and its sync status with the last sync time.
+Each account SHALL offer "Sync now" and "Remove". The section SHALL offer "Add account", which
+opens the add-account dialog. Remove SHALL ask for confirmation first and say that mail on the
+server is not affected.
+
+#### Scenario: Account list
+- **WHEN** Jane has `jane@example.com` on iCloud with a password and `jane.doe@example.com` on
+  Gmail with Google sign-in
+- **THEN** both are listed, labelled "iCloud Mail · Password" and "Gmail · Google sign-in", each
+  with its sync status
+
+#### Scenario: Sync error
+- **WHEN** the last sync of an account failed with "Login failed"
+- **THEN** its row shows "Login failed" as an error
+
+#### Scenario: Remove with confirmation
+- **WHEN** the user clicks Remove on `jane@example.com` and confirms
+- **THEN** the account disappears from Settings and from the sidebar without a reload
+
+#### Scenario: Removing the open folder
+- **WHEN** the selected folder or message belongs to the account being removed
+- **THEN** the mail view switches to All inboxes and the reader shows no message
+
+#### Scenario: Cancel remove
+- **WHEN** the user clicks Remove and then Cancel
+- **THEN** nothing is removed
+
+### Requirement: Sign-in clients
+The Accounts section SHALL show for Google and Microsoft whether sign-in is configured, the client
+id in use and where it comes from: saved in Kinglet, an environment variable, or built in. A Google
+client saved in Kinglet SHALL be changeable and clearable, with confirmation before clearing. A
+client from environment variables or built into the app SHALL be read-only, with a note naming the
+variables.
+
+#### Scenario: Google not configured
+- **WHEN** no Google client is configured
+- **THEN** Google shows "Not configured", a link to the setup guide and a way to enter a client id
+  and secret
+
+#### Scenario: Change the Google client
+- **WHEN** a Google client is saved in Kinglet and the user chooses Change
+- **THEN** a form opens with the client id filled in and an empty secret field
+
+#### Scenario: Google client from the environment
+- **WHEN** `KINGLET_GOOGLE_CLIENT_ID` and `KINGLET_GOOGLE_CLIENT_SECRET` are set
+- **THEN** Google shows the client id, a note that it is set by those variables, and no Change or
+  Clear
+
+#### Scenario: Built-in Microsoft client
+- **WHEN** the build has a Microsoft client id and `KINGLET_MICROSOFT_CLIENT_ID` is not set
+- **THEN** Microsoft shows "Built into Kinglet" and cannot be edited

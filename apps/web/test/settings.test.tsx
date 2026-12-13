@@ -21,6 +21,7 @@ import type { SettingsSection } from "../src/lib/settingsRoute.ts";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const sections: Record<SettingsSection, SectionEntry> = {
+  accounts: { label: "Accounts", icon: Info, component: () => <p>Accounts body</p> },
   about: { label: "About", icon: Info, component: () => <p>About body</p> },
 };
 
@@ -66,6 +67,16 @@ describe("SettingsPanel", () => {
     );
     act(() => document.querySelector<HTMLButtonElement>('[aria-current="page"]')?.click());
     expect(onSelect).toHaveBeenCalledWith("about");
+    act(() =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          'nav[aria-label="Settings sections"] button',
+        ),
+      ]
+        .find((button) => button.textContent === "Accounts")
+        ?.click(),
+    );
+    expect(onSelect).toHaveBeenCalledWith("accounts");
   });
 
   it("closes with the close button", () => {
@@ -144,7 +155,7 @@ describe("settings shortcut", () => {
 
   it("opens settings with a comma", () => {
     shortcutFor(press(","), {} as MessageActions)?.();
-    expect(window.location.hash).toBe("#/settings/about");
+    expect(window.location.hash).toBe("#/settings/accounts");
   });
 
   it("leaves Cmd+, to the desktop menu", () => {

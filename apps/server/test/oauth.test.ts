@@ -6,7 +6,7 @@ import { noOAuthEnv, type OAuthEnv } from "../src/config/ServerConfig.ts";
 import { clientOptions } from "../src/mail/imap/ImapAdapter.ts";
 import type { ConnectTarget } from "../src/mail/MailProvider.ts";
 import { transportOptions } from "../src/mail/smtp/SmtpSender.ts";
-import { OAuthClients } from "../src/oauth/OAuthClients.ts";
+import { GOOGLE_CLIENT_KEY, OAuthClients } from "../src/oauth/OAuthClients.ts";
 import { OAuthLogins, PENDING_TTL } from "../src/oauth/OAuthLogins.ts";
 import { challengeFor, createPkce } from "../src/oauth/pkce.ts";
 import { buildAuthorizeUrl, providerDefinitions, redirectUriFor } from "../src/oauth/providers.ts";
@@ -219,6 +219,7 @@ describe("OAuth clients", () => {
             provider: "google",
             configured: false,
             source: "none",
+            clientId: null,
             editable: true,
             missing: "Google sign-in needs your own Google Cloud OAuth client (Desktop app).",
           },
@@ -226,6 +227,7 @@ describe("OAuth clients", () => {
             provider: "microsoft",
             configured: false,
             source: "none",
+            clientId: null,
             editable: false,
             missing:
               "This build of Kinglet has no Microsoft client id. Set KINGLET_MICROSOFT_CLIENT_ID.",
@@ -253,8 +255,21 @@ describe("OAuth clients", () => {
           provider: "google",
           configured: true,
           source: "settings",
+          clientId: "test-client.apps.googleusercontent.com",
         });
         expect(JSON.stringify(after)).not.toContain("test-secret");
+
+        yield* client["oauth.clearGoogleClient"]();
+        const cleared = yield* client["oauth.providers"]();
+        expect(cleared[0]).toMatchObject({
+          provider: "google",
+          configured: false,
+          source: "none",
+          clientId: null,
+          editable: true,
+        });
+        const secrets = yield* SecretStore;
+        expect(Option.isNone(yield* secrets.get(GOOGLE_CLIENT_KEY))).toBe(true);
       }),
     ),
   );
@@ -276,6 +291,10 @@ describe("OAuth clients", () => {
             { provider: "google", configured: true, source: "env", editable: false },
             { provider: "microsoft", configured: true, source: "env", editable: false },
           ]);
+          expect(providers[1]?.clientId).toBe("env-client");
+          const refused = yield* client["oauth.clearGoogleClient"]().pipe(Effect.flip);
+          expect(refused.reason).toBe("notConfigured");
+          expect((yield* client["oauth.providers"]())[0]?.source).toBe("env");
         }),
     ),
   );

@@ -44,6 +44,7 @@ export class OAuthClients extends Context.Service<
     readonly resolve: (provider: OAuthProvider) => Effect.Effect<Option.Option<OAuthClient>>;
     readonly status: Effect.Effect<ReadonlyArray<OAuthProviderStatus>>;
     readonly setGoogleClient: (input: GoogleClientInput) => Effect.Effect<void, AccountError>;
+    readonly clearGoogleClient: Effect.Effect<void, AccountError>;
   }
 >()("kinglet/oauth/OAuthClients") {
   static readonly make = (options: OAuthClientsOptions) =>
@@ -131,6 +132,10 @@ export class OAuthClients extends Context.Service<
             provider,
             configured: Option.isSome(entry.client),
             source: entry.source,
+            clientId: Option.match(entry.client, {
+              onNone: () => null,
+              onSome: (client) => client.clientId,
+            }),
             editable: entry.editable,
             missing: entry.missing,
           })),
@@ -154,11 +159,23 @@ export class OAuthClients extends Context.Service<
         );
       });
 
+      const clearGoogleClient = Effect.gen(function* () {
+        if (Option.isSome(env.googleClientId) || Option.isSome(env.googleClientSecret)) {
+          return yield* new AccountError({
+            reason: "notConfigured",
+            message:
+              "The Google client is set by KINGLET_GOOGLE_CLIENT_ID and KINGLET_GOOGLE_CLIENT_SECRET",
+          });
+        }
+        yield* secrets.remove(GOOGLE_CLIENT_KEY);
+      }).pipe(Effect.withSpan("OAuthClients.clearGoogleClient"));
+
       return OAuthClients.of({
         definition: (provider) => options.definitions[provider],
         resolve: (provider) => lookup(provider).pipe(Effect.map((entry) => entry.client)),
         status,
         setGoogleClient,
+        clearGoogleClient,
       });
     });
 

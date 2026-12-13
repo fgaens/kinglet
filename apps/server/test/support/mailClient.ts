@@ -39,9 +39,9 @@ export const subjects = (client: Client, scope: MessageListScope) =>
     Effect.map((result) => result.messages.map((message) => message.subject)),
   );
 
-export const withApp = <A, E>(
+export const withApp = <A, E, R>(
   fake: FakeMailServer,
-  body: (client: Client) => Effect.Effect<A, E>,
+  body: (client: Client) => Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
     const client = yield* makeClient;

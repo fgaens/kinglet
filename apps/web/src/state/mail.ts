@@ -88,6 +88,7 @@ export const oauthProvidersAtom = KingletClient.query("oauth.providers", undefin
   reactivityKeys: ["oauthProviders"],
 });
 export const setGoogleClientAtom = KingletClient.mutation("oauth.setGoogleClient");
+export const clearGoogleClientAtom = KingletClient.mutation("oauth.clearGoogleClient");
 export const startOAuthAtom = KingletClient.mutation("oauth.start");
 export const finishOAuthAtom = KingletClient.mutation("oauth.finish");
 export const cancelOAuthAtom = KingletClient.mutation("oauth.cancel");
