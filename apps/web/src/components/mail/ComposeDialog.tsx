@@ -3,7 +3,7 @@ import { FOLLOW_UP_CHOICES, parseAddressList, type ComposeError } from "@kinglet
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Send } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
 import { dictationSupported, useDictation } from "../../lib/dictation.ts";
 import {
   accountsAtom,
@@ -17,6 +17,15 @@ import { Dialog } from "../ui/Dialog.tsx";
 import { Field, Input, Select } from "../ui/Field.tsx";
 import { DictationPreview, MicButton } from "../ui/MicButton.tsx";
 
+const modeClass = (active: boolean) =>
+  `rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+    active ? "bg-surface-raised text-foreground shadow-sm" : "text-muted hover:text-foreground"
+  }`;
+
+const MarkdownPreview = lazy(() =>
+  import("./MarkdownPreview.tsx").then((module) => ({ default: module.MarkdownPreview })),
+);
+
 const textArea =
   "min-h-64 w-full resize-y rounded-md border border-border bg-surface-raised p-2.5 font-[inherit] text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent/20";
 
@@ -29,6 +38,7 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [followUpDays, setFollowUpDays] = useState<number | null>(null);
+  const [previewing, setPreviewing] = useState(false);
   const replying = props.initial.replyToMessageId !== null;
 
   const update = (patch: Partial<ComposeState>) => setDraft((value) => ({ ...value, ...patch }));
@@ -131,8 +141,44 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
           onChange={(event) => update({ subject: event.target.value })}
         />
       </Field>
+      <div className="flex items-center gap-2">
+        <div
+          role="group"
+          aria-label="Message mode"
+          className="flex gap-0.5 rounded-md bg-surface p-0.5"
+        >
+          <button
+            type="button"
+            className={modeClass(!previewing)}
+            aria-pressed={!previewing}
+            onClick={() => setPreviewing(false)}
+          >
+            Write
+          </button>
+          <button
+            type="button"
+            className={modeClass(previewing)}
+            aria-pressed={previewing}
+            onClick={() => {
+              dictation.stop();
+              setPreviewing(true);
+            }}
+          >
+            Preview
+          </button>
+        </div>
+        <span className="text-xs text-muted">Markdown supported</span>
+      </div>
+      {previewing ? (
+        <div className="min-h-64 rounded-md border border-border">
+          <Suspense fallback={null}>
+            <MarkdownPreview text={draft.text} />
+          </Suspense>
+        </div>
+      ) : null}
       <textarea
         ref={body}
+        hidden={previewing}
         aria-label="Message"
         className={textArea}
         value={draft.text}
@@ -169,7 +215,9 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
           </Select>
         </label>
         {dictationSupported ? (
-          <MicButton listening={dictation.listening} onToggle={dictation.toggle} />
+          previewing ? null : (
+            <MicButton listening={dictation.listening} onToggle={dictation.toggle} />
+          )
         ) : null}
         <Button onClick={props.onClose}>Discard</Button>
         <Button type="submit" variant="primary" disabled={busy}>
