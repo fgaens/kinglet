@@ -38,12 +38,29 @@ import {
 } from "./mail.ts";
 import { FollowUp, FollowUpError, FollowUpId } from "./followUps.ts";
 import { ConversationId, MutedConversation } from "./conversations.ts";
+import {
+  ScreenedSender,
+  ScreenerDecideInput,
+  ScreenerError,
+  ScreenerListInput,
+  ScreenerSuggestInput,
+  ScreenerSuggestResult,
+  ScreenerSummary,
+} from "./screener.ts";
 import { ServerInfo } from "./server.ts";
+import { ServerSettings, ServerSettingsPatch, SettingsError } from "./settings.ts";
 import { Snooze } from "./snooze.ts";
 import { MessageTriage, TriageError, TriageRunInput, TriageRunResult } from "./triage.ts";
 
 export class KingletRpcs extends RpcGroup.make(
   Rpc.make("server.getInfo", { success: ServerInfo }),
+  Rpc.make("settings.get", { success: ServerSettings }),
+  Rpc.make("settings.update", {
+    payload: { patch: ServerSettingsPatch },
+    success: ServerSettings,
+    error: SettingsError,
+  }),
+  Rpc.make("settings.events", { success: ServerSettings, stream: true }),
   Rpc.make("accounts.list", { success: Schema.Array(Account) }),
   Rpc.make("accounts.addImap", {
     payload: AddImapAccountInput,
@@ -106,6 +123,17 @@ export class KingletRpcs extends RpcGroup.make(
     payload: TriageRunInput,
     success: TriageRunResult,
     error: TriageError,
+  }),
+  Rpc.make("screener.summary", { success: ScreenerSummary }),
+  Rpc.make("screener.senders", {
+    payload: ScreenerListInput,
+    success: Schema.Array(ScreenedSender),
+  }),
+  Rpc.make("screener.decide", { payload: ScreenerDecideInput, error: ScreenerError }),
+  Rpc.make("screener.suggest", {
+    payload: ScreenerSuggestInput,
+    success: ScreenerSuggestResult,
+    error: ScreenerError,
   }),
   Rpc.make("agents.providers", { success: Schema.Array(ProviderStatus) }),
   Rpc.make("threads.list", { success: Schema.Array(AssistantThread) }),

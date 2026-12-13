@@ -20,6 +20,7 @@ import {
   type FollowUpId,
   type ConversationId,
   type MutedConversation,
+  normalizeSender,
 } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
@@ -117,6 +118,10 @@ export interface MessageSearch {
   readonly mailboxId?: MailboxId | undefined;
   readonly unreadOnly?: boolean | undefined;
   readonly limit: number;
+}
+
+export interface ListOptions {
+  readonly hideScreened?: boolean;
 }
 
 export interface StoredBody {
@@ -342,7 +347,14 @@ const make = Effect.gen(function* () {
     sql`UPDATE mailboxes SET synced = 1 WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
 
   const clearMessages = (mailboxId: MailboxId) =>
-    sql`DELETE FROM messages WHERE mailbox_id = ${mailboxId}`.pipe(Effect.asVoid, orDie);
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`DELETE FROM messages WHERE mailbox_id = ${mailboxId}`;
+          yield* sql`UPDATE screener_marks SET uid = 0 WHERE mailbox_id = ${mailboxId}`;
+        }),
+      )
+      .pipe(orDie);
 
   const uidBounds = (mailboxId: MailboxId) =>
     sql<{ readonly min_uid: number | null; readonly max_uid: number | null; readonly n: number }>`
@@ -371,6 +383,7 @@ const make = Effect.gen(function* () {
               account_id: accountId,
               mailbox_id: mailboxId,
               uid: header.uid,
+              sender: normalizeSender(header.from[0]?.address ?? ""),
               message_id: header.messageId,
               in_reply_to: header.inReplyTo,
               subject: header.subject,
@@ -459,14 +472,20 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const visibleFilter = (scope: MessageListScope) =>
-    scope._tag === "snoozed"
-      ? scopeFilter(scope)
-      : sql`${scopeFilter(scope)} AND m.id NOT IN (SELECT message_id FROM message_snoozes)`;
+  const screenedFilter = sql`(m.sender = '' OR m.mailbox_id NOT IN (SELECT id FROM mailboxes WHERE role = 'inbox')
+    OR EXISTS (SELECT 1 FROM senders s WHERE s.address = m.sender AND s.decision = 'allowed'))`;
 
-  const listMessages = (scope: MessageListScope, limit: number) =>
+  const visibleFilter = (scope: MessageListScope, options: ListOptions) => {
+    const base =
+      scope._tag === "snoozed"
+        ? scopeFilter(scope)
+        : sql`${scopeFilter(scope)} AND m.id NOT IN (SELECT message_id FROM message_snoozes)`;
+    return options.hideScreened === true ? sql`${base} AND ${screenedFilter}` : base;
+  };
+
+  const listMessages = (scope: MessageListScope, limit: number, options: ListOptions = {}) =>
     sql<MessageRow>`
-      SELECT m.* FROM messages m WHERE ${visibleFilter(scope)} ORDER BY m.date DESC, m.uid DESC LIMIT ${limit}
+      SELECT m.* FROM messages m WHERE ${visibleFilter(scope, options)} ORDER BY m.date DESC, m.uid DESC LIMIT ${limit}
     `.pipe(
       Effect.map((rows) => rows.map(toMessage)),
       orDie,
@@ -590,23 +609,29 @@ const make = Effect.gen(function* () {
 
   const inboxFilter = sql`m.mailbox_id IN (SELECT id FROM mailboxes WHERE role = 'inbox')`;
 
-  const untriagedInbox = (limit: number) =>
+  const untriagedFilter = (options: ListOptions) =>
+    options.hideScreened === true
+      ? sql`${inboxFilter} AND t.message_id IS NULL AND ${screenedFilter}`
+      : sql`${inboxFilter} AND t.message_id IS NULL`;
+
+  const untriagedInbox = (limit: number, options: ListOptions = {}) =>
     sql<MessageRow>`
       SELECT m.* FROM messages m LEFT JOIN message_triage t ON t.message_id = m.id
-      WHERE ${inboxFilter} AND t.message_id IS NULL
+      WHERE ${untriagedFilter(options)}
       ORDER BY m.date DESC, m.uid DESC LIMIT ${limit}
     `.pipe(
       Effect.map((rows) => rows.map(toMessage)),
       orDie,
     );
 
-  const countUntriagedInbox = sql<{ readonly n: number }>`
-    SELECT count(*) AS n FROM messages m LEFT JOIN message_triage t ON t.message_id = m.id
-    WHERE ${inboxFilter} AND t.message_id IS NULL
-  `.pipe(
-    Effect.map((rows) => rows[0]?.n ?? 0),
-    orDie,
-  );
+  const countUntriagedInbox = (options: ListOptions = {}) =>
+    sql<{ readonly n: number }>`
+      SELECT count(*) AS n FROM messages m LEFT JOIN message_triage t ON t.message_id = m.id
+      WHERE ${untriagedFilter(options)}
+    `.pipe(
+      Effect.map((rows) => rows[0]?.n ?? 0),
+      orDie,
+    );
 
   const saveTriage = (entries: ReadonlyArray<MessageTriage>) =>
     sql

@@ -12,6 +12,7 @@ import { Context, Effect, Layer, Option, PubSub, Semaphore, Stream } from "effec
 import { AgentEvents } from "../agents/AgentEvents.ts";
 import { AgentStore } from "../agents/AgentStore.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
+import { MailScreener } from "../mail/MailScreener.ts";
 import { MailStore, type StoredMessage } from "../mail/MailStore.ts";
 
 export interface ThreadSnapshot {
@@ -54,6 +55,7 @@ const toItem = (message: StoredMessage): NewMailItem => ({
 const make = Effect.gen(function* () {
   const mailStore = yield* MailStore;
   const mailEvents = yield* MailEvents;
+  const screener = yield* MailScreener;
   const agentStore = yield* AgentStore;
   const agentEvents = yield* AgentEvents;
   const pubsub = yield* PubSub.sliding<AppNotification>(256);
@@ -90,7 +92,11 @@ const make = Effect.gen(function* () {
         const unread = arrived.filter((message) => !message.summary.flags.seen);
         if (unread.length === 0) return;
         const muted = new Set((yield* mailStore.mutedInboxMessages).map((match) => match.id));
-        const fresh = unread.filter((message) => !muted.has(message.summary.id));
+        const unmuted = unread.filter((message) => !muted.has(message.summary.id));
+        if (unmuted.length === 0) return;
+        yield* screener.screen;
+        const screened = yield* screener.hiddenAmong(unmuted.map((message) => message.summary.id));
+        const fresh = unmuted.filter((message) => !screened.has(message.summary.id));
         if (fresh.length === 0) return;
         yield* publish({ _tag: "NewMail", messages: fresh.map(toItem) });
       }),

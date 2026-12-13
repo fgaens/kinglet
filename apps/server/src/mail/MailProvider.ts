@@ -96,6 +96,7 @@ export interface MailConnection {
     path: string,
     uids: ReadonlyArray<number>,
   ) => Effect.Effect<void, MailProviderError>;
+  readonly createFolder: (path: string) => Effect.Effect<void, MailProviderError>;
   readonly append: (
     path: string,
     raw: Uint8Array,

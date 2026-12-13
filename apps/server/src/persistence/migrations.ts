@@ -175,4 +175,32 @@ export const migrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE accounts ADD COLUMN auth_json TEXT NOT NULL DEFAULT '{"_tag":"password"}'`;
   }),
+  "0011_screener": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE messages ADD COLUMN sender TEXT NOT NULL DEFAULT ''`;
+    yield* sql`
+      UPDATE messages SET sender = lower(trim(coalesce(json_extract(from_json, '$[0].address'), '')))
+    `;
+    yield* sql`CREATE INDEX messages_sender ON messages (sender)`;
+    yield* sql`
+      CREATE TABLE senders (
+        address TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        decision TEXT NOT NULL,
+        decided_at TEXT NOT NULL,
+        source TEXT NOT NULL,
+        suggestion_category TEXT,
+        suggestion_reason TEXT,
+        suggestion_provider TEXT,
+        suggested_at TEXT
+      )
+    `;
+    yield* sql`CREATE INDEX senders_decision ON senders (decision)`;
+    yield* sql`
+      CREATE TABLE screener_marks (
+        mailbox_id TEXT PRIMARY KEY REFERENCES mailboxes(id) ON DELETE CASCADE,
+        uid INTEGER NOT NULL
+      )
+    `;
+  }),
 };

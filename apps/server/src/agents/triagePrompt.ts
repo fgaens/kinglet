@@ -16,7 +16,7 @@ const sender = (message: MessageSummary) => {
   return first.name === "" ? first.address : `${first.name} <${first.address}>`;
 };
 
-const oneLine = (text: string, max: number) => {
+export const oneLine = (text: string, max: number) => {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
@@ -63,7 +63,7 @@ export interface ParsedTriage {
   readonly reason: string;
 }
 
-const firstJsonArray = (text: string): unknown => {
+export const firstJsonArray = (text: string): unknown => {
   for (let start = text.indexOf("["); start !== -1; start = text.indexOf("[", start + 1)) {
     for (let end = text.lastIndexOf("]"); end > start; end = text.lastIndexOf("]", end - 1)) {
       try {

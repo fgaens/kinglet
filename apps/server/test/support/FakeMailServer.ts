@@ -33,13 +33,19 @@ export interface FakeFolder {
 
 const noFlags: MessageFlags = { seen: false, flagged: false, answered: false, draft: false };
 
-export const rawMessage = (subject: string, body: string, from = "sender@example.com") =>
+export const rawMessage = (
+  subject: string,
+  body: string,
+  from = "sender@example.com",
+  references: ReadonlyArray<string> = [],
+) =>
   [
     `From: Sender <${from}>`,
     "To: jane@example.com",
     `Subject: ${subject}`,
     "Date: Tue, 01 Dec 2026 10:00:00 +0000",
     `Message-ID: <${subject.replace(/\W/g, "")}@example.com>`,
+    ...(references.length === 0 ? [] : [`References: ${references.join(" ")}`]),
     "Content-Type: text/plain; charset=utf-8",
     "",
     body,
@@ -55,6 +61,7 @@ export class FakeMailServer {
   connects = 0;
   readonly seenFlagsSet: Array<number> = [];
   readonly sent: Array<SentMessage> = [];
+  readonly createdFolders: Array<string> = [];
   smtpError: MailProviderError | null = null;
   beforeSourceReturned: Effect.Effect<void> = Effect.void;
   private readonly signals = Effect.runSync(PubSub.unbounded<void>({ replay: 1 }));
@@ -76,21 +83,26 @@ export class FakeMailServer {
       readonly flags?: Partial<MessageFlags>;
       readonly date?: Date;
       readonly inReplyTo?: string;
+      readonly from?: { readonly name: string; readonly address: string };
+      readonly to?: ReadonlyArray<{ readonly name: string; readonly address: string }>;
+      readonly messageId?: string;
+      readonly references?: ReadonlyArray<string>;
     } = {},
   ) {
     const folder = this.folders.get(path);
     if (folder === undefined) throw new Error(`no folder ${path}`);
     const uid = folder.nextUid++;
+    const from = options.from ?? { name: "Sender", address: "sender@example.com" };
     folder.messages.push({
       uid,
-      source: rawMessage(subject, `Body of ${subject}`),
+      source: rawMessage(subject, `Body of ${subject}`, from.address, options.references),
       header: {
         uid,
-        messageId: `<${uid}@example.com>`,
+        messageId: options.messageId ?? `<${uid}@example.com>`,
         inReplyTo: options.inReplyTo ?? null,
         subject,
-        from: [{ name: "Sender", address: "sender@example.com" }],
-        to: [{ name: "", address: "jane@example.com" }],
+        from: [from],
+        to: options.to ?? [{ name: "", address: "jane@example.com" }],
         cc: [],
         replyTo: [],
         date: options.date ?? new Date(Date.UTC(2026, 0, 1, 0, uid)),
@@ -217,6 +229,17 @@ export class FakeMailServer {
             folder.messages = folder.messages.filter((m) => !uids.includes(m.uid));
           }),
         ),
+      createFolder: (path) =>
+        Effect.suspend(() => {
+          if (this.folders.has(path)) {
+            return Effect.fail(
+              new MailProviderError({ reason: "protocol", message: `Folder ${path} exists` }),
+            );
+          }
+          this.addFolder(path, "other");
+          this.createdFolders.push(path);
+          return Effect.void;
+        }),
       append: (path, raw, flags) =>
         this.folder(path).pipe(
           Effect.map((folder) => {

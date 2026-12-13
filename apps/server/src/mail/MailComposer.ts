@@ -16,6 +16,7 @@ import { MailEvents } from "./MailEvents.ts";
 import type { MailProviderError } from "./MailProvider.ts";
 import { MailStore, type StoredMessage } from "./MailStore.ts";
 import { MailSync } from "./MailSync.ts";
+import { SenderStore } from "./SenderStore.ts";
 
 const composeError = (
   reason: ComposeError["reason"],
@@ -30,6 +31,7 @@ const make = Effect.gen(function* () {
   const store = yield* MailStore;
   const sync = yield* MailSync;
   const events = yield* MailEvents;
+  const senders = yield* SenderStore;
 
   const validate = (draft: Draft) => {
     const recipients = [...draft.to, ...draft.cc, ...draft.bcc];
@@ -126,6 +128,10 @@ const make = Effect.gen(function* () {
         adapter.send(target, mime.envelope, mime.raw),
       )
       .pipe(Effect.mapError(fromProvider));
+    yield* senders.recordContacted(
+      [...draft.to, ...draft.cc, ...draft.bcc].map((recipient) => recipient.address),
+      new Date().toISOString() as IsoDateTime,
+    );
     if (!findPreset(account.value.preset).storesSentCopy) {
       yield* storeSentCopy(draft.accountId, mime.raw);
     }

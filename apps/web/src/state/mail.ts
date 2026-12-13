@@ -59,11 +59,14 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
         "snoozes",
         "muted",
         "triage",
+        "screener",
       ];
     case "TriageChanged":
       return ["triage"];
     case "FollowUpsChanged":
       return ["followUps"];
+    case "ScreenerChanged":
+      return ["screener", "mailboxes", "messages:allInboxes"];
   }
 };
 
@@ -135,7 +138,9 @@ export const followUpsAtom = KingletClient.query("followUps.list", undefined, {
 
 export const dismissFollowUpAtom = KingletClient.mutation("followUps.dismiss");
 
-export const listViewAtom = Atom.make<"messages" | "followUps">("messages").pipe(Atom.keepAlive);
+export type ListView = "messages" | "followUps" | "screener" | "screenedOut";
+
+export const listViewAtom = Atom.make<ListView>("messages").pipe(Atom.keepAlive);
 
 export const mutedAtom = KingletClient.query("conversations.muted", undefined, {
   reactivityKeys: ["muted"],

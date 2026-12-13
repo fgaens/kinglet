@@ -4,6 +4,13 @@ import { openSettings } from "../lib/settingsRoute.ts";
 import { composeAtom } from "../state/mail.ts";
 import type { MessageActions } from "./useMessageActions.ts";
 
+export interface ScreenerShortcuts {
+  readonly next: () => void;
+  readonly previous: () => void;
+  readonly allow: () => void;
+  readonly deny: () => void;
+}
+
 export const isTypingTarget = (target: EventTarget | null) => {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable || target.closest('[role="dialog"]') !== null) return true;
@@ -13,8 +20,21 @@ export const isTypingTarget = (target: EventTarget | null) => {
 export const shortcutFor = (
   event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "target">,
   actions: MessageActions,
+  screener: ScreenerShortcuts | null = null,
 ): (() => void) | null => {
   if (event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) return null;
+  if (screener !== null) {
+    switch (event.key) {
+      case "j":
+        return screener.next;
+      case "k":
+        return screener.previous;
+      case "y":
+        return screener.allow;
+      case "n":
+        return screener.deny;
+    }
+  }
   switch (event.key) {
     case "j":
       return actions.next;
@@ -51,10 +71,10 @@ export const shortcutFor = (
   }
 };
 
-export function useMailShortcuts(actions: MessageActions) {
+export function useMailShortcuts(actions: MessageActions, screener: ScreenerShortcuts | null) {
   const composing = useAtomValue(composeAtom) !== null;
   const handle = useEffectEvent((event: KeyboardEvent) => {
-    const run = shortcutFor(event, actions);
+    const run = shortcutFor(event, actions, screener);
     if (run === null) return;
     event.preventDefault();
     run();

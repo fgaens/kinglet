@@ -22,6 +22,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const sections: Record<SettingsSection, SectionEntry> = {
   accounts: { label: "Accounts", icon: Info, component: () => <p>Accounts body</p> },
+  screener: { label: "Screener", icon: Info, component: () => <p>Screener body</p> },
   about: { label: "About", icon: Info, component: () => <p>About body</p> },
 };
 
