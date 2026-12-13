@@ -63,6 +63,9 @@ catalogs:
     mailparser:
       specifier: 3.15.4
       version: 3.15.4
+    markdown-it:
+      specifier: 15.0.3
+      version: 15.0.3
     nodemailer:
       specifier: 10.6.6
       version: 10.6.6
@@ -128,6 +131,9 @@ importers:
       '@kinglet/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@kinglet/markdown':
+        specifier: workspace:*
+        version: link:../../packages/markdown
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -165,6 +171,9 @@ importers:
       '@kinglet/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@kinglet/markdown':
+        specifier: workspace:*
+        version: link:../../packages/markdown
       dompurify:
         specifier: 'catalog:'
         version: 3.5.1
@@ -209,6 +218,16 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.12.4)(happy-dom@21.0.4)(jsdom@31.2.0)(vite@8.4.2(@types/node@24.12.4)(jiti@2.7.0)))
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.12.4)(happy-dom@21.0.4)(jsdom@31.2.0)(vite@8.4.2(@types/node@24.12.4)(jiti@2.7.0))
+
+  packages/markdown:
+    dependencies:
+      markdown-it:
+        specifier: 'catalog:'
+        version: 15.0.3
+    devDependencies:
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.12.4)(happy-dom@21.0.4)(jsdom@31.2.0)(vite@8.4.2(@types/node@24.12.4)(jiti@2.7.0))
@@ -1099,6 +1118,9 @@ packages:
   ajv@8.20.0:
     resolution: {integrity: sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==}
 
+  argparse@3.0.4:
+    resolution: {integrity: sha512-fwWK3Zq22l4XJJjx5mcBHGikIk+hJqO+32dPm0Jur7+rtG5x1scOjSfdT9ZKeWHPpsya/l0HHK4tDImBkTrtvA==}
+
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
     engines: {node: '>=12'}
@@ -1241,6 +1263,10 @@ packages:
   entities@7.0.1:
     resolution: {integrity: sha512-TWrgLOFUQTH994YUyl1yT4uyavY5nNB5muff+RtWaqNVCAK408b5ZnnbNAUEWLTCpum9w6arT70i1XdQ4UeOPA==}
     engines: {node: '>=0.12'}
+
+  entities@8.1.0:
+    resolution: {integrity: sha512-kxL7msIffSuh9aaFAMD7rxAIuTRMAHMeBtgHW2yUdWw732ZNh4MehkF2gdjvtdmikkaIP9bFDDJOPlsvm7avrA==}
+    engines: {node: '>=20.19.0'}
 
   entities@9.0.0:
     resolution: {integrity: sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==}
@@ -1556,9 +1582,16 @@ packages:
     resolution: {integrity: sha512-Nw1DNeA/jOrfezW5l2trZP4T1p8uCdZdA1wyD2magUIAyyKYp4ZkX/YSQ1g1rCq6oVBpmtNYK8ew5smRBj4+yg==}
     engines: {node: '>=20.0.0'}
 
+  markdown-it@15.0.3:
+    resolution: {integrity: sha512-+Az7Ojz3iRGu8KYMvJ6xVhvrxP3eE+vEtJX75Ow88XBpcQNV/0lGX5ZynIIBftREo4DC2jsveAMDaeltmm8QvQ==}
+    hasBin: true
+
   math-intrinsics@1.1.0:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
+
+  mdurl@2.1.0:
+    resolution: {integrity: sha512-1+HBaOx0zi/dQWht8rNv9MYf9qqpqL/kxI0hXImU6Y547zM6Sni8BQibt7ifgMcYtQg41ao3Ivd6cnSM86inpg==}
 
   media-typer@1.1.1:
     resolution: {integrity: sha512-yz3xRaG20c6/BOzvYoDaGtPmGscs7YivItZEEqe6GbwNfHuxu9YNmvnEkMzKldAGY4/80pRcQRZSEnhquk9XuQ==}
@@ -2653,6 +2686,8 @@ snapshots:
       json-schema-traverse: 1.0.0
       require-from-string: 2.0.2
 
+  argparse@3.0.4: {}
+
   assertion-error@2.0.1: {}
 
   atomic-sleep@1.0.0: {}
@@ -2784,6 +2819,8 @@ snapshots:
   entities@4.5.0: {}
 
   entities@7.0.1: {}
+
+  entities@8.1.0: {}
 
   entities@9.0.0: {}
 
@@ -3121,7 +3158,18 @@ snapshots:
       punycode.js: 2.3.1
       tlds: 1.261.0
 
+  markdown-it@15.0.3:
+    dependencies:
+      argparse: 3.0.4
+      entities: 8.1.0
+      linkify-it: 6.1.0
+      mdurl: 2.1.0
+      punycode.js: 2.3.1
+      uc.micro: 3.0.0
+
   math-intrinsics@1.1.0: {}
+
+  mdurl@2.1.0: {}
 
   media-typer@1.1.1: {}
 

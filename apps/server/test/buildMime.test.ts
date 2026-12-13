@@ -1,3 +1,4 @@
+import { simpleParser } from "mailparser";
 import { describe, expect, it } from "vitest";
 import { buildMime } from "../src/mail/compose/buildMime.ts";
 
@@ -12,6 +13,7 @@ describe("buildMime", () => {
       bcc: [{ name: "", address: "hidden@example.com" }],
       subject: "Re: Plans",
       text: "Sounds good",
+      html: "<p>Sounds good</p>",
       inReplyTo: "<a@x>",
       references: ["<r@x>", "<a@x>"],
     });
@@ -37,11 +39,34 @@ describe("buildMime", () => {
       bcc: [],
       subject: "Café ☕",
       text: "Één ding",
+      html: "<p>Één ding</p>",
       inReplyTo: null,
       references: [],
     });
     const raw = decode(mime.raw);
     expect(raw).toMatch(/Subject: =\?UTF-8\?/);
     expect(raw).not.toContain("In-Reply-To");
+  });
+
+  it("builds multipart/alternative with the text and html parts", async () => {
+    const mime = await buildMime({
+      from: { name: "Jane Doe", address: "jane@example.com" },
+      to: [{ name: "", address: "bob@example.com" }],
+      cc: [],
+      bcc: [],
+      subject: "Agenda",
+      text: "- **budget**",
+      html: "<ul><li><strong>budget</strong></li></ul>",
+      inReplyTo: null,
+      references: [],
+    });
+    const raw = decode(mime.raw);
+    expect(raw).toMatch(/^Content-Type: multipart\/alternative;/im);
+    expect(raw).toMatch(/^Content-Type: text\/plain; charset=utf-8/im);
+    expect(raw).toMatch(/^Content-Type: text\/html; charset=utf-8/im);
+    expect(raw.indexOf("text/plain")).toBeLessThan(raw.indexOf("text/html"));
+    const parsed = await simpleParser(Buffer.from(mime.raw));
+    expect(parsed.text?.trim()).toBe("- **budget**");
+    expect(parsed.html).toBe("<ul><li><strong>budget</strong></li></ul>");
   });
 });
