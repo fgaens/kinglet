@@ -12,7 +12,7 @@ import type {
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { composeFor, summaryText } from "../src/components/mail/FocusReply.tsx";
+import { composeFor, retarget, summaryText } from "../src/components/mail/FocusReply.tsx";
 import {
   DraftBadge,
   ReplyLaterStrip,
@@ -162,6 +162,25 @@ describe("composeFor", () => {
     const all = composeFor(detail, account, "replyAll", null);
     expect(all.cc).toBe("carol@example.com");
     expect(all.text.startsWith("\n\nOn ")).toBe(true);
+  });
+
+  it("keeps typed text when a newer message arrives and refreshes an untouched reply", () => {
+    const initial = composeFor(detail, account, "reply", null);
+    const newer: MessageDetail = {
+      ...detail,
+      summary: {
+        ...detail.summary,
+        id: "m2" as MessageId,
+        date: "2026-12-13T10:00:00.000Z" as IsoDateTime,
+      },
+      text: "Or Saturday?",
+    };
+    const next = composeFor(newer, account, "reply", null);
+    expect(retarget(initial, initial, next)).toBe(next);
+    expect(retarget(initial, { ...initial, replyToMessageId: "m9" as MessageId }, next)).toBe(next);
+    const typed = { ...initial, text: `Friday is fine.${initial.text}` };
+    expect(retarget(initial, typed, next)).toBeNull();
+    expect(retarget(initial, { ...initial, cc: "carol@example.com" }, next)).toBeNull();
   });
 });
 

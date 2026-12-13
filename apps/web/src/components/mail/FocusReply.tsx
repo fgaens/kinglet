@@ -82,6 +82,20 @@ export const composeFor = (
   };
 };
 
+const sameCompose = (a: ComposeState, b: ComposeState) =>
+  a.accountId === b.accountId &&
+  a.to === b.to &&
+  a.cc === b.cc &&
+  a.bcc === b.bcc &&
+  a.subject === b.subject &&
+  a.text === b.text;
+
+export const retarget = (
+  initial: ComposeState,
+  latest: ComposeState,
+  next: ComposeState,
+): ComposeState | null => (sameCompose(initial, latest) ? next : null);
+
 export const summaryText = (counts: Record<FocusOutcome, number>) =>
   (
     [
@@ -273,10 +287,13 @@ function ReplyPane(props: {
   readonly onSent: () => void;
   readonly onExit: () => void;
 }) {
-  if (props.detail === null || props.account === undefined) {
+  const [loaded, setLoaded] = useState(props.detail);
+  if (props.detail !== null && props.detail !== loaded) setLoaded(props.detail);
+  const detail = props.detail ?? loaded;
+  if (detail === null || props.account === undefined) {
     return <p className="p-6 text-sm text-muted">Loading…</p>;
   }
-  return <ReplyEditor {...props} detail={props.detail} account={props.account} />;
+  return <ReplyEditor {...props} detail={detail} account={props.account} />;
 }
 
 function ReplyEditor(props: {
@@ -291,23 +308,30 @@ function ReplyEditor(props: {
   const [mode, setMode] = useState<"reply" | "replyAll">("reply");
   const [version, setVersion] = useState(0);
   const [initial, setInitial] = useState(() => composeFor(detail, account, "reply", draftText));
-  const [composerText, setComposerText] = useState(initial.text);
-  const latest = useRef<ComposeState | null>(null);
+  const [latest, setLatest] = useState(initial);
+  const [target, setTarget] = useState(detail.summary.id);
 
   const restart = (next: ComposeState) => {
     setInitial(next);
+    setLatest(next);
     setVersion(version + 1);
   };
+
+  if (target !== detail.summary.id) {
+    setTarget(detail.summary.id);
+    const fresh = retarget(initial, latest, composeFor(detail, account, mode, draftText));
+    if (fresh !== null) restart(fresh);
+  }
 
   const switchMode = (next: "reply" | "replyAll") => {
     if (next === mode) return;
     setMode(next);
     const recipients = composeFor(detail, account, next, null);
-    restart({ ...(latest.current ?? initial), to: recipients.to, cc: recipients.cc });
+    restart({ ...latest, to: recipients.to, cc: recipients.cc });
   };
 
   const applyDraft = (text: string) =>
-    restart({ ...(latest.current ?? initial), text: composeFor(detail, account, mode, text).text });
+    restart({ ...latest, text: composeFor(detail, account, mode, text).text });
 
   return (
     <section aria-label="Reply" className="flex min-h-0 flex-col overflow-y-auto p-4 md:p-6">
@@ -336,7 +360,7 @@ function ReplyEditor(props: {
         <div className="ml-auto">
           <DraftControls
             entry={entry}
-            composerHasDraft={draftText !== null && composerText.startsWith(draftText)}
+            composerHasDraft={draftText !== null && latest.text.startsWith(draftText)}
             onUse={applyDraft}
           />
         </div>
@@ -344,12 +368,10 @@ function ReplyEditor(props: {
       <ComposeForm
         key={`${entry.id}:${version}`}
         initial={initial}
+        replyTo={detail.summary.id}
         onClose={props.onExit}
         onSent={props.onSent}
-        onChange={(draft) => {
-          latest.current = draft;
-          setComposerText(draft.text);
-        }}
+        onChange={setLatest}
         showDiscard={false}
       />
     </section>

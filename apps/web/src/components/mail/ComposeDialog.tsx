@@ -1,5 +1,10 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import { FOLLOW_UP_CHOICES, parseAddressList, type ComposeError } from "@kinglet/contracts";
+import {
+  FOLLOW_UP_CHOICES,
+  parseAddressList,
+  type ComposeError,
+  type MessageId,
+} from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Send } from "lucide-react";
@@ -35,6 +40,7 @@ export function ComposeForm(props: {
   readonly onSent?: () => void;
   readonly onChange?: (draft: ComposeState) => void;
   readonly showDiscard?: boolean;
+  readonly replyTo?: MessageId;
 }) {
   const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);
   const send = useAtomSet(sendMailAtom, { mode: "promiseExit" });
@@ -79,7 +85,7 @@ export function ComposeForm(props: {
           bcc: bcc.addresses,
           subject: draft.subject,
           text: draft.text,
-          replyToMessageId: draft.replyToMessageId,
+          replyToMessageId: props.replyTo ?? draft.replyToMessageId,
           ...(followUpDays === null ? {} : { followUpDays }),
         },
       },

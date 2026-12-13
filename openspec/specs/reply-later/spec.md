@@ -95,8 +95,10 @@ conversation at a time next to the reply composer used for replies elsewhere (Ma
 dictation, quoting, follow-up reminder), with a Reply / Reply all choice and the progress as "N of
 M". It SHALL offer Send (send, then the next conversation), Skip (next, entry stays), Done (remove
 the entry without replying, then next), Snooze (snooze the target, then next) and Exit. Entries that
-left the pile meanwhile SHALL be skipped. After the last conversation it SHALL show how many were
-sent, done, snoozed and skipped.
+left the pile meanwhile SHALL be skipped. When a newer message arrives in the shown conversation,
+a reply the user already edited SHALL be kept and sent as a reply to the newer message; an
+untouched reply SHALL be prepared again for the newer message. After the last conversation it SHALL
+show how many were sent, done, snoozed and skipped.
 
 #### Scenario: Walk the pile
 - **WHEN** the pile holds three conversations and the user sends a reply to the first and skips the
@@ -107,6 +109,10 @@ sent, done, snoozed and skipped.
 #### Scenario: Done without replying
 - **WHEN** the user chooses Done on a conversation
 - **THEN** the entry is removed, nothing is sent and the next conversation is shown
+
+#### Scenario: Newer message while typing
+- **WHEN** the user has typed "Friday is fine." and Bob's "Or Saturday?" arrives in the conversation
+- **THEN** the typed text stays in the composer and Send replies to "Or Saturday?"
 
 ### Requirement: AI reply drafts
 The user SHALL be able to request an AI draft for one entry or for all listed entries without a
