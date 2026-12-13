@@ -7,13 +7,19 @@ import { AgentThreads } from "./AgentThreads.ts";
 import { AgentUsage } from "./AgentUsage.ts";
 import { MailTriage } from "./MailTriage.ts";
 import { OneShotTurns } from "./OneShotTurns.ts";
+import { ReplyDrafts } from "./ReplyDrafts.ts";
 import { SenderSuggestions } from "./SenderSuggestions.ts";
 
 export const agentLayer = <R>(
   providers: Layer.Layer<AgentProviders>,
   mcp: Layer.Layer<AgentMcp, never, R>,
 ) =>
-  Layer.mergeAll(AgentThreads.layer, MailTriage.layer, SenderSuggestions.layer).pipe(
+  Layer.mergeAll(
+    AgentThreads.layer,
+    MailTriage.layer,
+    SenderSuggestions.layer,
+    ReplyDrafts.layer,
+  ).pipe(
     Layer.provideMerge(OneShotTurns.layer),
     Layer.provideMerge(AgentUsage.layer),
     Layer.provideMerge(Layer.mergeAll(AgentStore.layer, AgentEvents.layer, providers, mcp)),

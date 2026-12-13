@@ -54,6 +54,8 @@ export const shortcutFor = (
       return actions.openMoveSender;
     case "m":
       return actions.toggleMute;
+    case "l":
+      return actions.toggleReplyLater;
     case "r":
       return () => actions.reply("reply");
     case "a":

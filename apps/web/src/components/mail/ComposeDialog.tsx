@@ -1,9 +1,14 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import { FOLLOW_UP_CHOICES, parseAddressList, type ComposeError } from "@kinglet/contracts";
+import {
+  FOLLOW_UP_CHOICES,
+  parseAddressList,
+  type ComposeError,
+  type MessageId,
+} from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Send } from "lucide-react";
-import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
 import { dictationSupported, useDictation } from "../../lib/dictation.ts";
 import {
   accountsAtom,
@@ -29,7 +34,14 @@ const MarkdownPreview = lazy(() =>
 const textArea =
   "min-h-64 w-full resize-y rounded-md border border-border bg-surface-raised p-2.5 font-[inherit] text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent/20";
 
-function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: () => void }) {
+export function ComposeForm(props: {
+  readonly initial: ComposeState;
+  readonly onClose: () => void;
+  readonly onSent?: () => void;
+  readonly onChange?: (draft: ComposeState) => void;
+  readonly showDiscard?: boolean;
+  readonly replyTo?: MessageId;
+}) {
   const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);
   const send = useAtomSet(sendMailAtom, { mode: "promiseExit" });
   const setNotice = useAtomSet(noticeAtom);
@@ -42,6 +54,8 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
   const replying = props.initial.replyToMessageId !== null;
 
   const update = (patch: Partial<ComposeState>) => setDraft((value) => ({ ...value, ...patch }));
+  const changed = useEffectEvent((value: ComposeState) => props.onChange?.(value));
+  useEffect(() => changed(draft), [draft]);
   const body = useRef<HTMLTextAreaElement>(null);
   const dictation = useDictation(body, draft.text, (text) => update({ text }));
 
@@ -71,7 +85,7 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
           bcc: bcc.addresses,
           subject: draft.subject,
           text: draft.text,
-          replyToMessageId: draft.replyToMessageId,
+          replyToMessageId: props.replyTo ?? draft.replyToMessageId,
           ...(followUpDays === null ? {} : { followUpDays }),
         },
       },
@@ -87,7 +101,7 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
       return;
     }
     setNotice({ id: Date.now(), text: "Message sent" });
-    props.onClose();
+    (props.onSent ?? props.onClose)();
   };
 
   return (
@@ -219,7 +233,7 @@ function ComposeForm(props: { readonly initial: ComposeState; readonly onClose: 
             <MicButton listening={dictation.listening} onToggle={dictation.toggle} />
           )
         ) : null}
-        <Button onClick={props.onClose}>Discard</Button>
+        {props.showDiscard === false ? null : <Button onClick={props.onClose}>Discard</Button>}
         <Button type="submit" variant="primary" disabled={busy}>
           <Send className="size-4" />
           {busy ? "Sending…" : "Send"}

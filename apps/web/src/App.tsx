@@ -2,6 +2,7 @@ import { useAtom, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { AssistantPanel } from "./components/assistant/AssistantPanel.tsx";
 import { ComposeDialog } from "./components/mail/ComposeDialog.tsx";
 import { FeedView } from "./components/mail/FeedView.tsx";
+import { FocusReply } from "./components/mail/FocusReply.tsx";
 import { PaperTrailView } from "./components/mail/PaperTrailView.tsx";
 import { FollowUpList } from "./components/mail/FollowUpList.tsx";
 import { MessageList } from "./components/mail/MessageList.tsx";
@@ -91,6 +92,7 @@ export function App() {
         )}
       />
       <ComposeDialog />
+      <FocusReply />
       <SettingsOverlay />
       <Notice />
     </>

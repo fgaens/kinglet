@@ -9,6 +9,7 @@ import {
   File,
   Folder,
   Inbox,
+  MessageSquareReply,
   Newspaper,
   Plus,
   Receipt,
@@ -34,6 +35,7 @@ import {
   snoozesAtom,
   syncNowAtom,
 } from "../../state/mail.ts";
+import { replyLaterAtom, waitingEntries } from "../../state/replyLater.ts";
 import { screenerSummaryAtom } from "../../state/screener.ts";
 import { destinationSummaryAtom } from "../../state/senders.ts";
 import { settingsAtom } from "../../state/settings.ts";
@@ -62,6 +64,7 @@ export const sameScope = (a: MessageListScope, b: MessageListScope) => {
       return b._tag === "sender" && a.address === b.address;
     case "allInboxes":
     case "snoozed":
+    case "replyLater":
       return a._tag === b._tag;
   }
 };
@@ -196,6 +199,9 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
   const accountList = AsyncResult.getOrElse(accounts, () => []);
   const mailboxList = AsyncResult.getOrElse(mailboxes, () => []);
   const destinations = AsyncResult.getOrElse(useAtomValue(destinationSummaryAtom), () => null);
+  const replyLater = waitingEntries(
+    AsyncResult.getOrElse(useAtomValue(replyLaterAtom), () => []),
+  ).length;
 
   const select = (next: MessageListScope) => {
     setListView("messages");
@@ -229,6 +235,13 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
           showingMessages && sameScope(scope, { _tag: "destination", destination: "paperTrail" })
         }
         onClick={() => select({ _tag: "destination", destination: "paperTrail" })}
+      />
+      <NavItem
+        icon={MessageSquareReply}
+        label="Reply later"
+        count={replyLater}
+        active={showingMessages && scope._tag === "replyLater"}
+        onClick={() => select({ _tag: "replyLater" })}
       />
       <NavItem
         icon={Clock}

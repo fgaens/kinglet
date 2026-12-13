@@ -58,6 +58,14 @@ import {
   SetDestinationInput,
 } from "./senders.ts";
 import { SideDestination } from "./destinations.ts";
+import {
+  ReplyDraftAllResult,
+  ReplyLaterAddResult,
+  ReplyLaterEntry,
+  ReplyLaterError,
+  ReplyLaterId,
+  ReplyLaterIds,
+} from "./replyLater.ts";
 import { ServerInfo } from "./server.ts";
 import { ServerSettings, ServerSettingsPatch, SettingsError } from "./settings.ts";
 import { Snooze } from "./snooze.ts";
@@ -127,6 +135,24 @@ export class KingletRpcs extends RpcGroup.make(
   }),
   Rpc.make("conversations.unmute", { payload: { id: ConversationId }, error: MailError }),
   Rpc.make("conversations.muted", { success: Schema.Array(MutedConversation) }),
+  Rpc.make("replyLater.list", { success: Schema.Array(ReplyLaterEntry) }),
+  Rpc.make("replyLater.add", {
+    payload: { messageIds: MessageIds },
+    success: ReplyLaterAddResult,
+    error: ReplyLaterError,
+  }),
+  Rpc.make("replyLater.remove", { payload: { ids: ReplyLaterIds }, error: ReplyLaterError }),
+  Rpc.make("replyLater.draft", {
+    payload: { id: ReplyLaterId, provider: AgentProviderKind },
+    error: ReplyLaterError,
+  }),
+  Rpc.make("replyLater.draftAll", {
+    payload: { provider: AgentProviderKind },
+    success: ReplyDraftAllResult,
+    error: ReplyLaterError,
+  }),
+  Rpc.make("replyLater.discardDraft", { payload: { id: ReplyLaterId }, error: ReplyLaterError }),
+  Rpc.make("replyLater.cancelDrafts"),
   Rpc.make("followUps.dismiss", { payload: { id: FollowUpId }, error: FollowUpError }),
   Rpc.make("mail.send", { payload: { draft: Draft }, success: SendResult, error: ComposeError }),
   Rpc.make("mail.events", { success: MailEvent, stream: true }),

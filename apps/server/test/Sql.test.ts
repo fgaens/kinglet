@@ -94,3 +94,48 @@ it.effect("keeps Screener senders when adding destinations to an existing databa
     ]);
   }),
 );
+
+it.effect("adds the Reply Later tables to an existing database", () =>
+  Effect.gen(function* () {
+    const dir = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-sql-"));
+    const file = NodePath.join(dir, "kinglet.sqlite");
+    const before = Object.fromEntries(Object.entries(migrations).filter(([name]) => name < "0013"));
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO accounts (id, provider, preset, email, display_name, config_json,
+          sync_status_json, created_at)
+        VALUES ('a1', 'imap', 'custom', 'jane@example.com', 'Jane Doe', '{}', '{}',
+          '2026-12-01T00:00:00.000Z')
+      `;
+      yield* sql`
+        INSERT INTO senders (address, name, destination, destination_at)
+        VALUES ('news@example.org', '', 'feed', '2026-12-04T00:00:00.000Z')
+      `;
+    }).pipe(
+      Effect.provide(
+        SqliteMigrator.layer({ loader: SqliteMigrator.fromRecord(before) }).pipe(
+          Layer.provideMerge(SqliteClient.layer({ filename: file })),
+        ),
+      ),
+    );
+    const result = yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO reply_later (id, account_id, subject, from_name, from_address, added_at)
+        VALUES ('r1', 'a1', 'Lunch on Friday?', 'Bob Doe', 'bob@example.com',
+          '2026-12-05T00:00:00.000Z')
+      `;
+      yield* sql`
+        INSERT INTO reply_later_message_ids (entry_id, message_id_header)
+        VALUES ('r1', '<lunch@example.com>')
+      `;
+      const senders = yield* sql`SELECT address, destination FROM senders`;
+      yield* sql`DELETE FROM accounts WHERE id = 'a1'`;
+      const left = yield* sql`SELECT count(*) AS n FROM reply_later_message_ids`;
+      return { senders, left };
+    }).pipe(Effect.provide(makeSqlLayer(file)));
+    expect(result.senders).toEqual([{ address: "news@example.org", destination: "feed" }]);
+    expect(result.left).toEqual([{ n: 0 }]);
+  }),
+);

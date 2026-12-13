@@ -5,9 +5,18 @@ import {
   type MessageListScope,
   type MessageSummary,
   type MessageTriage,
+  type ReplyLaterDraft,
 } from "@kinglet/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { Clock, Flag, Menu, Paperclip, SquarePen } from "lucide-react";
+import {
+  Clock,
+  Crosshair,
+  Flag,
+  Menu,
+  MessageSquareReply,
+  Paperclip,
+  SquarePen,
+} from "lucide-react";
 import { useState } from "react";
 import { displayName, formatListDate } from "../../lib/format.ts";
 import {
@@ -25,7 +34,10 @@ import {
   triageAtom,
   triageFilterAtom,
 } from "../../state/mail.ts";
+import { useReplyLater } from "../../hooks/useReplyLater.ts";
+import { rowReplyLater, waitingEntries, type RowReplyLater } from "../../state/replyLater.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
+import { ReplyLaterBar } from "./ReplyLaterBar.tsx";
 import { TriageBadge, TriageBar } from "./TriageBar.tsx";
 
 const accountColors = [
@@ -37,25 +49,87 @@ const accountColors = [
   "bg-violet-500",
 ];
 
+export function ReplyLaterToggle(props: {
+  readonly state: RowReplyLater;
+  readonly selected: boolean;
+  readonly onToggle: () => void;
+}) {
+  const label = props.state === "in" ? "Remove from Reply later" : "Add to Reply later";
+  const visible =
+    props.state === "out" ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" : "";
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={props.state === "in"}
+      onClick={props.onToggle}
+      className={`flex w-9 shrink-0 items-start justify-center border-b border-border pt-3 ${
+        props.selected ? "bg-accent-soft" : "hover:bg-surface"
+      }`}
+    >
+      <MessageSquareReply
+        className={`size-4 ${visible} ${
+          props.state === "in"
+            ? "fill-accent-soft text-accent"
+            : props.state === "suggested"
+              ? "text-accent"
+              : "text-muted"
+        }`}
+      />
+    </button>
+  );
+}
+
+export function DraftBadge(props: { readonly draft: ReplyLaterDraft | null }) {
+  const draft = props.draft;
+  if (draft === null) return null;
+  const tone =
+    draft.status === "ready"
+      ? "bg-accent-soft text-accent"
+      : draft.status === "failed"
+        ? "bg-danger/15 text-danger"
+        : "bg-surface text-muted";
+  const label =
+    draft.status === "ready"
+      ? draft.stale
+        ? "Draft (older)"
+        : "Draft ready"
+      : draft.status === "failed"
+        ? "Draft failed"
+        : "Drafting…";
+  return (
+    <span
+      title={draft.error ?? undefined}
+      className={`shrink-0 rounded px-1.5 py-px text-[11px] font-medium ${tone}`}
+    >
+      {label}
+    </span>
+  );
+}
+
 export function MessageRow(props: {
   readonly message: MessageSummary;
   readonly selected: boolean;
   readonly accountColor: string | null;
   readonly triage: MessageTriage | undefined;
   readonly snoozedUntil: string | undefined;
+  readonly replyLater?: RowReplyLater | undefined;
+  readonly draft?: ReplyLaterDraft | null | undefined;
+  readonly onToggleReplyLater?: (() => void) | undefined;
   readonly onOpen: () => void;
 }) {
   const { message } = props;
   const unread = !message.flags.seen;
   return (
-    <li>
+    <li className="group flex min-w-0">
       <button
         type="button"
         onClick={props.onOpen}
         aria-current={props.selected ? "true" : undefined}
-        className={`flex w-full min-w-0 flex-col gap-0.5 overflow-hidden border-b border-border px-4 py-2.5 text-left ${
-          props.selected ? "bg-accent-soft" : "hover:bg-surface"
-        }`}
+        className={`flex w-full min-w-0 flex-1 flex-col gap-0.5 overflow-hidden border-b border-border py-2.5 pl-4 text-left ${
+          props.onToggleReplyLater === undefined ? "pr-4" : "pr-1"
+        } ${props.selected ? "bg-accent-soft" : "hover:bg-surface"}`}
       >
         <div className="flex items-center gap-2">
           {unread ? (
@@ -90,6 +164,7 @@ export function MessageRow(props: {
           >
             {message.subject || "(no subject)"}
           </span>
+          {props.draft === undefined ? null : <DraftBadge draft={props.draft} />}
           {props.triage === undefined ? null : <TriageBadge triage={props.triage} />}
         </div>
         {message.snippet === "" ? null : (
@@ -98,7 +173,30 @@ export function MessageRow(props: {
           </span>
         )}
       </button>
+      {props.onToggleReplyLater === undefined ? null : (
+        <ReplyLaterToggle
+          state={props.replyLater ?? "out"}
+          selected={props.selected}
+          onToggle={props.onToggleReplyLater}
+        />
+      )}
     </li>
+  );
+}
+
+export const waitingText = (count: number) =>
+  count === 1 ? "1 waiting in Reply later" : `${count} waiting in Reply later`;
+
+export function ReplyLaterStrip(props: { readonly count: number; readonly onFocus: () => void }) {
+  if (props.count === 0) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b border-border bg-accent-soft/50 px-4 py-1.5 text-sm">
+      <MessageSquareReply className="size-4 shrink-0 text-accent" />
+      <span className="min-w-0 flex-1 truncate">{waitingText(props.count)}</span>
+      <Button variant="ghost" className="h-7 px-2 text-xs" onClick={props.onFocus}>
+        <Crosshair className="size-3.5" /> Focus &amp; Reply
+      </Button>
+    </div>
   );
 }
 
@@ -112,6 +210,8 @@ export const scopeTitle = (scope: Exclude<MessageListScope, { readonly _tag: "ma
       return DESTINATION_LABELS[scope.destination];
     case "sender":
       return scope.address;
+    case "replyLater":
+      return "Reply later";
   }
 };
 
@@ -131,6 +231,11 @@ export function MessageList(props: {
   const filter = useAtomValue(triageFilterAtom);
   const snoozes = AsyncResult.getOrElse(useAtomValue(snoozesAtom), () => []);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const replyLater = useReplyLater();
+  const pileView = scope._tag === "replyLater";
+  const drafts = new Map(
+    replyLater.entries.map((entry) => [entry.messageId as string, entry.draft]),
+  );
 
   const title =
     scope._tag === "mailbox"
@@ -193,8 +298,15 @@ export function MessageList(props: {
           <SquarePen className="size-4" />
         </IconButton>
       </header>
+      {inboxView ? (
+        <ReplyLaterStrip
+          count={waitingEntries(replyLater.entries).length}
+          onFocus={replyLater.focus}
+        />
+      ) : null}
+      {pileView ? <ReplyLaterBar /> : null}
       {inboxView && list !== null && list.messages.length > 0 ? (
-        <TriageBar messages={list.messages} triage={triage} />
+        <TriageBar messages={list.messages} triage={triage} replyLater={replyLater} />
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {list === null ? (
@@ -205,9 +317,11 @@ export function MessageList(props: {
           <p className="p-6 text-center text-sm text-muted">
             {accounts.length === 0
               ? "Add an account to see your mail."
-              : activeFilter === null
-                ? "No messages here."
-                : "No loaded messages with this label."}
+              : pileView
+                ? "Nothing waiting. Add conversations with l or the reply-later button."
+                : activeFilter === null
+                  ? "No messages here."
+                  : "No loaded messages with this label."}
           </p>
         ) : (
           <ul>
@@ -219,6 +333,9 @@ export function MessageList(props: {
                 accountColor={colorFor(message.accountId)}
                 triage={triage.get(message.id)}
                 snoozedUntil={snoozeTimes.get(message.id)}
+                replyLater={rowReplyLater(message.id, replyLater.inPile, triage.get(message.id))}
+                draft={pileView ? (drafts.get(message.id) ?? null) : undefined}
+                onToggleReplyLater={() => void replyLater.toggle(message.id)}
                 onOpen={() => {
                   setSelectedId(message.id);
                   props.onOpenMessage();

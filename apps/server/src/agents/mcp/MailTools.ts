@@ -8,6 +8,7 @@ import {
   DESTINATION_LABELS,
   SENDER_CATEGORY_LABELS,
   SenderDestination,
+  ReplyLaterId,
   normalizeSender,
   type Account,
   type Address,
@@ -24,6 +25,7 @@ import { MailDestinations } from "../../mail/MailDestinations.ts";
 import { MailScreener } from "../../mail/MailScreener.ts";
 import { MailStore, type StoredMailbox, type StoredMessage } from "../../mail/MailStore.ts";
 import { MailSync } from "../../mail/MailSync.ts";
+import { ReplyLater } from "../../mail/ReplyLater.ts";
 import type { ApprovalRequest } from "../AgentProvider.ts";
 import { AgentThreads } from "../AgentThreads.ts";
 
@@ -251,6 +253,51 @@ const SetSenderDestination = Tool.make("set_sender_destination", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const ReplyLaterInfo = Schema.Struct({
+  id: Schema.String,
+  accountId: Schema.String,
+  subject: Schema.String,
+  from: Schema.String,
+  addedAt: Schema.String,
+  messageId: Schema.String,
+  date: Schema.String,
+  snoozedUntil: Schema.NullOr(Schema.String),
+  draft: Schema.NullOr(Schema.String),
+});
+
+const ListReplyLater = Tool.make("list_reply_later", {
+  description:
+    "List the Reply later pile: conversations the user wants to answer, oldest added first, with the message to reply to (messageId), when it was added, its snooze time if snoozed and the state of an AI draft (pending, ready or failed).",
+  success: Schema.Struct({ entries: Schema.Array(ReplyLaterInfo) }),
+  failure: ToolFailure,
+})
+  .annotate(Tool.Title, "List Reply later")
+  .annotate(Tool.Readonly, true);
+
+const AddToReplyLater = Tool.make("add_to_reply_later", {
+  description:
+    "Add the conversation of a message to the user's Reply later pile. Nothing changes on the mail server. Asks the user first.",
+  parameters: Schema.Struct({ messageId: MessageId }),
+  success: Schema.Struct({ id: Schema.String }),
+  failure: ToolFailure,
+  dependencies: [McpCaller],
+})
+  .annotate(Tool.Title, "Add to Reply later")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const RemoveFromReplyLater = Tool.make("remove_from_reply_later", {
+  description:
+    "Remove a conversation from the Reply later pile by its entry id from list_reply_later. Its mail is not changed. Asks the user first.",
+  parameters: Schema.Struct({ id: ReplyLaterId }),
+  success: Schema.Struct({ removed: Schema.Boolean }),
+  failure: ToolFailure,
+  dependencies: [McpCaller],
+})
+  .annotate(Tool.Title, "Remove from Reply later")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
 const AskOption = Schema.Struct({
   label: Schema.String.check(Schema.isMinLength(1)),
   description: Schema.String,
@@ -291,6 +338,9 @@ export const MailToolkit = Toolkit.make(
   ScreenSender,
   ListSenders,
   SetSenderDestination,
+  ListReplyLater,
+  AddToReplyLater,
+  RemoveFromReplyLater,
   AskUser,
 );
 
@@ -371,6 +421,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
     const threads = yield* AgentThreads;
     const screener = yield* MailScreener;
     const destinations = yield* MailDestinations;
+    const replyLater = yield* ReplyLater;
 
     const approved = (request: ApprovalRequest) =>
       Effect.gen(function* () {
@@ -611,6 +662,43 @@ export const MailToolHandlers = MailToolkit.toLayer(
             .setDestination([normalized], destination)
             .pipe(Effect.mapError(failure));
           return { address: normalized, destination };
+        }),
+      list_reply_later: () =>
+        replyLater.list.pipe(
+          Effect.map((entries) => ({
+            entries: entries.map((entry) => ({
+              id: entry.id,
+              accountId: entry.accountId,
+              subject: entry.subject,
+              from: formatAddressInput(entry.from),
+              addedAt: entry.addedAt,
+              messageId: entry.messageId,
+              date: entry.date,
+              snoozedUntil: entry.snoozedUntil,
+              draft: entry.draft?.status ?? null,
+            })),
+          })),
+        ),
+      add_to_reply_later: ({ messageId }) =>
+        Effect.gen(function* () {
+          const messages = yield* existing([messageId]);
+          yield* approved({
+            toolName: "add_to_reply_later",
+            detail: `Add to Reply later:\n${describe(messages)}`,
+          });
+          const result = yield* replyLater.add([messageId]).pipe(Effect.mapError(failure));
+          return { id: result.ids[0] ?? "" };
+        }),
+      remove_from_reply_later: ({ id }) =>
+        Effect.gen(function* () {
+          const entry = (yield* replyLater.list).find((candidate) => candidate.id === id);
+          if (entry === undefined) return yield* fail("This conversation is not in Reply later");
+          yield* approved({
+            toolName: "remove_from_reply_later",
+            detail: `Remove from Reply later:\n• "${entry.subject || "(no subject)"}" from ${formatAddressInput(entry.from) || "unknown sender"}`,
+          });
+          yield* replyLater.remove([id]).pipe(Effect.mapError(failure));
+          return { removed: true };
         }),
       ask_user: (input) =>
         Effect.gen(function* () {

@@ -14,6 +14,9 @@ const actions = () =>
     openMoveSender: vi.fn(),
     muted: false,
     toggleMute: vi.fn(),
+    inReplyLater: false,
+    toggleReplyLater: vi.fn(),
+    focusReply: vi.fn(),
     next: vi.fn(),
     previous: vi.fn(),
     archive: vi.fn(),
@@ -46,6 +49,8 @@ describe("shortcutFor", () => {
     shortcutFor(press("m"), a)?.();
     shortcutFor(press("v"), a)?.();
     shortcutFor(press("d"), a)?.();
+    shortcutFor(press("l"), a)?.();
+    expect(a.toggleReplyLater).toHaveBeenCalledOnce();
     expect(a.openMoveSender).toHaveBeenCalledOnce();
     expect(a.archive).toHaveBeenCalledOnce();
     expect(a.openSnooze).toHaveBeenCalledOnce();
