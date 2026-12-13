@@ -100,7 +100,7 @@ const make = Effect.gen(function* () {
   const orDie = Effect.orDie;
 
   const targets = sql`
-    SELECT r.*, (
+    SELECT r.*, r.rowid AS seq, (
       SELECT t.id FROM messages t JOIN mailboxes tb ON tb.id = t.mailbox_id
       WHERE t.account_id = r.account_id
         AND tb.role NOT IN ('sent', 'drafts', 'trash', 'junk')
@@ -115,7 +115,7 @@ const make = Effect.gen(function* () {
   const rows = sql<Row>`
     SELECT e.*, tm.message_id AS target_header FROM (${targets}) e
     LEFT JOIN messages tm ON tm.id = e.target
-    ORDER BY e.added_at, e.id
+    ORDER BY e.added_at, e.seq
   `.pipe(
     Effect.map((list) => list.map(toRow)),
     orDie,

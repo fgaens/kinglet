@@ -132,6 +132,26 @@ describe("Reply Later pile", () => {
     ),
   );
 
+  it.live("keeps the order in which messages were added at the same moment", () => {
+    const subjects = ["Topic 6", "Topic 2", "Topic 5", "Topic 1", "Topic 4", "Topic 3"];
+    return withPile(
+      (fake) => {
+        for (const subject of subjects) {
+          fake.deliver("INBOX", subject, {
+            messageId: `<${subject.replace(" ", "-")}@example.com>`,
+          });
+        }
+      },
+      ({ client, idOf, pile }) =>
+        Effect.gen(function* () {
+          const ids = yield* Effect.forEach(subjects, idOf);
+          yield* client["replyLater.add"]({ messageIds: ids });
+          expect((yield* pile).map((entry) => entry.subject)).toEqual(subjects);
+          expect(yield* subjectsIn(client, replyLaterScope)).toEqual(subjects);
+        }),
+    );
+  });
+
   it.live("adds several messages at once and reports how many are new", () =>
     withPile(lunch, ({ client, idOf, pile }) =>
       Effect.gen(function* () {

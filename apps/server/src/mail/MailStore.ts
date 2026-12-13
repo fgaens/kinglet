@@ -468,7 +468,7 @@ const make = Effect.gen(function* () {
   const destinationOf = sql`coalesce((SELECT d.destination FROM senders d WHERE d.address = m.sender), 'imbox')`;
 
   const replyLaterTargets = sql`
-    SELECT r.id AS entry_id, r.added_at, (
+    SELECT r.id AS entry_id, r.rowid AS seq, r.added_at, (
       SELECT t.id FROM messages t JOIN mailboxes tb ON tb.id = t.mailbox_id
       WHERE t.account_id = r.account_id
         AND tb.role NOT IN ('sent', 'drafts', 'trash', 'junk')
@@ -517,7 +517,7 @@ const make = Effect.gen(function* () {
     (scope._tag === "replyLater"
       ? sql<MessageRow>`
           SELECT m.* FROM (${replyLaterTargets}) rl JOIN messages m ON m.id = rl.target
-          WHERE ${visibleFilter(scope, options)} ORDER BY rl.added_at, rl.entry_id LIMIT ${limit}
+          WHERE ${visibleFilter(scope, options)} ORDER BY rl.added_at, rl.seq LIMIT ${limit}
         `
       : sql<MessageRow>`
           SELECT m.* FROM messages m WHERE ${visibleFilter(scope, options)} ORDER BY m.date DESC, m.uid DESC LIMIT ${limit}

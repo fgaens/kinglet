@@ -54,7 +54,7 @@ const make = Effect.gen(function* () {
       yield* sync.trigger(accountId);
     });
 
-  const addOne = (messageId: MessageId) =>
+  const addOne = (messageId: MessageId, addedAt: IsoDateTime) =>
     Effect.gen(function* () {
       const found = yield* store.getMessage(messageId);
       if (Option.isNone(found)) return Option.none<readonly [ReplyLaterId, boolean]>();
@@ -76,7 +76,7 @@ const make = Effect.gen(function* () {
           subject: message.summary.subject,
           fromName: from?.name ?? "",
           fromAddress: from?.address ?? "",
-          addedAt: now(),
+          addedAt,
         });
       }
       yield* entries.addHeaders(id, headers);
@@ -85,7 +85,8 @@ const make = Effect.gen(function* () {
     });
 
   const add = Effect.fn("ReplyLater.add")(function* (messageIds: ReadonlyArray<MessageId>) {
-    const results = yield* Effect.forEach(messageIds, addOne);
+    const addedAt = now();
+    const results = yield* Effect.forEach(messageIds, (messageId) => addOne(messageId, addedAt));
     const kept = results.flatMap((result) => (Option.isSome(result) ? [result.value] : []));
     if (kept.length === 0) {
       const known = yield* store.getMessages(messageIds);
