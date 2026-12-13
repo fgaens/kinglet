@@ -10,7 +10,7 @@ import { Switch } from "../ui/Switch.tsx";
 
 const senders = (n: number) => (n === 1 ? "1 sender" : `${n} senders`);
 
-function SettingRow(props: {
+export function SettingRow(props: {
   readonly id: string;
   readonly title: string;
   readonly description: string;

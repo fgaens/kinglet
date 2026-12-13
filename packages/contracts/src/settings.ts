@@ -10,8 +10,28 @@ export const ScreenerSettings = Schema.Struct({
 });
 export type ScreenerSettings = typeof ScreenerSettings.Type;
 
+export const NewMailPolicy = Schema.Literals(["imbox", "selected", "smart"]);
+export type NewMailPolicy = typeof NewMailPolicy.Type;
+
+export const NEW_MAIL_POLICIES: ReadonlyArray<NewMailPolicy> = NewMailPolicy.literals;
+
+export const AssistantNotificationSettings = Schema.Struct({
+  finished: flag(true),
+  approval: flag(true),
+  question: flag(true),
+  failed: flag(true),
+});
+export type AssistantNotificationSettings = typeof AssistantNotificationSettings.Type;
+
+export const NotificationSettings = Schema.Struct({
+  newMail: NewMailPolicy.pipe(Schema.withDecodingDefault(Effect.succeed("imbox" as const))),
+  assistant: AssistantNotificationSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+});
+export type NotificationSettings = typeof NotificationSettings.Type;
+
 export const ServerSettings = Schema.Struct({
   screener: ScreenerSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  notifications: NotificationSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -24,6 +44,19 @@ export const ServerSettingsPatch = Schema.Struct({
       moveScreenedOut: Schema.optionalKey(Schema.Boolean),
     }),
   ),
+  notifications: Schema.optionalKey(
+    Schema.Struct({
+      newMail: Schema.optionalKey(NewMailPolicy),
+      assistant: Schema.optionalKey(
+        Schema.Struct({
+          finished: Schema.optionalKey(Schema.Boolean),
+          approval: Schema.optionalKey(Schema.Boolean),
+          question: Schema.optionalKey(Schema.Boolean),
+          failed: Schema.optionalKey(Schema.Boolean),
+        }),
+      ),
+    }),
+  ),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -33,6 +66,10 @@ export const applySettingsPatch = (
 ): ServerSettings => ({
   ...settings,
   screener: { ...settings.screener, ...patch.screener },
+  notifications: {
+    newMail: patch.notifications?.newMail ?? settings.notifications.newMail,
+    assistant: { ...settings.notifications.assistant, ...patch.notifications?.assistant },
+  },
 });
 
 export class SettingsError extends Schema.TaggedError<SettingsError>()("SettingsError", {

@@ -3,19 +3,30 @@ import { Effect, Stream } from "effect";
 import { Atom } from "effect/reactivity";
 import { KingletClient } from "../rpc/client.ts";
 
-const STORAGE_KEY = "kinglet.notifications";
+export const STORAGE_KEY = "kinglet.notifications";
 
 export const notificationsSupported = typeof window !== "undefined" && "Notification" in window;
 
-const storedEnabled = () =>
-  notificationsSupported &&
-  window.localStorage.getItem(STORAGE_KEY) === "on" &&
-  Notification.permission === "granted";
+const readStored = () => {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+};
+
+export const storedEnabled = () =>
+  notificationsSupported && readStored() === "on" && Notification.permission === "granted";
 
 export const notificationsEnabledAtom = Atom.make(storedEnabled()).pipe(Atom.keepAlive);
 
-export const storeNotificationsEnabled = (enabled: boolean) =>
-  window.localStorage.setItem(STORAGE_KEY, enabled ? "on" : "off");
+export const storeNotificationsEnabled = (enabled: boolean) => {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, enabled ? "on" : "off");
+  } catch {
+    return;
+  }
+};
 
 type Listener = (notification: AppNotification) => void;
 

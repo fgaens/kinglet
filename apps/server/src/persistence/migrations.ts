@@ -260,4 +260,26 @@ export const migrations = {
     `;
     yield* sql`CREATE INDEX reply_later_message_ids_header ON reply_later_message_ids (message_id_header)`;
   }),
+  "0014_contact_notifications": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE senders ADD COLUMN notify TEXT`;
+    yield* sql`ALTER TABLE senders ADD COLUMN notify_at TEXT`;
+    yield* sql`CREATE INDEX senders_notify ON senders (notify)`;
+    yield* sql`
+      CREATE TABLE watched_conversations (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        subject TEXT NOT NULL,
+        watched_at TEXT NOT NULL
+      )
+    `;
+    yield* sql`
+      CREATE TABLE watched_message_ids (
+        conversation_id TEXT NOT NULL REFERENCES watched_conversations(id) ON DELETE CASCADE,
+        message_id_header TEXT NOT NULL,
+        PRIMARY KEY (conversation_id, message_id_header)
+      )
+    `;
+    yield* sql`CREATE INDEX watched_message_ids_header ON watched_message_ids (message_id_header)`;
+  }),
 };

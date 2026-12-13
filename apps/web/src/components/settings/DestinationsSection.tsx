@@ -3,6 +3,7 @@ import {
   DESTINATION_LABELS,
   SENDER_CATEGORY_LABELS,
   SENDER_DESTINATIONS,
+  SENDER_NOTIFY_OPTIONS,
   destinationForCategory,
   type DestinationSummary,
   type ScreeningDecision,
@@ -10,6 +11,7 @@ import {
   type SenderInfo,
   type SenderListInput,
   type SenderListResult,
+  type SenderNotify,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -23,14 +25,22 @@ import {
   destinationChangeKeys,
   destinationSummaryAtom,
   senderListAtom,
+  senderKeys,
   senderListKey,
   setDestinationAtom,
+  setNotifyAtom,
   suggestDestinationsAtom,
 } from "../../state/senders.ts";
 import { settingsAtom } from "../../state/settings.ts";
 import { destinationIcons } from "../mail/MoveSenderMenu.tsx";
 import { Button } from "../ui/Button.tsx";
-import { Input } from "../ui/Field.tsx";
+import { Input, Select } from "../ui/Field.tsx";
+
+export const notifyChoiceLabels: Record<SenderNotify, string> = {
+  default: "Default notifications",
+  always: "Always notify",
+  never: "Never notify",
+};
 
 export type SenderFilter = SenderDestination | "proposals" | null;
 
@@ -96,6 +106,7 @@ function SenderRow(props: {
   readonly sender: SenderInfo;
   readonly screenerOn: boolean;
   readonly onSetDestination: (destination: SenderDestination) => void;
+  readonly onSetNotify: (notify: SenderNotify) => void;
   readonly onDecide: (decision: ScreeningDecision) => void;
 }) {
   const { sender } = props;
@@ -114,6 +125,19 @@ function SenderRow(props: {
               : ` · ${decisionLabels[sender.decision]}`}
           </div>
         </div>
+        <Select
+          aria-label={`Notifications for ${sender.address}`}
+          title={notifyChoiceLabels[sender.notify]}
+          className="h-7 w-32 shrink-0 px-1.5 text-xs"
+          value={sender.notify}
+          onChange={(event) => props.onSetNotify(event.target.value as SenderNotify)}
+        >
+          {SENDER_NOTIFY_OPTIONS.map((option) => (
+            <option key={option} value={option}>
+              {notifyChoiceLabels[option]}
+            </option>
+          ))}
+        </Select>
         <DestinationPicker sender={sender} onChange={props.onSetDestination} />
       </div>
       {proposal === null && !props.screenerOn ? null : (
@@ -172,6 +196,7 @@ export function DestinationsForm(props: {
   readonly onSuggest: () => void;
   readonly onApplyAll: () => void;
   readonly onSetDestination: (address: string, destination: SenderDestination) => void;
+  readonly onSetNotify: (address: string, notify: SenderNotify) => void;
   readonly onDecide: (address: string, decision: ScreeningDecision) => void;
 }) {
   const { summary } = props;
@@ -187,8 +212,8 @@ export function DestinationsForm(props: {
       <p className="text-sm text-muted">
         Every sender has a destination. The Imbox is for people and mail that needs you, The Feed
         for newsletters to read when you have time, Paper Trail for receipts and notifications. Only
-        Imbox mail notifies you and gets triaged. Each account's Inbox still shows everything, and
-        nothing moves on your mail server.
+        Imbox mail gets triaged and, unless you choose otherwise per sender, notifies you. Each
+        account's Inbox still shows everything, and nothing moves on your mail server.
       </p>
       <ul className="grid grid-cols-3 gap-2" aria-label="Senders per destination">
         {SENDER_DESTINATIONS.map((destination) => {
@@ -281,6 +306,7 @@ export function DestinationsForm(props: {
                   onSetDestination={(destination) =>
                     props.onSetDestination(sender.address, destination)
                   }
+                  onSetNotify={(notify) => props.onSetNotify(sender.address, notify)}
                   onDecide={(decision) => props.onDecide(sender.address, decision)}
                 />
               ))}
@@ -322,6 +348,7 @@ export function DestinationsSection() {
   );
   const provider = useDefaultProvider();
   const setDestination = useAtomSet(setDestinationAtom, { mode: "promiseExit" });
+  const setNotify = useAtomSet(setNotifyAtom, { mode: "promiseExit" });
   const decide = useAtomSet(decideSendersAtom, { mode: "promiseExit" });
   const suggest = useAtomSet(suggestDestinationsAtom, { mode: "promiseExit" });
   const applyAll = useAtomSet(applySuggestionsAtom, { mode: "promiseExit" });
@@ -375,6 +402,13 @@ export function DestinationsSection() {
               reactivityKeys: destinationChangeKeys,
             }),
           "Could not change the destination",
+        )
+      }
+      onSetNotify={(address, notify) =>
+        void run(
+          () =>
+            setNotify({ payload: { addresses: [address], notify }, reactivityKeys: senderKeys }),
+          "Could not change the notifications",
         )
       }
       onDecide={(address, decision) =>

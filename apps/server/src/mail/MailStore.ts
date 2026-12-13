@@ -20,6 +20,7 @@ import {
   type FollowUpId,
   type ConversationId,
   type MutedConversation,
+  type WatchedConversation,
   type SenderBundle,
   type SenderDestination,
   normalizeSender,
@@ -1004,6 +1005,139 @@ const make = Effect.gen(function* () {
     orDie,
   );
 
+  const findWatchedConversation = (accountId: AccountId, headers: ReadonlyArray<string>) =>
+    headers.length === 0
+      ? Effect.succeed(Option.none<ConversationId>())
+      : sql<{ readonly id: string }>`
+          SELECT c.id FROM watched_conversations c
+          JOIN watched_message_ids x ON x.conversation_id = c.id
+          WHERE c.account_id = ${accountId} AND ${sql.in("x.message_id_header", headers)} LIMIT 1
+        `.pipe(
+          Effect.map((rows) =>
+            Option.map(Option.fromNullishOr(rows[0]), (row) => row.id as ConversationId),
+          ),
+          orDie,
+        );
+
+  const createWatchedConversation = (entry: {
+    readonly id: ConversationId;
+    readonly accountId: AccountId;
+    readonly subject: string;
+    readonly watchedAt: IsoDateTime;
+  }) =>
+    sql`INSERT INTO watched_conversations ${sql.insert({
+      id: entry.id,
+      account_id: entry.accountId,
+      subject: entry.subject,
+      watched_at: entry.watchedAt,
+    })}`.pipe(Effect.asVoid, orDie);
+
+  const addWatchedMessageIds = (conversationId: ConversationId, headers: ReadonlyArray<string>) =>
+    Effect.forEach(
+      headers,
+      (header) => sql`
+        INSERT INTO watched_message_ids (conversation_id, message_id_header)
+        VALUES (${conversationId}, ${header}) ON CONFLICT DO NOTHING
+      `,
+      { discard: true },
+    ).pipe(orDie);
+
+  const deleteWatchedConversation = (id: ConversationId) =>
+    Effect.gen(function* () {
+      const rows = yield* sql<{ readonly n: number }>`
+        SELECT count(*) AS n FROM watched_conversations WHERE id = ${id}
+      `;
+      if ((rows[0]?.n ?? 0) === 0) return false;
+      yield* sql`DELETE FROM watched_conversations WHERE id = ${id}`;
+      return true;
+    }).pipe(orDie);
+
+  const listWatchedConversations = Effect.gen(function* () {
+    const conversations = yield* sql<{
+      readonly id: string;
+      readonly account_id: string;
+      readonly subject: string;
+      readonly watched_at: string;
+    }>`SELECT * FROM watched_conversations ORDER BY watched_at DESC`;
+    const links = yield* sql<{ readonly conversation_id: string; readonly id: string }>`
+      SELECT DISTINCT x.conversation_id, m.id FROM watched_message_ids x
+      JOIN watched_conversations c ON c.id = x.conversation_id
+      JOIN messages m ON m.account_id = c.account_id AND m.message_id = x.message_id_header
+    `;
+    return conversations.map((row): WatchedConversation => ({
+      id: row.id as ConversationId,
+      accountId: row.account_id as AccountId,
+      subject: row.subject,
+      watchedAt: row.watched_at as IsoDateTime,
+      messageIds: links
+        .filter((link) => link.conversation_id === row.id)
+        .map((link) => link.id as MessageId),
+    }));
+  }).pipe(orDie);
+
+  const watchedAmong = (ids: ReadonlyArray<MessageId>) =>
+    ids.length === 0
+      ? Effect.succeed([])
+      : sql<{
+          readonly id: string;
+          readonly message_id: string | null;
+          readonly in_reply_to: string | null;
+          readonly conversation_id: string;
+        }>`
+          SELECT DISTINCT m.id, m.message_id, m.in_reply_to, c.id AS conversation_id
+          FROM messages m
+          JOIN watched_conversations c ON c.account_id = m.account_id
+          LEFT JOIN message_bodies mb ON mb.message_id = m.id
+          WHERE ${sql.in("m.id", ids)} AND EXISTS (
+            SELECT 1 FROM watched_message_ids x
+            WHERE x.conversation_id = c.id AND (
+              x.message_id_header = m.message_id
+              OR x.message_id_header = m.in_reply_to
+              OR instr(coalesce(mb.references_json, ''), x.message_id_header) > 0
+            )
+          )
+        `.pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({
+              id: row.id as MessageId,
+              headers: [row.message_id, row.in_reply_to].filter((value) => value !== null),
+              conversationId: row.conversation_id as ConversationId,
+            })),
+          ),
+          orDie,
+        );
+
+  const triageAmong = (ids: ReadonlyArray<MessageId>) =>
+    ids.length === 0
+      ? Effect.succeed(new Map<MessageId, MessageTriage>())
+      : sql<{
+          readonly message_id: string;
+          readonly category: string;
+          readonly reason: string;
+          readonly provider: string;
+          readonly triaged_at: string;
+        }>`SELECT * FROM message_triage WHERE ${sql.in("message_id", ids)}`.pipe(
+          Effect.map(
+            (rows) =>
+              new Map(
+                rows.map(
+                  (row) =>
+                    [
+                      row.message_id as MessageId,
+                      {
+                        messageId: row.message_id as MessageId,
+                        category: row.category as MessageTriage["category"],
+                        reason: row.reason,
+                        provider: row.provider as MessageTriage["provider"],
+                        triagedAt: row.triaged_at as IsoDateTime,
+                      },
+                    ] as const,
+                ),
+              ),
+          ),
+          orDie,
+        );
+
   const findMailboxByRole = (accountId: AccountId, role: MailboxRole) =>
     listMailboxes(accountId).pipe(
       Effect.map((mailboxes) =>
@@ -1064,6 +1198,13 @@ const make = Effect.gen(function* () {
     deleteMutedConversation,
     listMutedConversations,
     mutedInboxMessages,
+    findWatchedConversation,
+    createWatchedConversation,
+    addWatchedMessageIds,
+    deleteWatchedConversation,
+    listWatchedConversations,
+    watchedAmong,
+    triageAmong,
     insertFollowUp,
     listFollowUps,
     dismissFollowUp,

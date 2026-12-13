@@ -24,6 +24,11 @@ const sections: Record<SettingsSection, SectionEntry> = {
   accounts: { label: "Accounts", icon: Info, component: () => <p>Accounts body</p> },
   screener: { label: "Screener", icon: Info, component: () => <p>Screener body</p> },
   destinations: { label: "Destinations", icon: Info, component: () => <p>Destinations body</p> },
+  notifications: {
+    label: "Notifications",
+    icon: Info,
+    component: () => <p>Notifications body</p>,
+  },
   about: { label: "About", icon: Info, component: () => <p>About body</p> },
 };
 

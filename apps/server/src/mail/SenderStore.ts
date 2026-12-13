@@ -13,6 +13,7 @@ import {
   type SenderDecision,
   type SenderDestination,
   type SenderInfo,
+  type SenderNotify,
   type SenderSuggestion,
   DEFAULT_DESTINATION,
   SENDER_CATEGORIES,
@@ -483,8 +484,6 @@ const make = Effect.gen(function* () {
       )
       .pipe(orDie);
 
-  const destinationOf = sql`coalesce((SELECT d.destination FROM senders d WHERE d.address = m.sender), 'imbox')`;
-
   const setDestination = (
     addresses: ReadonlyArray<string>,
     destination: SenderDestination,
@@ -505,13 +504,62 @@ const make = Effect.gen(function* () {
       )
       .pipe(orDie);
 
-  const outsideImboxAmong = (ids: ReadonlyArray<MessageId>) =>
+  const setNotify = (addresses: ReadonlyArray<string>, notify: SenderNotify, now: IsoDateTime) =>
+    sql
+      .withTransaction(
+        Effect.forEach(
+          addresses,
+          (address) =>
+            notify === "default"
+              ? sql`UPDATE senders SET notify = NULL, notify_at = ${now} WHERE address = ${address}`
+              : sql`
+                  INSERT INTO senders (address, name, notify, notify_at)
+                  VALUES (${address}, '', ${notify}, ${now})
+                  ON CONFLICT (address) DO UPDATE SET
+                    notify = excluded.notify, notify_at = excluded.notify_at
+                `,
+          { discard: true },
+        ),
+      )
+      .pipe(orDie);
+
+  const notifyOf = (address: string) =>
+    sql<{
+      readonly notify: string | null;
+    }>`SELECT notify FROM senders WHERE address = ${address}`.pipe(
+      Effect.map((rows) => (rows[0]?.notify ?? "default") as SenderNotify),
+      orDie,
+    );
+
+  const routingAmong = (ids: ReadonlyArray<MessageId>) =>
     ids.length === 0
-      ? Effect.succeed(new Set<MessageId>())
-      : sql<{ readonly id: string }>`
-          SELECT m.id FROM messages m WHERE ${sql.in("m.id", ids)} AND ${destinationOf} <> 'imbox'
+      ? Effect.succeed(
+          new Map<MessageId, { destination: SenderDestination; notify: SenderNotify }>(),
+        )
+      : sql<{
+          readonly id: string;
+          readonly destination: string | null;
+          readonly notify: string | null;
+        }>`
+          SELECT m.id, s.destination, s.notify FROM messages m
+          LEFT JOIN senders s ON s.address = m.sender AND m.sender <> ''
+          WHERE ${sql.in("m.id", ids)}
         `.pipe(
-          Effect.map((rows) => new Set(rows.map((row) => row.id as MessageId))),
+          Effect.map(
+            (rows) =>
+              new Map(
+                rows.map(
+                  (row) =>
+                    [
+                      row.id as MessageId,
+                      {
+                        destination: (row.destination ?? DEFAULT_DESTINATION) as SenderDestination,
+                        notify: (row.notify ?? "default") as SenderNotify,
+                      },
+                    ] as const,
+                ),
+              ),
+          ),
           orDie,
         );
 
@@ -555,10 +603,12 @@ const make = Effect.gen(function* () {
     readonly query?: string | undefined;
     readonly destination?: SenderDestination | undefined;
     readonly proposals?: boolean | undefined;
+    readonly customNotify?: boolean | undefined;
     readonly limit: number;
   }) =>
     Effect.gen(function* () {
       const conditions = [sql`k.address NOT IN ${ownAddresses}`];
+      if (input.customNotify === true) conditions.push(sql`s.notify IS NOT NULL`);
       if (input.proposals === true)
         conditions.push(sql`s.address IS NOT NULL AND ${proposalFilter}`);
       if (input.destination !== undefined)
@@ -584,6 +634,7 @@ const make = Effect.gen(function* () {
           readonly address: string;
           readonly name: string | null;
           readonly destination_at: string | null;
+          readonly notify: string | null;
           readonly n: number | null;
           readonly unread: number | null;
           readonly latest: string | null;
@@ -591,7 +642,7 @@ const make = Effect.gen(function* () {
         }
       >`
         SELECT k.address, s.name, s.decision, s.decided_at, s.destination, s.destination_at,
-          s.suggestion_category, s.suggestion_reason, s.suggestion_provider, s.suggested_at,
+          s.notify, s.suggestion_category, s.suggestion_reason, s.suggestion_provider, s.suggested_at,
           t.n, t.unread, t.latest, l.from_json
         ${from}
         ORDER BY t.latest IS NULL, t.latest DESC, k.address
@@ -605,6 +656,7 @@ const make = Effect.gen(function* () {
           name: (row.from_json === null ? "" : firstName(row.from_json)) || (row.name ?? ""),
           destination: (row.destination ?? DEFAULT_DESTINATION) as SenderDestination,
           destinationChosen: row.destination !== null,
+          notify: (row.notify ?? "default") as SenderNotify,
           decision: row.decision as SenderDecision | null,
           suggestion: suggestionOf(row),
           messageCount: row.n ?? 0,
@@ -683,7 +735,9 @@ const make = Effect.gen(function* () {
     countUnsuggestedPending,
     saveSuggestions,
     setDestination,
-    outsideImboxAmong,
+    setNotify,
+    notifyOf,
+    routingAmong,
     sendersPerDestination,
     countProposals,
     applyProposals,

@@ -28,6 +28,7 @@ import { SuggestionChips } from "../assistant/SuggestionChips.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { HtmlBody, PlainTextBody } from "./EmailBody.tsx";
 import { MoveSenderMenu } from "./MoveSenderMenu.tsx";
+import { NotifyMenu } from "./NotifyMenu.tsx";
 import { SnoozeMenu } from "./SnoozeMenu.tsx";
 import { WorkItemLinks } from "./WorkItemLinks.tsx";
 
@@ -76,6 +77,7 @@ export function Toolbar(props: { readonly actions: MessageActions; readonly onAs
       </IconButton>
       <SnoozeMenu actions={actions} />
       <MoveSenderMenu actions={actions} />
+      <NotifyMenu actions={actions} />
       <IconButton
         aria-label={actions.muted ? "Unmute conversation (m)" : "Mute conversation (m)"}
         title={actions.muted ? "Unmute conversation (m)" : "Mute conversation (m)"}

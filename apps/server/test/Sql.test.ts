@@ -139,3 +139,73 @@ it.effect("adds the Reply Later tables to an existing database", () =>
     expect(result.left).toEqual([{ n: 0 }]);
   }),
 );
+
+it.effect(
+  "adds sender notification preferences and watched conversations to an existing database",
+  () =>
+    Effect.gen(function* () {
+      const dir = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-sql-"));
+      const file = NodePath.join(dir, "kinglet.sqlite");
+      const before = Object.fromEntries(
+        Object.entries(migrations).filter(([name]) => name < "0014"),
+      );
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+        INSERT INTO accounts (id, provider, preset, email, display_name, config_json,
+          sync_status_json, created_at)
+        VALUES ('a1', 'imap', 'custom', 'jane@example.com', 'Jane Doe', '{}', '{}',
+          '2026-12-01T00:00:00.000Z')
+      `;
+        yield* sql`
+        INSERT INTO senders (address, name, decision, decided_at, source, destination,
+          destination_at)
+        VALUES ('news@example.org', 'Weekly News', 'allowed', '2026-12-02T00:00:00.000Z', 'user',
+          'feed', '2026-12-03T00:00:00.000Z')
+      `;
+      }).pipe(
+        Effect.provide(
+          SqliteMigrator.layer({ loader: SqliteMigrator.fromRecord(before) }).pipe(
+            Layer.provideMerge(SqliteClient.layer({ filename: file })),
+          ),
+        ),
+      );
+      const result = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const migrated = yield* sql`
+        SELECT address, name, decision, destination, notify, notify_at FROM senders
+      `;
+        yield* sql`
+        UPDATE senders SET notify = 'always', notify_at = '2026-12-05T00:00:00.000Z'
+        WHERE address = 'news@example.org'
+      `;
+        yield* sql`
+        INSERT INTO watched_conversations (id, account_id, subject, watched_at)
+        VALUES ('w1', 'a1', 'Offsite plans', '2026-12-05T00:00:00.000Z')
+      `;
+        yield* sql`
+        INSERT INTO watched_message_ids (conversation_id, message_id_header)
+        VALUES ('w1', '<offsite@example.com>')
+      `;
+        const notify = yield* sql`SELECT notify, destination FROM senders`;
+        yield* sql`DELETE FROM accounts WHERE id = 'a1'`;
+        const left = yield* sql`
+        SELECT (SELECT count(*) FROM watched_conversations) AS conversations,
+          (SELECT count(*) FROM watched_message_ids) AS ids
+      `;
+        return { migrated, notify, left };
+      }).pipe(Effect.provide(makeSqlLayer(file)));
+      expect(result.migrated).toEqual([
+        {
+          address: "news@example.org",
+          name: "Weekly News",
+          decision: "allowed",
+          destination: "feed",
+          notify: null,
+          notify_at: null,
+        },
+      ]);
+      expect(result.notify).toEqual([{ notify: "always", destination: "feed" }]);
+      expect(result.left).toEqual([{ conversations: 0, ids: 0 }]);
+    }),
+);

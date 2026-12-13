@@ -2,11 +2,17 @@ import { describe, expect, it } from "vitest";
 import type { AccountId, MessageId, ThreadId } from "../src/ids.ts";
 import { notificationContent, type NewMailItem } from "../src/notifications.ts";
 
-const mail = (n: number, from: string, subject: string): NewMailItem => ({
+const mail = (
+  n: number,
+  from: string,
+  subject: string,
+  reason: string | null = null,
+): NewMailItem => ({
   messageId: `m${n}` as MessageId,
   accountId: "a1" as AccountId,
   from,
   subject,
+  reason,
 });
 
 describe("notificationContent", () => {
@@ -30,6 +36,15 @@ describe("notificationContent", () => {
         target: { _tag: "message", messageId: "m2" },
       },
     ]);
+  });
+
+  it("adds the triage reason on a second line", () => {
+    expect(
+      notificationContent({
+        _tag: "NewMail",
+        messages: [mail(1, "Jane Doe", "Lunch", "Asks when you are free")],
+      })[0]?.body,
+    ).toBe("Lunch\nAsks when you are free");
   });
 
   it("collapses more than three messages", () => {

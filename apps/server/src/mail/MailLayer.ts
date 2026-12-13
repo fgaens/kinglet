@@ -11,6 +11,7 @@ import { MailDestinations } from "./MailDestinations.ts";
 import { MailEvents } from "./MailEvents.ts";
 import { MailFollowUps } from "./MailFollowUps.ts";
 import { MailMute } from "./MailMute.ts";
+import { MailWatch } from "./MailWatch.ts";
 import { MailProviders } from "./MailProviders.ts";
 import { MailScreener } from "./MailScreener.ts";
 import { MailSnooze } from "./MailSnooze.ts";
@@ -36,6 +37,7 @@ export const MailFeatures = Layer.mergeAll(
   MailSnooze.layer,
   MailFollowUps.layer,
   MailMute.layer,
+  MailWatch.layer,
   MailScreener.layer,
   MailDestinations.layer,
   ReplyLater.layer,

@@ -5,11 +5,23 @@ import { SenderDestination } from "./destinations.ts";
 import { MessageId } from "./ids.ts";
 import { SenderDecision, SenderSuggestion } from "./screener.ts";
 
+export const SenderNotify = Schema.Literals(["default", "always", "never"]);
+export type SenderNotify = typeof SenderNotify.Type;
+
+export const SENDER_NOTIFY_OPTIONS: ReadonlyArray<SenderNotify> = SenderNotify.literals;
+
+export const SENDER_NOTIFY_LABELS: Record<SenderNotify, string> = {
+  default: "Default",
+  always: "Always",
+  never: "Never",
+};
+
 export const SenderInfo = Schema.Struct({
   address: Schema.String,
   name: Schema.String,
   destination: SenderDestination,
   destinationChosen: Schema.Boolean,
+  notify: SenderNotify,
   decision: Schema.NullOr(SenderDecision),
   suggestion: Schema.NullOr(SenderSuggestion),
   messageCount: Schema.Int,
@@ -22,6 +34,7 @@ export const SenderListInput = Schema.Struct({
   query: Schema.optionalKey(Schema.String),
   destination: Schema.optionalKey(SenderDestination),
   proposals: Schema.optionalKey(Schema.Boolean),
+  customNotify: Schema.optionalKey(Schema.Boolean),
   limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 })),
 });
 export type SenderListInput = typeof SenderListInput.Type;
@@ -63,6 +76,12 @@ export const SetDestinationInput = Schema.Struct({
   destination: SenderDestination,
 });
 export type SetDestinationInput = typeof SetDestinationInput.Type;
+
+export const SetNotifyInput = Schema.Struct({
+  addresses: Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+  notify: SenderNotify,
+});
+export type SetNotifyInput = typeof SetNotifyInput.Type;
 
 export const SenderSuggestInput = Schema.Struct({
   provider: AgentProviderKind,

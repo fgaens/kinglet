@@ -5,6 +5,7 @@ import {
   type IsoDateTime,
   type MessageListScope,
   type SenderDestination,
+  type SenderNotify,
   type SideDestination,
 } from "@kinglet/contracts";
 import { Context, Effect, Layer } from "effect";
@@ -43,6 +44,24 @@ const make = Effect.gen(function* () {
     return normalized;
   });
 
+  const setNotify = Effect.fn("MailDestinations.setNotify")(function* (
+    addresses: ReadonlyArray<string>,
+    notify: SenderNotify,
+  ) {
+    const normalized = [
+      ...new Set(addresses.map(normalizeSender).filter((address) => address !== "")),
+    ];
+    if (normalized.length === 0) {
+      return yield* new SenderError({
+        reason: "invalidAddress",
+        message: "Give at least one sender address",
+      });
+    }
+    yield* senders.setNotify(normalized, notify, new Date().toISOString() as IsoDateTime);
+    yield* events.publish({ _tag: "SendersChanged" });
+    return normalized;
+  });
+
   const summary = Effect.gen(function* () {
     const unread = yield* store.unreadByDestination(yield* listOptions);
     const counts = yield* senders.sendersPerDestination;
@@ -77,6 +96,8 @@ const make = Effect.gen(function* () {
 
   return {
     setDestination,
+    setNotify,
+    notifyOf: senders.notifyOf,
     summary,
     bundles,
     markAllRead,
@@ -85,6 +106,7 @@ const make = Effect.gen(function* () {
       readonly query?: string | undefined;
       readonly destination?: SenderDestination | undefined;
       readonly proposals?: boolean | undefined;
+      readonly customNotify?: boolean | undefined;
       readonly limit: number;
     }) => senders.listAll(input),
   };

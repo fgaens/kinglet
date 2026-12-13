@@ -72,6 +72,7 @@ const info = (overrides: Partial<SenderInfo>): SenderInfo => ({
   name: "Weekly News",
   destination: "imbox",
   destinationChosen: false,
+  notify: "default",
   decision: null,
   suggestion: null,
   messageCount: 3,
@@ -241,6 +242,7 @@ describe("DestinationsForm", () => {
     onSuggest: vi.fn(),
     onApplyAll: vi.fn(),
     onSetDestination: vi.fn(),
+    onSetNotify: vi.fn(),
     onDecide: vi.fn(),
   });
 

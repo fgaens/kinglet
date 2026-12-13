@@ -16,7 +16,13 @@ describe("server settings store", () => {
     Effect.gen(function* () {
       const file = tempFile();
       const store = yield* makeServerSettingsStore(file);
-      expect(yield* store.get).toEqual({ screener: { enabled: false, moveScreenedOut: false } });
+      expect(yield* store.get).toEqual({
+        screener: { enabled: false, moveScreenedOut: false },
+        notifications: {
+          newMail: "imbox",
+          assistant: { finished: true, approval: true, question: true, failed: true },
+        },
+      });
       expect(DEFAULT_SERVER_SETTINGS.screener.enabled).toBe(false);
       expect(NodeFs.existsSync(file)).toBe(false);
     }),
@@ -73,6 +79,30 @@ describe("server settings store", () => {
         { enabled: true, moveScreenedOut: true },
       ]);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("adds notification defaults to an older file and stores one changed switch", () =>
+    Effect.gen(function* () {
+      const file = tempFile();
+      NodeFs.writeFileSync(file, JSON.stringify({ screener: { enabled: true } }));
+      const store = yield* makeServerSettingsStore(file);
+      expect((yield* store.get).notifications).toEqual(DEFAULT_SERVER_SETTINGS.notifications);
+      yield* store.update({ notifications: { assistant: { finished: false } } });
+      yield* store.update({ notifications: { newMail: "smart" } });
+      expect(JSON.parse(read(file))).toEqual({
+        screener: { enabled: true },
+        notifications: { newMail: "smart", assistant: { finished: false } },
+      });
+      const reloaded = yield* makeServerSettingsStore(file);
+      expect((yield* reloaded.get).notifications).toEqual({
+        newMail: "smart",
+        assistant: { finished: false, approval: true, question: true, failed: true },
+      });
+      yield* reloaded.update({
+        notifications: { newMail: "imbox", assistant: { finished: true } },
+      });
+      expect(JSON.parse(read(file))).toEqual({ screener: { enabled: true } });
+    }),
   );
 
   it("strips nested defaults", () => {
