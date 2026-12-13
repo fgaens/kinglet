@@ -5,6 +5,8 @@ import {
   MailboxId,
   MessageId,
   parseAddressList,
+  SENDER_CATEGORY_LABELS,
+  normalizeSender,
   type Account,
   type Address,
   type AgentQuestion,
@@ -16,6 +18,7 @@ import { Context, Effect, Option, Schema } from "effect";
 import { Tool, Toolkit } from "effect/ai";
 import { MailActions } from "../../mail/MailActions.ts";
 import { MailComposer } from "../../mail/MailComposer.ts";
+import { MailScreener } from "../../mail/MailScreener.ts";
 import { MailStore, type StoredMailbox, type StoredMessage } from "../../mail/MailStore.ts";
 import { MailSync } from "../../mail/MailSync.ts";
 import type { ApprovalRequest } from "../AgentProvider.ts";
@@ -175,6 +178,38 @@ const SendEmail = Tool.make("send_email", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const PendingSender = Schema.Struct({
+  address: Schema.String,
+  name: Schema.String,
+  messageCount: Schema.Number,
+  subjects: Schema.Array(Schema.String),
+  suggestion: Schema.NullOr(Schema.String),
+});
+
+const ListPendingSenders = Tool.make("list_pending_senders", {
+  description:
+    "List the first-time senders waiting in the Screener, with their message count, recent subjects and the suggested category if any. Their mail is hidden from the inbox until the user allows them.",
+  success: Schema.Struct({ senders: Schema.Array(PendingSender) }),
+  failure: ToolFailure,
+})
+  .annotate(Tool.Title, "List pending senders")
+  .annotate(Tool.Readonly, true);
+
+const ScreenSender = Tool.make("screen_sender", {
+  description:
+    "Allow or deny a sender in the Screener. Allowed senders' mail shows in the inbox; denied senders' mail stays hidden and is never deleted. Asks the user first.",
+  parameters: Schema.Struct({
+    address: Schema.String.check(Schema.isMinLength(3)),
+    decision: Schema.Literals(["allow", "deny"]),
+  }),
+  success: Schema.Struct({ address: Schema.String, decision: Schema.String }),
+  failure: ToolFailure,
+  dependencies: [McpCaller],
+})
+  .annotate(Tool.Title, "Screen sender")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
 const AskOption = Schema.Struct({
   label: Schema.String.check(Schema.isMinLength(1)),
   description: Schema.String,
@@ -211,6 +246,8 @@ export const MailToolkit = Toolkit.make(
   MoveMessages,
   DeleteMessages,
   SendEmail,
+  ListPendingSenders,
+  ScreenSender,
   AskUser,
 );
 
@@ -289,6 +326,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
     const actions = yield* MailActions;
     const composer = yield* MailComposer;
     const threads = yield* AgentThreads;
+    const screener = yield* MailScreener;
 
     const approved = (request: ApprovalRequest) =>
       Effect.gen(function* () {
@@ -460,6 +498,42 @@ export const MailToolHandlers = MailToolkit.toLayer(
             })
             .pipe(Effect.mapError(failure));
           return { sent: true, messageIdHeader: result.messageIdHeader };
+        }),
+      list_pending_senders: () =>
+        Effect.gen(function* () {
+          yield* screener.requireEnabled.pipe(Effect.mapError(failure));
+          const pending = yield* screener.listSenders("pending");
+          return {
+            senders: pending.map((sender) => ({
+              address: sender.address,
+              name: sender.name,
+              messageCount: sender.messageCount,
+              subjects: sender.samples.map((sample) => sample.subject),
+              suggestion:
+                sender.suggestion === null
+                  ? null
+                  : `${SENDER_CATEGORY_LABELS[sender.suggestion.category]}: ${sender.suggestion.reason}`,
+            })),
+          };
+        }),
+      screen_sender: ({ address, decision }) =>
+        Effect.gen(function* () {
+          yield* screener.requireEnabled.pipe(Effect.mapError(failure));
+          const normalized = normalizeSender(address);
+          const pending = yield* screener.listSenders("pending");
+          const known = pending.find((sender) => sender.address === normalized);
+          const label =
+            known === undefined || known.name === "" ? normalized : `${known.name} <${normalized}>`;
+          const verb = decision === "allow" ? "Allow" : "Deny";
+          const effect =
+            decision === "allow"
+              ? "Their mail will show in the inbox."
+              : "Their mail stays hidden from the inbox; nothing is deleted.";
+          yield* approved({ toolName: "screen_sender", detail: `${verb} ${label}\n${effect}` });
+          yield* screener
+            .decide([normalized], decision === "allow" ? "allowed" : "denied")
+            .pipe(Effect.mapError(failure));
+          return { address: normalized, decision: decision === "allow" ? "allowed" : "denied" };
         }),
       ask_user: (input) =>
         Effect.gen(function* () {

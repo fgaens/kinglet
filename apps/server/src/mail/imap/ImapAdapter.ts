@@ -251,6 +251,11 @@ const makeConnection = (client: ImapFlow): MailConnection => ({
       if (!deleted) throw new Error("Could not delete messages");
     }),
 
+  createFolder: (path) =>
+    attempt(async () => {
+      await client.mailboxCreate(path);
+    }),
+
   append: (path, raw, flags) =>
     attempt(async () => {
       const result = await client.append(path, Buffer.from(raw), flags.map(imapFlag));

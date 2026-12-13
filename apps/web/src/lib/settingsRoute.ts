@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export const settingsSections = ["accounts", "about"] as const;
+export const settingsSections = ["accounts", "screener", "about"] as const;
 export type SettingsSection = (typeof settingsSections)[number];
 
 const prefix = "#/settings";

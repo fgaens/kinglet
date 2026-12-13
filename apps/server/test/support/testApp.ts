@@ -17,6 +17,7 @@ import { OAuthLogins } from "../../src/oauth/OAuthLogins.ts";
 import { makeSqlLayer } from "../../src/persistence/Sql.ts";
 import { RpcHandlersLive } from "../../src/rpc/handlers.ts";
 import { SecretStore } from "../../src/secrets/SecretStore.ts";
+import { ServerSettingsStore } from "../../src/settings/ServerSettings.ts";
 import type { FakeMailServer } from "./FakeMailServer.ts";
 
 export const makeTempHome = () =>
@@ -73,7 +74,7 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
     Layer.provideMerge(MailFeatures),
     Layer.provideMerge(MailCore),
     Layer.provideMerge(options.oauthClients ?? OAuthClients.layer),
-    Layer.provideMerge(Layer.mergeAll(SecretStore.layer, providers)),
+    Layer.provideMerge(Layer.mergeAll(SecretStore.layer, ServerSettingsStore.layer, providers)),
     Layer.provideMerge(makeSqlLayer(NodePath.join(home, "userdata", "kinglet.sqlite"))),
     Layer.provideMerge(
       testConfig(home, Option.fromNullishOr(options.webDistDir), options.oauthEnv),

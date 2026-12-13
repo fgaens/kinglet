@@ -14,10 +14,12 @@ import {
   Send,
   ShieldAlert,
   Star,
+  UserCheck,
+  UserX,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useOAuthSignIn } from "../../hooks/useOAuthSignIn.ts";
 import {
   accountsAtom,
@@ -30,6 +32,8 @@ import {
   snoozesAtom,
   syncNowAtom,
 } from "../../state/mail.ts";
+import { screenerSummaryAtom } from "../../state/screener.ts";
+import { settingsAtom } from "../../state/settings.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { AddAccountDialog } from "./AddAccountDialog.tsx";
 
@@ -166,6 +170,14 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
   ).length;
   const [listView, setListView] = useAtom(listViewAtom);
   const showingMessages = listView === "messages";
+  const screenerOn = AsyncResult.getOrElse(useAtomValue(settingsAtom), () => null)?.screener
+    .enabled;
+  const screenerSummary = AsyncResult.getOrElse(useAtomValue(screenerSummaryAtom), () => null);
+  useEffect(() => {
+    if (screenerOn === false && (listView === "screener" || listView === "screenedOut")) {
+      setListView("messages");
+    }
+  }, [screenerOn, listView, setListView]);
 
   const accountList = AsyncResult.getOrElse(accounts, () => []);
   const mailboxList = AsyncResult.getOrElse(mailboxes, () => []);
@@ -201,13 +213,38 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
         icon={Hourglass}
         label="Waiting"
         count={due}
-        active={!showingMessages}
+        active={listView === "followUps"}
         onClick={() => {
           setListView("followUps");
           setSelectedMessage(null);
           props.onNavigate();
         }}
       />
+      {screenerOn === true ? (
+        <>
+          <NavItem
+            icon={UserCheck}
+            label="Screener"
+            count={screenerSummary?.pending}
+            active={listView === "screener"}
+            onClick={() => {
+              setListView("screener");
+              setSelectedMessage(null);
+              props.onNavigate();
+            }}
+          />
+          <NavItem
+            icon={UserX}
+            label="Screened out"
+            active={listView === "screenedOut"}
+            onClick={() => {
+              setListView("screenedOut");
+              setSelectedMessage(null);
+              props.onNavigate();
+            }}
+          />
+        </>
+      ) : null}
       {accountList.map((account) => (
         <AccountSection
           key={account.id}

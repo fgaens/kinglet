@@ -130,6 +130,8 @@ describe("mail MCP tools", () => {
             "move_messages",
             "delete_messages",
             "send_email",
+            "list_pending_senders",
+            "screen_sender",
             "ask_user",
           ]),
         );
@@ -212,6 +214,62 @@ describe("mail MCP tools", () => {
         ]);
         const detail = yield* client["threads.get"]({ threadId });
         expect(detail.thread.status._tag).toBe("running");
+      }),
+    ),
+  );
+
+  it.live("lists pending senders and screens one after approval", () =>
+    withMcp(({ client, fake, start }) =>
+      Effect.gen(function* () {
+        const { threadId, endpoint } = yield* start("approval-required");
+        const mcp = yield* connect(endpoint);
+        const off = yield* call(mcp, "list_pending_senders");
+        expect(off.isError).toBe(true);
+        expect(off.text).toContain("Screener is off");
+
+        yield* client["settings.update"]({ patch: { screener: { enabled: true } } });
+        fake.deliver("INBOX", "Grow your pipeline", {
+          from: { name: "Acme Sales", address: "sales@example.org" },
+        });
+        fake.signal();
+        const listed = yield* eventually(
+          call(mcp, "list_pending_senders").pipe(
+            Effect.map((result) => {
+              const senders = result.data["senders"] as ReadonlyArray<{ address: string }>;
+              return senders.length === 1 ? senders : undefined;
+            }),
+            Effect.orDie,
+          ),
+        );
+        expect(listed[0]).toMatchObject({
+          address: "sales@example.org",
+          name: "Acme Sales",
+          messageCount: 1,
+          subjects: ["Grow your pipeline"],
+          suggestion: null,
+        });
+
+        const declining = yield* Effect.forkChild(
+          call(mcp, "screen_sender", { address: "sales@example.org", decision: "deny" }),
+        );
+        const first = yield* pendingApproval(client, threadId);
+        expect(first._tag === "Approval" && first.toolName).toBe("screen_sender");
+        expect(first._tag === "Approval" && first.detail).toContain("Deny Acme Sales");
+        yield* client["threads.respond"]({ threadId, approvalId: first.id, decision: "decline" });
+        const declined = yield* Fiber.join(declining);
+        expect(declined.isError).toBe(true);
+        expect((yield* client["screener.senders"]({ decision: "pending" })).length).toBe(1);
+
+        const denying = yield* Effect.forkChild(
+          call(mcp, "screen_sender", { address: "Sales@Example.org", decision: "deny" }),
+        );
+        const second = yield* pendingApproval(client, threadId);
+        yield* client["threads.respond"]({ threadId, approvalId: second.id, decision: "approve" });
+        const denied = yield* Fiber.join(denying);
+        expect(denied.isError).toBe(false);
+        expect(denied.data).toEqual({ address: "sales@example.org", decision: "denied" });
+        const screenedOut = yield* client["screener.senders"]({ decision: "denied" });
+        expect(screenedOut.map((sender) => sender.address)).toEqual(["sales@example.org"]);
       }),
     ),
   );

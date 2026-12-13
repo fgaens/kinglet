@@ -160,6 +160,27 @@ describe.skipIf(!integrationEnabled)("ImapAdapter against GreenMail", () => {
     expect(result.archiveAfter).toHaveLength(0);
   });
 
+  it("creates a folder and moves mail into it", async () => {
+    await append("Screen me");
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const connection = yield* ImapAdapter.connect(target());
+          yield* connection.createFolder("Screened Out");
+          const folders = yield* connection.listFolders;
+          const inbox = yield* connection.fetchNewest("INBOX", 50);
+          const message = inbox.find((header) => header.subject === "Screen me");
+          if (message === undefined) throw new Error("message missing");
+          yield* connection.move("INBOX", [message.uid], "Screened Out");
+          const moved = yield* connection.fetchNewest("Screened Out", 10);
+          return { folders, moved };
+        }),
+      ),
+    );
+    expect(result.folders.find((folder) => folder.path === "Screened Out")?.role).toBe("other");
+    expect(result.moved.map((header) => header.subject)).toEqual(["Screen me"]);
+  });
+
   it("classifies a rejected SMTP login as auth", async () => {
     const mime = await buildMime({
       from: { name: "", address: "jane@example.com" },

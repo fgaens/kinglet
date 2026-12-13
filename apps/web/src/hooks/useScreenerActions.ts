@@ -1,0 +1,100 @@
+import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
+import type { ScreenedSender, ScreeningDecision } from "@kinglet/contracts";
+import { Cause, Exit } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { listViewAtom, noticeAtom } from "../state/mail.ts";
+import {
+  decideSendersAtom,
+  deniedSendersAtom,
+  pendingSendersAtom,
+  selectedSenderAtom,
+} from "../state/screener.ts";
+
+export interface ScreenerActions {
+  readonly senders: ReadonlyArray<ScreenedSender> | null;
+  readonly selected: string | null;
+  readonly select: (address: string) => void;
+  readonly next: () => void;
+  readonly previous: () => void;
+  readonly decide: (addresses: ReadonlyArray<string>, decision: ScreeningDecision) => void;
+  readonly allow: () => void;
+  readonly deny: () => void;
+}
+
+export const decisionKeys = ["screener", "mailboxes", "messages:allInboxes"];
+
+export const neighbour = (
+  addresses: ReadonlyArray<string>,
+  current: string | null,
+  offset: number,
+) => {
+  if (addresses.length === 0) return null;
+  const index = current === null ? -1 : addresses.indexOf(current);
+  if (index === -1) return addresses[0] ?? null;
+  return addresses[Math.min(Math.max(index + offset, 0), addresses.length - 1)] ?? null;
+};
+
+export const afterRemoval = (
+  addresses: ReadonlyArray<string>,
+  removed: ReadonlyArray<string>,
+  current: string | null,
+) => {
+  if (current === null || !removed.includes(current)) return current;
+  const index = addresses.indexOf(current);
+  const remaining = addresses.filter((address) => !removed.includes(address));
+  return (
+    addresses.slice(index + 1).find((address) => !removed.includes(address)) ??
+    remaining.at(-1) ??
+    null
+  );
+};
+
+export function useScreenerActions(): ScreenerActions | null {
+  const listView = useAtomValue(listViewAtom);
+  const view = listView === "screenedOut" ? "denied" : "pending";
+  const pending = useAtomValue(pendingSendersAtom);
+  const denied = useAtomValue(deniedSendersAtom);
+  const [selectedRaw, setSelected] = useAtom(selectedSenderAtom);
+  const decideMutation = useAtomSet(decideSendersAtom, { mode: "promiseExit" });
+  const setNotice = useAtomSet(noticeAtom);
+  if (listView !== "screener" && listView !== "screenedOut") return null;
+
+  const senders = AsyncResult.getOrElse(view === "denied" ? denied : pending, () => null);
+  const addresses = (senders ?? []).map((sender) => sender.address);
+  const selected =
+    selectedRaw !== null && addresses.includes(selectedRaw) ? selectedRaw : (addresses[0] ?? null);
+
+  const decide = (targets: ReadonlyArray<string>, decision: ScreeningDecision) => {
+    if (targets.length === 0) return;
+    setSelected(afterRemoval(addresses, targets, selected));
+    void decideMutation({
+      payload: { addresses: [...targets], decision },
+      reactivityKeys: decisionKeys,
+    }).then((exit) => {
+      if (Exit.isFailure(exit)) {
+        const error = Cause.findErrorOption(exit.cause);
+        setNotice({
+          id: Date.now(),
+          text: error._tag === "Some" ? error.value.message : "Could not save the decision",
+        });
+      }
+    });
+  };
+
+  const decideSelected = (decision: ScreeningDecision) => {
+    if (selected === null) return;
+    if (view === "denied" && decision === "denied") return;
+    decide([selected], decision);
+  };
+
+  return {
+    senders,
+    selected,
+    select: setSelected,
+    next: () => setSelected(neighbour(addresses, selected, 1)),
+    previous: () => setSelected(neighbour(addresses, selected, -1)),
+    decide,
+    allow: () => decideSelected("allowed"),
+    deny: () => decideSelected("denied"),
+  };
+}

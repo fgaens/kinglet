@@ -4,6 +4,7 @@ import { AgentUsage } from "../agents/AgentUsage.ts";
 import { AgentEvents } from "../agents/AgentEvents.ts";
 import { AgentThreads } from "../agents/AgentThreads.ts";
 import { MailTriage } from "../agents/MailTriage.ts";
+import { SenderSuggestions } from "../agents/SenderSuggestions.ts";
 import { ServerConfig } from "../config/ServerConfig.ts";
 import { MailAccounts } from "../mail/MailAccounts.ts";
 import { MailActions } from "../mail/MailActions.ts";
@@ -11,12 +12,14 @@ import { MailComposer } from "../mail/MailComposer.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailFollowUps } from "../mail/MailFollowUps.ts";
 import { MailMute } from "../mail/MailMute.ts";
+import { MailScreener } from "../mail/MailScreener.ts";
 import { MailSnooze } from "../mail/MailSnooze.ts";
 import { MailStore, sortMailboxes } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
 import { Notifier } from "../notifications/Notifier.ts";
 import { OAuthClients } from "../oauth/OAuthClients.ts";
 import { OAuthLogins } from "../oauth/OAuthLogins.ts";
+import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 
 export const RpcHandlersLive = KingletRpcs.toLayer(
   Effect.gen(function* () {
@@ -37,6 +40,9 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const notifier = yield* Notifier;
     const oauthClients = yield* OAuthClients;
     const oauthLogins = yield* OAuthLogins;
+    const settings = yield* ServerSettingsStore;
+    const screener = yield* MailScreener;
+    const suggestions = yield* SenderSuggestions;
 
     return KingletRpcs.of({
       "server.getInfo": () =>
@@ -45,6 +51,9 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
           dataDir: config.homeDir,
           startedAt: config.startedAt.toISOString() as IsoDateTime,
         }),
+      "settings.get": () => settings.get,
+      "settings.update": ({ patch }) => settings.update(patch),
+      "settings.events": () => settings.changes,
       "accounts.list": () => accounts.list,
       "accounts.addImap": (input) => accounts.addImap(input),
       "accounts.remove": ({ accountId }) => accounts.remove(accountId),
@@ -56,23 +65,26 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "oauth.finish": ({ loginId }) => oauthLogins.finish(loginId),
       "oauth.cancel": ({ loginId }) => oauthLogins.cancel(loginId),
       "mailboxes.list": () =>
-        store.listMailboxes().pipe(
-          Effect.map((mailboxes) =>
-            sortMailboxes(mailboxes).map(({ id, accountId, path, name, role, unread, total }) => ({
+        Effect.gen(function* () {
+          const mailboxes = yield* store.listMailboxes();
+          const hidden = yield* screener.hiddenUnreadByInbox;
+          return sortMailboxes(mailboxes).map(
+            ({ id, accountId, path, name, role, unread, total }) => ({
               id,
               accountId,
               path,
               name,
               role,
-              unread,
+              unread: Math.max(unread - (hidden.get(id) ?? 0), 0),
               total,
-            })),
-          ),
-        ),
+            }),
+          );
+        }),
       "mailboxes.open": ({ mailboxId }) => sync.openMailbox(mailboxId),
       "messages.list": ({ scope, limit }) =>
         Effect.gen(function* () {
-          const messages = yield* store.listMessages(scope, limit + 1);
+          const hideScreened = yield* screener.isEnabled;
+          const messages = yield* store.listMessages(scope, limit + 1, { hideScreened });
           const localCount = yield* store.countMessages(scope);
           const remoteTotal =
             scope._tag === "mailbox"
@@ -107,6 +119,10 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "mail.events": () => events.stream,
       "triage.list": () => triage.list,
       "triage.run": ({ provider }) => triage.run(provider),
+      "screener.summary": () => screener.summary,
+      "screener.senders": ({ decision }) => screener.listSenders(decision),
+      "screener.decide": ({ addresses, decision }) => screener.decide(addresses, decision),
+      "screener.suggest": ({ provider }) => suggestions.run(provider),
       "agents.providers": () => threads.providerStatuses,
       "threads.list": () => threads.list,
       "threads.create": (input) => threads.create(input),
