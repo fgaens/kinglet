@@ -41,7 +41,7 @@ export const isPublicAddress = (address: string): boolean => {
   return !blocked.check(address, "ipv6");
 };
 
-const guardedLookup: NodeNet.LookupFunction = (hostname, options, callback) => {
+export const guardedLookup: NodeNet.LookupFunction = (hostname, options, callback) => {
   NodeDns.lookup(hostname, { ...options, all: true }, (error, addresses) => {
     if (error !== null) return callback(error, "", 0);
     const list = addresses as ReadonlyArray<NodeDns.LookupAddress>;

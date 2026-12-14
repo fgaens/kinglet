@@ -2,6 +2,7 @@ import {
   findPreset,
   oauthProviderLabels,
   type Account,
+  type AccountDiscovery,
   type AccountId,
   type Mailbox,
   type MessageListScope,
@@ -17,6 +18,17 @@ export const providerLabel = (account: Account) => findPreset(account.preset).la
 export const presetSignInHint = (preset: ProviderPreset) => {
   if (preset.oauth !== null) return `Sign in with ${oauthProviderLabels[preset.oauth]}`;
   return preset.id === "custom" ? "Any IMAP and SMTP server" : preset.passwordLabel;
+};
+
+export const discoveryNotice = (found: AccountDiscovery | null, email: string) => {
+  const domain = email.split("@")[1]?.toLowerCase() ?? "";
+  if (found === null || found.source === "none") {
+    return `No settings found for ${domain}. Enter your mail server's details.`;
+  }
+  if (found.preset === "custom") {
+    return `Found the server settings for ${domain}. Check them before you continue.`;
+  }
+  return found.source === "domain" ? null : `${domain} uses ${findPreset(found.preset).label}.`;
 };
 
 export const authLabel = (account: Account) =>

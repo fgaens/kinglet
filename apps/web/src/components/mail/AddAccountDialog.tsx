@@ -3,15 +3,16 @@ import {
   findPreset,
   guessPreset,
   providerPresets,
+  type AccountDiscovery,
   type ConnectionSecurity,
   type PresetId,
   type ServerEndpoint,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { ChevronRight, ExternalLink } from "lucide-react";
-import { useState, type FormEvent } from "react";
-import { presetSignInHint } from "../../lib/accounts.ts";
-import { addAccountAtom } from "../../state/mail.ts";
+import { useRef, useState, type FormEvent } from "react";
+import { discoveryNotice, presetSignInHint } from "../../lib/accounts.ts";
+import { addAccountAtom, discoverAccountAtom } from "../../state/mail.ts";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { Field, Input, PasswordInput, Select } from "../ui/Field.tsx";
@@ -58,6 +59,41 @@ function EndpointFields(props: {
         <option value="none">None</option>
       </Select>
     </fieldset>
+  );
+}
+
+export function EmailStart(props: {
+  readonly initial: string;
+  readonly busy: boolean;
+  readonly onSubmit: (email: string) => void;
+}) {
+  const [email, setEmail] = useState(props.initial);
+  return (
+    <form
+      className="flex items-end gap-2"
+      aria-label="Find my provider"
+      onSubmit={(event) => {
+        event.preventDefault();
+        props.onSubmit(email.trim());
+      }}
+    >
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Field label="Email address">
+          <Input
+            type="email"
+            autoComplete="email"
+            placeholder="jane@example.com"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            required
+            autoFocus
+          />
+        </Field>
+      </div>
+      <Button variant="primary" type="submit" className="h-9" disabled={props.busy}>
+        {props.busy ? "Looking up…" : "Continue"}
+      </Button>
+    </form>
   );
 }
 
@@ -108,12 +144,21 @@ export function AddAccountDialog(props: {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [looking, setLooking] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [emailFirst, setEmailFirst] = useState(false);
+  const lookup = useRef({ run: 0, address: "" });
   const addAccount = useAtomSet(addAccountAtom, { mode: "promiseExit" });
+  const discover = useAtomSet(discoverAccountAtom, { mode: "promiseExit" });
 
   const preset = presetId === null ? null : findPreset(presetId);
   const custom = presetId === "custom";
 
   const leaveStep = () => {
+    lookup.current = { run: lookup.current.run + 1, address: "" };
+    setLooking(false);
+    setNotice(null);
+    setEmailFirst(false);
     setError(null);
     setPasswordOpen(false);
   };
@@ -132,6 +177,48 @@ export function AddAccountDialog(props: {
   const back = () => {
     leaveStep();
     setPresetId(null);
+  };
+
+  const pick = (id: PresetId) => {
+    leaveStep();
+    setPresetId(id);
+  };
+
+  const lookUp = async (address: string): Promise<AccountDiscovery | null | "stale"> => {
+    const run = lookup.current.run + 1;
+    lookup.current = { run, address };
+    setLooking(true);
+    const exit = await discover({ payload: { email: address } });
+    if (lookup.current.run !== run) return "stale";
+    setLooking(false);
+    return Exit.isSuccess(exit) ? exit.value : null;
+  };
+
+  const startWithEmail = async (address: string) => {
+    const found = await lookUp(address);
+    if (found === "stale") return;
+    setEmail(address);
+    setEmailFirst(true);
+    setImap(found?.imap ?? emptyEndpoint(993, "tls"));
+    setSmtp(found?.smtp ?? emptyEndpoint(587, "starttls"));
+    setUsername(found?.username ?? "");
+    setNotice(discoveryNotice(found, address));
+    setPresetId(found?.preset ?? "custom");
+  };
+
+  const lookUpServers = async () => {
+    const address = email.trim();
+    if (!custom || imap.host !== "" || smtp.host !== "") return;
+    if (!address.includes("@") || address === lookup.current.address) return;
+    const found = await lookUp(address);
+    if (found === "stale") return;
+    setNotice(discoveryNotice(found, address));
+    if (found === null || found.source === "none") return;
+    const { imap: foundImap, smtp: foundSmtp, username: foundUsername } = found;
+    if (foundImap !== null) setImap((current) => (current.host === "" ? foundImap : current));
+    if (foundSmtp !== null) setSmtp((current) => (current.host === "" ? foundSmtp : current));
+    setUsername((current) => (current === "" ? foundUsername : current));
+    setPresetId(found.preset);
   };
 
   const close = (open: boolean) => {
@@ -175,7 +262,7 @@ export function AddAccountDialog(props: {
         autoComplete="name"
         value={name}
         onChange={(event) => setName(event.target.value)}
-        autoFocus={preset !== null && preset.oauth !== null}
+        autoFocus={emailFirst || (preset !== null && preset.oauth !== null)}
       />
     </Field>
   );
@@ -185,10 +272,20 @@ export function AddAccountDialog(props: {
       open={props.open}
       onOpenChange={close}
       title="Add mail account"
-      {...(preset === null ? { description: "Choose your mail provider." } : {})}
+      {...(preset === null
+        ? { description: "Enter your email address or choose your provider." }
+        : {})}
     >
       {preset === null ? (
-        <ProviderPicker onPick={setPresetId} />
+        <div className="flex flex-col gap-4">
+          <EmailStart
+            initial={email}
+            busy={looking}
+            onSubmit={(address) => void startWithEmail(address)}
+          />
+          <Divider label="or choose your provider" />
+          <ProviderPicker onPick={pick} />
+        </div>
       ) : (
         <div className="flex flex-col gap-4">
           <div className="flex items-center gap-3">
@@ -198,12 +295,18 @@ export function AddAccountDialog(props: {
               Change
             </Button>
           </div>
+          {looking || notice !== null ? (
+            <p role="status" className="rounded-md bg-surface px-3 py-2 text-xs text-muted">
+              {looking ? "Looking up server settings…" : notice}
+            </p>
+          ) : null}
           {preset.oauth === null ? null : (
             <>
               {nameField}
               <OAuthSignIn
                 provider={preset.oauth}
                 displayName={name}
+                loginHint={email.trim()}
                 onSignedIn={() => close(false)}
               />
               {passwordOpen ? (
@@ -231,8 +334,9 @@ export function AddAccountDialog(props: {
                     if (custom && guessPreset(event.target.value) !== "custom")
                       setPresetId(guessPreset(event.target.value));
                   }}
+                  onBlur={() => void lookUpServers()}
                   required
-                  autoFocus
+                  autoFocus={!emailFirst}
                 />
               </Field>
               {preset.oauth === null ? nameField : null}

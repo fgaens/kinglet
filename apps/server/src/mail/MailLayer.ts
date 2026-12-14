@@ -4,6 +4,8 @@ import { OAuthLogins } from "../oauth/OAuthLogins.ts";
 import { OAuthTokens } from "../oauth/OAuthTokens.ts";
 import { SecretStore } from "../secrets/SecretStore.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
+import { AccountDiscovery } from "./AccountDiscovery.ts";
+import { DiscoveryTransport } from "./DiscoveryTransport.ts";
 import { MailAccounts } from "./MailAccounts.ts";
 import { MailActions } from "./MailActions.ts";
 import { MailComposer } from "./MailComposer.ts";
@@ -44,6 +46,7 @@ export const MailFeatures = Layer.mergeAll(
   MailDestinations.layer,
   ReplyLater.layer,
   MailUnsubscribe.layer,
+  AccountDiscovery.layer,
 ).pipe(
   Layer.provideMerge(Layer.mergeAll(MailAccounts.layer, MailComposer.layer, MailActions.layer)),
 );
@@ -58,6 +61,7 @@ export const MailLive = OAuthLogins.layer.pipe(
       MailProviders.layer,
       ServerSettingsStore.layer,
       UnsubscribeTransport.layer,
+      DiscoveryTransport.layer,
     ),
   ),
 );

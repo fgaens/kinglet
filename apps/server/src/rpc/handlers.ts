@@ -22,6 +22,7 @@ import { MailSnooze } from "../mail/MailSnooze.ts";
 import { MailStore, sortMailboxes } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
 import { MailUnsubscribe } from "../mail/MailUnsubscribe.ts";
+import { AccountDiscovery } from "../mail/AccountDiscovery.ts";
 import { ReplyLater } from "../mail/ReplyLater.ts";
 import { Notifier } from "../notifications/Notifier.ts";
 import { OAuthClients } from "../oauth/OAuthClients.ts";
@@ -56,6 +57,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const drafts = yield* ReplyDrafts;
     const writingStyle = yield* WritingStyle;
     const unsubscriber = yield* MailUnsubscribe;
+    const discovery = yield* AccountDiscovery;
     const accessTokens = yield* AccessTokens;
 
     return KingletRpcs.of({
@@ -70,6 +72,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "settings.events": () => settings.changes,
       "accounts.list": () => accounts.list,
       "accounts.addImap": (input) => accounts.addImap(input),
+      "accounts.discover": ({ email }) => discovery.discover(email),
       "accounts.remove": ({ accountId }) => accounts.remove(accountId),
       "accounts.syncNow": ({ accountId }) => accounts.syncNow(accountId),
       "accounts.setSignature": ({ accountId, signature }) =>
