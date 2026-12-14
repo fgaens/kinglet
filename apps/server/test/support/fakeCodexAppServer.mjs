@@ -75,6 +75,22 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   switch (message.method) {
     case "initialize":
       return send({ id: message.id, result: { userAgent: "fake/1.0.0" } });
+    case "config/read":
+      if (process.env.FAKE_CODEX_CONFIG === "unsupported")
+        return send({ id: message.id, error: { code: -32601, message: "unknown" } });
+      return send({
+        id: message.id,
+        result: {
+          config: {
+            mcp_servers: {
+              notes: { command: "notes-mcp" },
+              calendar: { command: "calendar-mcp", enabled: false },
+              kinglet: { url: "http://127.0.0.1:1/mcp" },
+            },
+          },
+          origins: {},
+        },
+      });
     case "thread/start":
       return send({ id: message.id, result: { thread: { id: threadId } } });
     case "thread/resume":

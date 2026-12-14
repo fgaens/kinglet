@@ -116,8 +116,16 @@ export const describePace = (pace: UsagePace, now: Date) => {
 
 export const AUTOMATION_PAUSE_PERCENT = 90;
 
+const hasReset = (window: UsageWindow, now: Date) => {
+  if (window.resetsAt === null) return false;
+  const resetsAt = Date.parse(window.resetsAt);
+  return Number.isFinite(resetsAt) && resetsAt <= now.getTime();
+};
+
 export const automationPause = (windows: ReadonlyArray<UsageWindow>, now: Date): string | null => {
-  const full = windows.find((window) => window.usedPercent >= AUTOMATION_PAUSE_PERCENT);
+  const full = windows.find(
+    (window) => window.usedPercent >= AUTOMATION_PAUSE_PERCENT && !hasReset(window, now),
+  );
   if (full !== undefined) {
     return `${full.label} limit is ${Math.round(full.usedPercent)}% used`;
   }

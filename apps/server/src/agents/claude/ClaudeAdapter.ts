@@ -85,6 +85,8 @@ export const claudeOptions = (
   };
 };
 
+const INTERRUPT_GRACE_MS = 3_000;
+
 const describeInput = (input: Record<string, unknown>) => {
   const text = JSON.stringify(input, null, 2);
   return text.length > 2_000 ? `${text.slice(0, 2_000)}…` : text;
@@ -115,7 +117,12 @@ const runTurn = (input: TurnInput) =>
         ),
         (running, exit) =>
           Effect.promise(async () => {
-            if (exit._tag === "Failure") await running.interrupt().catch(() => undefined);
+            if (exit._tag === "Failure") {
+              await Promise.race([
+                running.interrupt().catch(() => undefined),
+                new Promise((resolve) => setTimeout(resolve, INTERRUPT_GRACE_MS)),
+              ]);
+            }
             running.close();
           }),
       );

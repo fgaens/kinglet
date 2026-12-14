@@ -25,7 +25,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNow } from "../../hooks/useNow.ts";
 import { useReplyLater } from "../../hooks/useReplyLater.ts";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
@@ -57,7 +57,8 @@ import {
   waitingEntries,
 } from "../../state/replyLater.ts";
 import { Button } from "../ui/Button.tsx";
-import { ComposeForm } from "./ComposeDialog.tsx";
+import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
+import { ComposeForm, sameCompose } from "./ComposeDialog.tsx";
 import { HtmlBody, PlainTextBody } from "./EmailBody.tsx";
 import { draftStatusText } from "./ReplyLaterBar.tsx";
 
@@ -83,14 +84,6 @@ export const composeFor = (
     replyToMessageId: detail.summary.id,
   };
 };
-
-const sameCompose = (a: ComposeState, b: ComposeState) =>
-  a.accountId === b.accountId &&
-  a.to === b.to &&
-  a.cc === b.cc &&
-  a.bcc === b.bcc &&
-  a.subject === b.subject &&
-  a.text === b.text;
 
 export const retarget = (
   initial: ComposeState,
@@ -288,6 +281,7 @@ function ReplyPane(props: {
   readonly account: Account | undefined;
   readonly onSent: () => void;
   readonly onExit: () => void;
+  readonly onDirtyChange: (dirty: boolean) => void;
 }) {
   const [loaded, setLoaded] = useState(props.detail);
   if (props.detail !== null && props.detail !== loaded) setLoaded(props.detail);
@@ -304,6 +298,7 @@ function ReplyEditor(props: {
   readonly account: Account;
   readonly onSent: () => void;
   readonly onExit: () => void;
+  readonly onDirtyChange: (dirty: boolean) => void;
 }) {
   const { entry, detail, account } = props;
   const draftText = entry.draft?.status === "ready" ? entry.draft.text : null;
@@ -312,6 +307,13 @@ function ReplyEditor(props: {
   const [initial, setInitial] = useState(() => composeFor(detail, account, "reply", draftText));
   const [latest, setLatest] = useState(initial);
   const [target, setTarget] = useState(detail.summary.id);
+  const [pendingDraft, setPendingDraft] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const { onDirtyChange } = props;
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
 
   const restart = (next: ComposeState) => {
     setInitial(next);
@@ -321,7 +323,9 @@ function ReplyEditor(props: {
 
   if (target !== detail.summary.id) {
     setTarget(detail.summary.id);
-    const fresh = retarget(initial, latest, composeFor(detail, account, mode, draftText));
+    const fresh = dirty
+      ? null
+      : retarget(initial, latest, composeFor(detail, account, mode, draftText));
     if (fresh !== null) restart(fresh);
   }
 
@@ -332,8 +336,15 @@ function ReplyEditor(props: {
     restart({ ...latest, to: recipients.to, cc: recipients.cc });
   };
 
-  const applyDraft = (text: string) =>
+  const replaceWithDraft = (text: string) => {
+    setDirty(false);
     restart({ ...latest, text: composeFor(detail, account, mode, text).text });
+  };
+
+  const applyDraft = (text: string) => {
+    if (dirty) setPendingDraft(text);
+    else replaceWithDraft(text);
+  };
 
   return (
     <section aria-label="Reply" className="flex min-h-0 flex-col overflow-y-auto p-4 md:p-6">
@@ -373,8 +384,25 @@ function ReplyEditor(props: {
         replyTo={detail.summary.id}
         onClose={props.onExit}
         onSent={props.onSent}
-        onChange={setLatest}
+        onChange={(value) => {
+          setLatest(value);
+          if (!sameCompose(initial, value)) setDirty(true);
+        }}
         showDiscard={false}
+      />
+      <ConfirmDialog
+        open={pendingDraft !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDraft(null);
+        }}
+        title="Replace your text with the AI draft?"
+        description="What you typed in this reply is replaced by the draft."
+        confirmLabel="Replace"
+        onConfirm={() => {
+          if (pendingDraft !== null) replaceWithDraft(pendingDraft);
+          setPendingDraft(null);
+          return Promise.resolve(null);
+        }}
       />
     </section>
   );
@@ -385,6 +413,7 @@ function FocusItem(props: {
   readonly accounts: ReadonlyArray<Account>;
   readonly onOutcome: (outcome: FocusOutcome) => void;
   readonly onExit: () => void;
+  readonly onDirtyChange: (dirty: boolean) => void;
 }) {
   const { entry } = props;
   const detail = AsyncResult.getOrElse(
@@ -428,6 +457,7 @@ function FocusItem(props: {
           account={props.accounts.find((account) => account.id === entry.accountId)}
           onSent={() => props.onOutcome("sent")}
           onExit={props.onExit}
+          onDirtyChange={props.onDirtyChange}
         />
       </div>
     </>
@@ -483,9 +513,20 @@ export function FocusReply() {
 
   const popup = useRef<HTMLDivElement>(null);
   const cancelDrafts = useAtomSet(cancelDraftsAtom, { mode: "promiseExit" });
+  const [confirming, setConfirming] = useState(false);
+  const dirty = useRef(false);
+  const markDirty = useCallback((value: boolean) => {
+    dirty.current = value;
+  }, []);
   const exit = () => {
+    dirty.current = false;
+    setConfirming(false);
     setState(null);
     void cancelDrafts({ payload: undefined, reactivityKeys: replyLaterKeys });
+  };
+  const requestExit = () => {
+    if (dirty.current) setConfirming(true);
+    else exit();
   };
   const id = state === null ? null : currentId(state);
   const entry = id === null ? undefined : waiting.find((candidate) => candidate.id === id);
@@ -494,7 +535,7 @@ export function FocusReply() {
     <BaseDialog.Root
       open={state !== null}
       onOpenChange={(open) => {
-        if (!open) exit();
+        if (!open) requestExit();
       }}
     >
       <BaseDialog.Portal>
@@ -506,7 +547,7 @@ export function FocusReply() {
         >
           {state === null ? null : (
             <>
-              <FocusHeader state={state} entries={replyLater.entries} onExit={exit} />
+              <FocusHeader state={state} entries={replyLater.entries} onExit={requestExit} />
               {finished(state) ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
                   <Check className="size-8 text-accent" />
@@ -526,11 +567,23 @@ export function FocusReply() {
                   entry={entry}
                   accounts={accounts}
                   onExit={exit}
+                  onDirtyChange={markDirty}
                   onOutcome={(outcome) => setState(record(state, outcome, available))}
                 />
               )}
             </>
           )}
+          <ConfirmDialog
+            open={confirming}
+            onOpenChange={setConfirming}
+            title="Leave Focus & Reply?"
+            description="The reply you are writing is not saved anywhere."
+            confirmLabel="Leave"
+            onConfirm={() => {
+              exit();
+              return Promise.resolve(null);
+            }}
+          />
         </BaseDialog.Popup>
       </BaseDialog.Portal>
     </BaseDialog.Root>

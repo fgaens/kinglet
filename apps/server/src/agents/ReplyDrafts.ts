@@ -33,6 +33,7 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsStore;
   const queue = yield* Queue.unbounded<ReplyLaterId>();
   const running = yield* Ref.make<ReplyLaterId | null>(null);
+  const guards = new Map<ReplyLaterId, Effect.Effect<string | null>>();
 
   yield* entries.clearPendingDrafts(null);
 
@@ -122,11 +123,24 @@ const make = Effect.gen(function* () {
       Effect.withSpan("ReplyDrafts.generate"),
     );
 
+  const skip = (id: ReplyLaterId, reason: string) =>
+    entries
+      .clearDraft(id)
+      .pipe(
+        Effect.andThen(replyLater.changed),
+        Effect.andThen(Effect.logInfo(`Automatic reply draft skipped: ${reason}`)),
+      );
+
+  const guarded = (id: ReplyLaterId) =>
+    Effect.gen(function* () {
+      const guard = guards.get(id);
+      guards.delete(id);
+      const reason = guard === undefined ? null : yield* guard;
+      return yield* reason === null ? generate(id) : skip(id, reason);
+    });
+
   const work = (id: ReplyLaterId) =>
-    Ref.set(running, id).pipe(
-      Effect.andThen(generate(id)),
-      Effect.ensuring(Ref.set(running, null)),
-    );
+    Ref.set(running, id).pipe(Effect.andThen(guarded(id)), Effect.ensuring(Ref.set(running, null)));
 
   yield* Effect.forever(Queue.take(queue).pipe(Effect.flatMap(work))).pipe(Effect.forkScoped);
 
@@ -143,7 +157,9 @@ const make = Effect.gen(function* () {
   const draft = Effect.fn("ReplyDrafts.draft")(function* (
     id: ReplyLaterId,
     provider: AgentProviderKind,
+    options: { readonly unless?: Effect.Effect<string | null> } = {},
   ) {
+    if (options.unless === undefined) guards.delete(id);
     const listed = (yield* replyLater.list).find((entry) => entry.id === id);
     if (listed === undefined) {
       return yield* new ReplyLaterError({
@@ -153,6 +169,7 @@ const make = Effect.gen(function* () {
     }
     if (listed.draft?.status === "pending") return;
     yield* turns.available(provider).pipe(Effect.mapError(unavailable));
+    if (options.unless !== undefined) guards.set(id, options.unless);
     yield* enqueue([id], provider);
   });
 

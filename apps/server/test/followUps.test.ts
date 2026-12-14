@@ -75,6 +75,31 @@ describe("follow-ups", () => {
     );
   });
 
+  it.live("keeps tracking when the only later message is the user's own", () => {
+    const fake = new FakeMailServer();
+    return withAccount(fake, (client, accountId) =>
+      Effect.gen(function* () {
+        const sent = yield* client["mail.send"]({ draft: draft(accountId, 1) });
+        fake.deliver("INBOX", "Re: Contract draft", {
+          inReplyTo: sent.messageIdHeader,
+          from: { name: "Jane", address: "jane@example.com" },
+        });
+        fake.deliver("INBOX", "Marker");
+        fake.signal();
+        const scope = yield* inboxScope(client);
+        yield* eventually(
+          client["messages.list"]({ scope, limit: 10 }).pipe(
+            Effect.map((result) =>
+              result.messages.some((message) => message.subject === "Marker") ? true : undefined,
+            ),
+          ),
+        );
+        yield* Effect.sleep("300 millis");
+        expect(yield* client["followUps.list"]()).toHaveLength(1);
+      }),
+    );
+  });
+
   it.live("lists overdue follow-ups as due and lets the user dismiss them", () => {
     const fake = new FakeMailServer();
     return withAccount(fake, (client, accountId) =>

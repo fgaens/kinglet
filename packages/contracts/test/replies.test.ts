@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAddressList } from "../src/addresses.ts";
+import { formatAddressInput, parseAddressList } from "../src/addresses.ts";
 import type { MessageDetail } from "../src/mail.ts";
 import { replyDraft, threadingHeaders } from "../src/replies.ts";
 
@@ -87,6 +87,24 @@ describe("parseAddressList", () => {
         { name: "", address: "bob@example.com" },
       ],
       invalid: ["bob@"],
+    });
+  });
+
+  it("reads back names that hold separators or brackets", () => {
+    const recipients = [
+      { name: "Doe; Jane", address: "jane@example.com" },
+      { name: "Support <Tier 2>", address: "support@example.com" },
+      { name: 'Jane "JD" Doe', address: "jd@example.com" },
+      { name: "", address: "bob@example.com" },
+    ];
+    expect(parseAddressList(formatAddressInput(recipients))).toEqual({
+      addresses: [
+        recipients[0],
+        recipients[1],
+        { name: "Jane 'JD' Doe", address: "jd@example.com" },
+        recipients[3],
+      ],
+      invalid: [],
     });
   });
 });

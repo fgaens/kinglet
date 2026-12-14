@@ -40,6 +40,7 @@ export class CodexRpc {
     });
     this.child.stdout?.setEncoding("utf8");
     this.child.stdout?.on("data", (chunk: string) => this.read(chunk, handlers));
+    this.child.stdin?.on("error", () => undefined);
     this.child.stderr?.setEncoding("utf8");
     this.child.stderr?.on("data", (chunk: string) => {
       this.stderr = (this.stderr + chunk).slice(-4_000);
@@ -129,7 +130,13 @@ export class CodexRpc {
   }
 
   close() {
-    this.closed = true;
+    if (!this.closed) {
+      this.closed = true;
+      for (const entry of this.pending.values()) {
+        entry.reject(new CodexRpcError(-1, "Codex was stopped"));
+      }
+      this.pending.clear();
+    }
     this.child.stdin?.end();
     this.child.kill();
   }

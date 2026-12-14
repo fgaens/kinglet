@@ -105,6 +105,11 @@ export function TextSettingForm(props: {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  if (committed !== null && props.saved === committed) {
+    setCommitted(null);
+    if (draft === committed) setDraft(null);
+  }
+
   if (props.saved === null) return <p className="text-sm text-muted">Loading…</p>;
   const text = draft ?? props.saved;
   const dirty = text !== (committed ?? props.saved);

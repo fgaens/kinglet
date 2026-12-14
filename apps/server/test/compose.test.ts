@@ -65,6 +65,21 @@ describe("sending mail", () => {
     );
   });
 
+  it.live("reports recipients the server refused while the rest was sent", () => {
+    const fake = new FakeMailServer();
+    fake.refusedRecipients.add("typo@example.invalid");
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        const { account } = yield* setup(client);
+        const result = yield* client["mail.send"]({
+          draft: draft(account.id, { cc: [{ name: "", address: "typo@example.invalid" }] }),
+        });
+        expect(fake.sent).toHaveLength(1);
+        expect(result.rejected).toEqual(["typo@example.invalid"]);
+      }),
+    );
+  });
+
   it.live("sends the markdown source as text and the rendered html, also in the Sent copy", () => {
     const fake = new FakeMailServer();
     const text = "Agenda:\n\n- **budget**\n- [notes](https://example.com)\n\n> See you at noon";

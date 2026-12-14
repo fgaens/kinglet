@@ -115,6 +115,9 @@ describe("sender destinations", () => {
         expect(search.senders.map((sender) => [sender.address, sender.destination])).toEqual([
           [jane.address, "imbox"],
         ]);
+        const byName = yield* client["senders.list"]({ query: "weekly", limit: 10 });
+        expect(byName.senders.map((sender) => sender.address)).toEqual([news.address]);
+        expect((yield* client["senders.list"]({ query: "name", limit: 10 })).senders).toEqual([]);
 
         yield* client["senders.setDestination"]({
           addresses: [news.address],

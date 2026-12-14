@@ -44,10 +44,17 @@ const make = Effect.gen(function* () {
     ids: ReadonlyArray<MessageId>,
     until: IsoDateTime,
   ) {
+    const wakeAt = new Date(until);
+    if (Number.isNaN(wakeAt.getTime())) {
+      return yield* new MailError({
+        reason: "protocol",
+        message: "Pick a valid time to snooze until",
+      });
+    }
     const messages = yield* requireMessages(ids);
     yield* store.snooze(
       messages.map((message) => message.summary.id),
-      until,
+      wakeAt.toISOString() as IsoDateTime,
       now(),
     );
     yield* notify(messages);

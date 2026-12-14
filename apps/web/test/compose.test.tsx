@@ -41,7 +41,7 @@ vi.mock("../src/state/mail.ts", async (importOriginal) => {
     sendMailAtom: Atom.fn((arg: unknown) =>
       Effect.sync(() => {
         sent.push(arg);
-        return { followUp: null };
+        return { messageIdHeader: "<sent@example.com>", rejected: [] };
       }),
     ),
   };

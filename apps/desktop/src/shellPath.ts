@@ -43,12 +43,13 @@ const loginShell = () => {
 
 const probeLoginShell = (timeoutMs: number) =>
   new Promise<string | null>((resolve) => {
-    execFile(
+    const probe = execFile(
       loginShell(),
       ["-ilc", pathProbeCommand],
       { timeout: timeoutMs, encoding: "utf8", env: { ...process.env, TERM: "dumb" } },
       (_error, stdout) => resolve(parseProbeOutput(stdout ?? "")),
     );
+    probe.stdin?.end();
   });
 
 export const resolveLoginShellPath = async (timeoutMs = 5_000) =>

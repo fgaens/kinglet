@@ -2,7 +2,9 @@ import { Cause, Effect, Queue, Redacted, Stream } from "effect";
 import { ImapFlow, type FetchMessageObject, type ImapFlowOptions } from "imapflow";
 import {
   MailProviderError,
+  folderChangedError,
   type ConnectTarget,
+  type ExpectedUidValidity,
   type MailConnection,
   type MailProviderAdapter,
   type RemoteFlags,
@@ -41,7 +43,10 @@ interface ImapErrorShape {
   readonly responseText?: string;
 }
 
+class FolderChanged extends Error {}
+
 export const classifyImapError = (cause: unknown): MailProviderError => {
+  if (cause instanceof FolderChanged) return folderChangedError();
   const error = (typeof cause === "object" && cause !== null ? cause : {}) as ImapErrorShape;
   if (error.authenticationFailed === true) {
     return new MailProviderError({
@@ -86,9 +91,14 @@ export const clientOptions = (target: ConnectTarget): ImapFlowOptions => {
   };
 };
 
-const toHeader = (message: FetchMessageObject): RemoteHeader => {
+const validDate = (value: Date | string | undefined): Date | null => {
+  if (value === undefined) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+export const toHeader = (message: FetchMessageObject): RemoteHeader => {
   const envelope = message.envelope;
-  const date = envelope?.date ?? message.internalDate;
   return {
     uid: message.uid,
     messageId: normalizeMessageId(envelope?.messageId),
@@ -98,7 +108,7 @@ const toHeader = (message: FetchMessageObject): RemoteHeader => {
     to: addresses(envelope?.to),
     cc: addresses(envelope?.cc),
     replyTo: addresses(envelope?.replyTo),
-    date: date === undefined ? new Date(0) : new Date(date),
+    date: validDate(envelope?.date) ?? validDate(message.internalDate) ?? new Date(0),
     flags: flagsFromSet(message.flags),
     size: message.size ?? 0,
     hasAttachments: hasAttachments(message.bodyStructure),
@@ -132,15 +142,36 @@ const openClient = (target: ConnectTarget) =>
       }),
   );
 
-const withLock = <A>(client: ImapFlow, path: string, run: () => Promise<A>) =>
+const withLock = <A>(
+  client: ImapFlow,
+  path: string,
+  run: () => Promise<A>,
+  uidValidity?: ExpectedUidValidity,
+) =>
   attempt(async () => {
     const lock = await client.getMailboxLock(path);
     try {
+      if (uidValidity !== undefined && uidValidity !== null) {
+        const mailbox = client.mailbox;
+        if (mailbox === false || mailbox.uidValidity.toString() !== uidValidity) {
+          throw new FolderChanged(path);
+        }
+      }
       return await run();
     } finally {
       lock.release();
     }
   });
+
+const UID_BATCH = 500;
+
+export const uidRanges = (uids: ReadonlyArray<number>): ReadonlyArray<string> => {
+  const ranges: Array<string> = [];
+  for (let index = 0; index < uids.length; index += UID_BATCH) {
+    ranges.push(uids.slice(index, index + UID_BATCH).join(","));
+  }
+  return ranges;
+};
 
 const collect = async (iterator: AsyncGenerator<FetchMessageObject, unknown>) => {
   const result: Array<FetchMessageObject> = [];
@@ -190,16 +221,21 @@ const makeConnection = (client: ImapFlow): MailConnection => ({
         .map(toHeader),
     ),
 
-  fetchOlder: (path, beforeUid, count) =>
-    withLock(client, path, async () => {
-      if (beforeUid <= 1) return [];
-      const uids = await client.search({ uid: `1:${beforeUid - 1}` }, { uid: true });
-      if (!Array.isArray(uids) || uids.length === 0) return [];
-      const selected = uids.slice(-count);
-      return (await collect(client.fetch(selected.join(","), headerQuery, { uid: true }))).map(
-        toHeader,
-      );
-    }),
+  fetchOlder: (path, beforeUid, count, uidValidity) =>
+    withLock(
+      client,
+      path,
+      async () => {
+        if (beforeUid <= 1) return [];
+        const uids = await client.search({ uid: `1:${beforeUid - 1}` }, { uid: true });
+        if (!Array.isArray(uids) || uids.length === 0) return [];
+        const selected = uids.slice(-count);
+        return (await collect(client.fetch(selected.join(","), headerQuery, { uid: true }))).map(
+          toHeader,
+        );
+      },
+      uidValidity,
+    ),
 
   fetchFlags: (path, fromUid) =>
     withLock(client, path, async () => {
@@ -211,45 +247,67 @@ const makeConnection = (client: ImapFlow): MailConnection => ({
         .map((message): RemoteFlags => ({ uid: message.uid, flags: flagsFromSet(message.flags) }));
     }),
 
-  fetchSource: (path, uids) =>
-    withLock(client, path, async () => {
-      const result = new Map<number, Uint8Array>();
-      if (uids.length === 0) return result;
-      for await (const message of client.fetch(
-        uids.join(","),
-        { uid: true, source: true },
-        { uid: true },
-      )) {
-        if (message.source !== undefined) result.set(message.uid, new Uint8Array(message.source));
-      }
-      return result;
-    }),
+  fetchSource: (path, uids, uidValidity) =>
+    withLock(
+      client,
+      path,
+      async () => {
+        const result = new Map<number, Uint8Array>();
+        if (uids.length === 0) return result;
+        for await (const message of client.fetch(
+          uids.join(","),
+          { uid: true, source: true },
+          { uid: true },
+        )) {
+          if (message.source !== undefined) result.set(message.uid, message.source);
+        }
+        return result;
+      },
+      uidValidity,
+    ),
 
-  setFlags: (path, uids, change) =>
-    withLock(client, path, async () => {
-      if (uids.length === 0) return;
-      const range = uids.join(",");
-      if (change.add !== undefined && change.add.length > 0) {
-        await client.messageFlagsAdd(range, change.add.map(imapFlag), { uid: true });
-      }
-      if (change.remove !== undefined && change.remove.length > 0) {
-        await client.messageFlagsRemove(range, change.remove.map(imapFlag), { uid: true });
-      }
-    }),
+  setFlags: (path, uids, change, uidValidity) =>
+    withLock(
+      client,
+      path,
+      async () => {
+        for (const range of uidRanges(uids)) {
+          if (change.add !== undefined && change.add.length > 0) {
+            await client.messageFlagsAdd(range, change.add.map(imapFlag), { uid: true });
+          }
+          if (change.remove !== undefined && change.remove.length > 0) {
+            await client.messageFlagsRemove(range, change.remove.map(imapFlag), { uid: true });
+          }
+        }
+      },
+      uidValidity,
+    ),
 
-  move: (path, uids, destination) =>
-    withLock(client, path, async () => {
-      if (uids.length === 0) return;
-      const result = await client.messageMove(uids.join(","), destination, { uid: true });
-      if (result === false) throw new Error(`Could not move messages to ${destination}`);
-    }),
+  move: (path, uids, destination, uidValidity) =>
+    withLock(
+      client,
+      path,
+      async () => {
+        for (const range of uidRanges(uids)) {
+          const result = await client.messageMove(range, destination, { uid: true });
+          if (result === false) throw new Error(`Could not move messages to ${destination}`);
+        }
+      },
+      uidValidity,
+    ),
 
-  expunge: (path, uids) =>
-    withLock(client, path, async () => {
-      if (uids.length === 0) return;
-      const deleted = await client.messageDelete(uids.join(","), { uid: true });
-      if (!deleted) throw new Error("Could not delete messages");
-    }),
+  expunge: (path, uids, uidValidity) =>
+    withLock(
+      client,
+      path,
+      async () => {
+        for (const range of uidRanges(uids)) {
+          const deleted = await client.messageDelete(range, { uid: true });
+          if (!deleted) throw new Error("Could not delete messages");
+        }
+      },
+      uidValidity,
+    ),
 
   createFolder: (path) =>
     attempt(async () => {

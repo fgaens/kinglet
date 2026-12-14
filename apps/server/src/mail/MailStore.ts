@@ -110,6 +110,11 @@ export interface StoredMailbox extends Mailbox {
   readonly synced: boolean;
 }
 
+export type InboxWatermarks = Map<
+  MailboxId,
+  { readonly uid: number; readonly uidValidity: string | null }
+>;
+
 export interface StoredMessage {
   readonly summary: MessageSummary;
   readonly uid: number;
@@ -316,6 +321,9 @@ const make = Effect.gen(function* () {
       .withTransaction(
         Effect.gen(function* () {
           const existing = yield* listMailboxes(accountId);
+          if (existing.length > 0 && !folders.some((folder) => folder.role === "inbox")) {
+            return existing;
+          }
           const byPath = new Map(existing.map((mailbox) => [mailbox.path, mailbox]));
           const keep = new Set(folders.map((folder) => folder.path));
           for (const mailbox of existing) {
@@ -611,9 +619,18 @@ const make = Effect.gen(function* () {
     for (const term of terms) {
       const pattern = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
       conditions.push(
-        sql`(m.subject LIKE ${pattern} ESCAPE '\\' OR m.from_json LIKE ${pattern} ESCAPE '\\'
-          OR m.to_json LIKE ${pattern} ESCAPE '\\' OR m.snippet LIKE ${pattern} ESCAPE '\\'
-          OR b.text LIKE ${pattern} ESCAPE '\\')`,
+        sql`(m.subject LIKE ${pattern} ESCAPE '\\' OR m.snippet LIKE ${pattern} ESCAPE '\\'
+          OR b.text LIKE ${pattern} ESCAPE '\\'
+          OR EXISTS (
+            SELECT 1 FROM json_each(m.from_json) a
+            WHERE a.value ->> 'name' LIKE ${pattern} ESCAPE '\\'
+              OR a.value ->> 'address' LIKE ${pattern} ESCAPE '\\'
+          )
+          OR EXISTS (
+            SELECT 1 FROM json_each(m.to_json) a
+            WHERE a.value ->> 'name' LIKE ${pattern} ESCAPE '\\'
+              OR a.value ->> 'address' LIKE ${pattern} ESCAPE '\\'
+          ))`,
       );
     }
     return sql<MessageRow>`
@@ -698,13 +715,26 @@ const make = Effect.gen(function* () {
       ? Effect.void
       : sql`DELETE FROM messages WHERE ${sql.in("id", ids)}`.pipe(Effect.asVoid, orDie);
 
-  const inboxWatermarks = sql<{ readonly id: string; readonly max_uid: number | null }>`
-    SELECT b.id, max(m.uid) AS max_uid FROM mailboxes b
+  const inboxWatermarks = sql<{
+    readonly id: string;
+    readonly uid_validity: string | null;
+    readonly max_uid: number | null;
+  }>`
+    SELECT b.id, b.uid_validity, max(m.uid) AS max_uid FROM mailboxes b
     LEFT JOIN messages m ON m.mailbox_id = b.id
     WHERE b.role = 'inbox' GROUP BY b.id
   `.pipe(
     Effect.map(
-      (rows) => new Map(rows.map((row) => [row.id as MailboxId, row.max_uid ?? 0] as const)),
+      (rows): InboxWatermarks =>
+        new Map(
+          rows.map(
+            (row) =>
+              [
+                row.id as MailboxId,
+                { uid: row.max_uid ?? 0, uidValidity: row.uid_validity },
+              ] as const,
+          ),
+        ),
     ),
     orDie,
   );
@@ -716,6 +746,22 @@ const make = Effect.gen(function* () {
       Effect.map((rows) => rows.map(toMessage)),
       orDie,
     );
+
+  const inboxArrivals = (marks: InboxWatermarks, accountId: AccountId) =>
+    Effect.gen(function* () {
+      const inbox = yield* findMailboxByRole(accountId, "inbox");
+      if (Option.isNone(inbox)) return [];
+      const { id, uidValidity } = inbox.value;
+      const mark = marks.get(id);
+      if (mark === undefined || mark.uidValidity !== uidValidity) {
+        marks.set(id, { uid: (yield* uidBounds(id)).max ?? 0, uidValidity });
+        return [];
+      }
+      const arrived = yield* inboxMessagesAbove(id, mark.uid);
+      const last = arrived.at(-1);
+      if (last !== undefined) marks.set(id, { uid: last.uid, uidValidity });
+      return arrived;
+    });
 
   const untriagedFilter = (options: ListOptions) =>
     options.hideScreened === true
@@ -891,8 +937,9 @@ const make = Effect.gen(function* () {
               LEFT JOIN message_bodies mb ON mb.message_id = m.id
               WHERE m.account_id = f.account_id
                 AND b.role NOT IN ('sent', 'drafts')
+                AND m.sender NOT IN (SELECT lower(trim(email)) FROM accounts)
                 AND (m.in_reply_to = f.message_id_header
-                  OR instr(coalesce(mb.references_json, ''), f.message_id_header) > 0)
+                  OR instr(coalesce(mb.references_json, ''), json_quote(f.message_id_header)) > 0)
             )
           `;
           const ids = rows.map((row) => row.id);
@@ -1000,7 +1047,7 @@ const make = Effect.gen(function* () {
       WHERE x.conversation_id = c.id AND (
         x.message_id_header = m.message_id
         OR x.message_id_header = m.in_reply_to
-        OR instr(coalesce(mb.references_json, ''), x.message_id_header) > 0
+        OR instr(coalesce(mb.references_json, ''), json_quote(x.message_id_header)) > 0
       )
     )
   `.pipe(
@@ -1104,7 +1151,7 @@ const make = Effect.gen(function* () {
             WHERE x.conversation_id = c.id AND (
               x.message_id_header = m.message_id
               OR x.message_id_header = m.in_reply_to
-              OR instr(coalesce(mb.references_json, ''), x.message_id_header) > 0
+              OR instr(coalesce(mb.references_json, ''), json_quote(x.message_id_header)) > 0
             )
           )
         `.pipe(
@@ -1152,7 +1199,10 @@ const make = Effect.gen(function* () {
   const findMailboxByRole = (accountId: AccountId, role: MailboxRole) =>
     listMailboxes(accountId).pipe(
       Effect.map((mailboxes) =>
-        Option.fromNullishOr(mailboxes.find((mailbox) => mailbox.role === role)),
+        Option.fromNullishOr(
+          mailboxes.find((mailbox) => mailbox.role === role) ??
+            (role === "archive" ? mailboxes.find((mailbox) => mailbox.role === "all") : undefined),
+        ),
       ),
     );
 
@@ -1255,6 +1305,7 @@ const make = Effect.gen(function* () {
     listSnoozes,
     takeDueSnoozes,
     inboxWatermarks,
+    inboxArrivals,
     inboxMessagesAbove,
     untriagedInbox,
     countUntriagedInbox,

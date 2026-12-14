@@ -11,18 +11,24 @@ export interface ScreenerShortcuts {
   readonly deny: () => void;
 }
 
+const OVERLAY_SELECTOR = '[role="dialog"], [role="menu"], [role="listbox"]';
+const REPEATABLE_KEYS = new Set(["j", "k"]);
+
 export const isTypingTarget = (target: EventTarget | null) => {
   if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable || target.closest('[role="dialog"]') !== null) return true;
+  if (target.isContentEditable || target.closest(OVERLAY_SELECTOR) !== null) return true;
   return ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
 };
 
 export const shortcutFor = (
-  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "target">,
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "target"> & {
+    readonly repeat?: boolean;
+  },
   actions: MessageActions,
   screener: ScreenerShortcuts | null = null,
 ): (() => void) | null => {
   if (event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) return null;
+  if (event.repeat === true && !REPEATABLE_KEYS.has(event.key)) return null;
   if (screener !== null) {
     switch (event.key) {
       case "j":

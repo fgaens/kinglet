@@ -1,4 +1,5 @@
 import { bodyAsText, type Address, type MessageDetail } from "@kinglet/contracts";
+import { asAttribute, withoutDelimiters } from "./prompts.ts";
 
 export const EARLIER_MESSAGES = 5;
 const BODY_LIMIT = 6000;
@@ -43,13 +44,13 @@ export const replyDraftPrompt = (input: {
     "",
     "<conversation>",
     ...input.earlier.flatMap((message) => [
-      `<email from="${person(message.from)}" date="${message.date}">`,
-      clip(message.text, EARLIER_LIMIT),
+      `<email from="${asAttribute(person(message.from))}" date="${message.date}">`,
+      withoutDelimiters(clip(message.text, EARLIER_LIMIT)),
       "</email>",
     ]),
-    `<email from="${person(input.target.summary.from[0])}" date="${input.target.summary.date}" last="true">`,
-    `Subject: ${input.target.summary.subject}`,
-    clip(bodyAsText(input.target), BODY_LIMIT),
+    `<email from="${asAttribute(person(input.target.summary.from[0]))}" date="${input.target.summary.date}" last="true">`,
+    `Subject: ${asAttribute(input.target.summary.subject)}`,
+    withoutDelimiters(clip(bodyAsText(input.target), BODY_LIMIT)),
     "</email>",
     "</conversation>",
     ...((input.signature ?? "").trim() === ""

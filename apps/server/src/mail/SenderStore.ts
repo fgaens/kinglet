@@ -623,7 +623,10 @@ const make = Effect.gen(function* () {
         const pattern = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
         conditions.push(
           sql`(k.address LIKE ${pattern} ESCAPE '\\' OR lower(coalesce(s.name, '')) LIKE ${pattern} ESCAPE '\\'
-            OR lower(coalesce(l.from_json, '')) LIKE ${pattern} ESCAPE '\\')`,
+            OR EXISTS (
+              SELECT 1 FROM json_each(l.from_json) a
+              WHERE lower(a.value ->> 'name') LIKE ${pattern} ESCAPE '\\'
+            ))`,
         );
       }
       const from = sql`

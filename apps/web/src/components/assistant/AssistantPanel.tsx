@@ -72,6 +72,7 @@ import {
 import { SuggestionChips } from "./SuggestionChips.tsx";
 import { UsageMeter, UsageOverview } from "./UsageOverview.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
+import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
 import { DictationPreview, MicButton } from "../ui/MicButton.tsx";
 import { Select } from "../ui/Field.tsx";
 
@@ -156,7 +157,7 @@ function Composer(props: {
     if (ok) setText("");
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void submit();
     }
@@ -253,10 +254,14 @@ function ApprovalCard(props: {
 }) {
   const respond = useAtomSet(respondApprovalAtom, { mode: "promiseExit" });
   const { item } = props;
+  const [busy, setBusy] = useState(false);
   const decide = async (decision: "approve" | "decline") => {
+    if (busy) return;
+    setBusy(true);
     const exit = await respond({
       payload: { threadId: props.threadId, approvalId: item.id, decision },
     });
+    setBusy(false);
     if (Exit.isFailure(exit)) props.onError(failureText(exit.cause));
   };
   return (
@@ -277,10 +282,10 @@ function ApprovalCard(props: {
       )}
       {item.status === "pending" ? (
         <div className="mt-3 flex justify-end gap-2">
-          <Button onClick={() => decide("decline")}>
+          <Button disabled={busy} onClick={() => decide("decline")}>
             <X className="size-4" /> Decline
           </Button>
-          <Button variant="primary" onClick={() => decide("approve")}>
+          <Button variant="primary" disabled={busy} onClick={() => decide("approve")}>
             <Check className="size-4" /> Approve
           </Button>
         </div>
@@ -604,7 +609,9 @@ function ThreadView(props: { readonly threadId: ThreadId; readonly onBack: () =>
   const interrupt = useAtomSet(interruptThreadAtom, { mode: "promiseExit" });
   const remove = useAtomSet(deleteThreadAtom, { mode: "promiseExit" });
   const [error, setError] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
   const items = detail?.items ?? [];
   const lastText = items.at(-1);
   const scrollKey = `${items.length}:${lastText?._tag === "AssistantMessage" ? lastText.text.length : 0}`;
@@ -613,7 +620,7 @@ function ThreadView(props: { readonly threadId: ThreadId; readonly onBack: () =>
   useEffect(() => {
     if (scrolledFor.current === scrollKey) return;
     scrolledFor.current = scrollKey;
-    bottom.current?.scrollIntoView({ block: "end" });
+    if (pinned.current) bottom.current?.scrollIntoView({ block: "end" });
   });
 
   if (detail === null) {
@@ -652,17 +659,30 @@ function ThreadView(props: { readonly threadId: ThreadId; readonly onBack: () =>
         >
           <Download className="size-4" />
         </IconButton>
-        <IconButton
-          aria-label="Delete conversation"
-          onClick={async () => {
-            const exit = await remove({ payload: { threadId: props.threadId } });
-            if (Exit.isSuccess(exit)) props.onBack();
-          }}
-        >
+        <IconButton aria-label="Delete conversation" onClick={() => setConfirmingDelete(true)}>
           <Trash2 className="size-4" />
         </IconButton>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <ConfirmDialog
+        open={confirmingDelete}
+        onOpenChange={setConfirmingDelete}
+        title="Delete this conversation?"
+        description="The conversation and everything the assistant wrote in it are removed. Your mail is not affected."
+        confirmLabel="Delete conversation"
+        onConfirm={async () => {
+          const exit = await remove({ payload: { threadId: props.threadId } });
+          if (Exit.isFailure(exit)) return failureText(exit.cause);
+          props.onBack();
+          return null;
+        }}
+      />
+      <div
+        className="min-h-0 flex-1 overflow-y-auto"
+        onScroll={(event) => {
+          const view = event.currentTarget;
+          pinned.current = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
+        }}
+      >
         <div className="flex flex-col gap-3 p-4">
           {detail.items.map((item) => (
             <Item key={item.id} threadId={props.threadId} item={item} onError={setError} />
@@ -684,6 +704,7 @@ function ThreadView(props: { readonly threadId: ThreadId; readonly onBack: () =>
         onStop={() => void interrupt({ payload: { threadId: props.threadId } })}
         onSend={async (text) => {
           setError(null);
+          pinned.current = true;
           const exit = await send({ payload: { threadId: props.threadId, text } });
           if (Exit.isFailure(exit)) {
             setError(failureText(exit.cause));

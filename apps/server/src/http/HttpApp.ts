@@ -3,11 +3,29 @@ import { Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, HttpStaticServer } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { ServerConfig } from "../config/ServerConfig.ts";
-import { isAllowedOrigin } from "./origin.ts";
+import { allowedHostnames, isAllowedHost, isAllowedOrigin } from "./origin.ts";
+
+export const HostGuard = HttpRouter.middleware(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig;
+    const allowed = allowedHostnames(config.host);
+    return (httpEffect) =>
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        if (!isAllowedHost(request.headers["host"], allowed)) {
+          return HttpServerResponse.text("Forbidden host", { status: 403 });
+        }
+        return yield* httpEffect;
+      });
+  }),
+  { global: true },
+);
 
 export const RpcRoute = Layer.effectDiscard(
   Effect.gen(function* () {
     const router = yield* HttpRouter.HttpRouter;
+    const config = yield* ServerConfig;
+    const allowed = allowedHostnames(config.host);
     const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
     yield* RpcServer.make(KingletRpcs).pipe(
       Effect.provideService(RpcServer.Protocol, protocol),
@@ -18,7 +36,7 @@ export const RpcRoute = Layer.effectDiscard(
       "/ws",
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        if (!isAllowedOrigin(request.headers["origin"], request.headers["host"])) {
+        if (!isAllowedOrigin(request.headers["origin"], request.headers["host"], allowed)) {
           return HttpServerResponse.text("Forbidden origin", { status: 403 });
         }
         return yield* httpEffect;

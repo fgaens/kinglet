@@ -1,6 +1,7 @@
-import { Effect, Stream } from "effect";
+import { Effect } from "effect";
 import { Atom, Reactivity } from "effect/reactivity";
 import { KingletClient } from "../rpc/client.ts";
+import { subscribe } from "../rpc/subscribe.ts";
 
 export const settingsAtom = KingletClient.query("settings.get", undefined, {
   reactivityKeys: ["settings"],
@@ -18,22 +19,23 @@ export const createAccessTokenAtom = KingletClient.mutation("agentAccess.create"
 
 export const revokeAccessTokenAtom = KingletClient.mutation("agentAccess.revoke");
 
+const settingsKeys = [
+  "settings",
+  "screener",
+  "senders",
+  "mailboxes",
+  "messages:allInboxes",
+  "messages:senderViews",
+];
+
 export const settingsEventsAtom = KingletClient.runtime
   .atom(
     Effect.gen(function* () {
       const client = yield* KingletClient;
-      yield* client("settings.events", undefined).pipe(
-        Stream.runForEach(() =>
-          Reactivity.invalidate([
-            "settings",
-            "screener",
-            "senders",
-            "mailboxes",
-            "messages:allInboxes",
-            "messages:senderViews",
-          ]),
-        ),
-        Effect.retry({ times: Number.POSITIVE_INFINITY }),
+      yield* subscribe(
+        client("settings.events", undefined),
+        () => Reactivity.invalidate(settingsKeys),
+        () => [...settingsKeys, "agentAccess"],
       );
     }),
   )

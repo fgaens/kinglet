@@ -17,6 +17,7 @@ export type Draft = typeof Draft.Type;
 
 export const SendResult = Schema.Struct({
   messageIdHeader: Schema.String,
+  rejected: Schema.Array(Schema.String),
 });
 export type SendResult = typeof SendResult.Type;
 

@@ -12,7 +12,18 @@ export class MailProviderError extends Data.TaggedError("MailProviderError")<{
   readonly message: string;
   readonly cause?: unknown;
   readonly signInRequired?: boolean;
+  readonly folderChanged?: boolean;
 }> {}
+
+export const folderChangedError = () =>
+  new MailProviderError({
+    reason: "notFound",
+    message:
+      "This folder changed on the mail server. Kinglet is syncing it again; try once more in a moment.",
+    folderChanged: true,
+  });
+
+export type ExpectedUidValidity = string | null | undefined;
 
 export interface RemoteFolder {
   readonly path: string;
@@ -58,6 +69,10 @@ export interface SmtpEnvelope {
   readonly to: ReadonlyArray<string>;
 }
 
+export interface SendReceipt {
+  readonly rejected: ReadonlyArray<string>;
+}
+
 export interface MailConnection {
   readonly listFolders: Effect.Effect<ReadonlyArray<RemoteFolder>, MailProviderError>;
   readonly folderState: (path: string) => Effect.Effect<FolderState, MailProviderError>;
@@ -73,6 +88,7 @@ export interface MailConnection {
     path: string,
     beforeUid: number,
     count: number,
+    uidValidity?: ExpectedUidValidity,
   ) => Effect.Effect<ReadonlyArray<RemoteHeader>, MailProviderError>;
   readonly fetchFlags: (
     path: string,
@@ -81,20 +97,24 @@ export interface MailConnection {
   readonly fetchSource: (
     path: string,
     uids: ReadonlyArray<number>,
+    uidValidity?: ExpectedUidValidity,
   ) => Effect.Effect<ReadonlyMap<number, Uint8Array>, MailProviderError>;
   readonly setFlags: (
     path: string,
     uids: ReadonlyArray<number>,
     change: FlagChange,
+    uidValidity?: ExpectedUidValidity,
   ) => Effect.Effect<void, MailProviderError>;
   readonly move: (
     path: string,
     uids: ReadonlyArray<number>,
     destination: string,
+    uidValidity?: ExpectedUidValidity,
   ) => Effect.Effect<void, MailProviderError>;
   readonly expunge: (
     path: string,
     uids: ReadonlyArray<number>,
+    uidValidity?: ExpectedUidValidity,
   ) => Effect.Effect<void, MailProviderError>;
   readonly createFolder: (path: string) => Effect.Effect<void, MailProviderError>;
   readonly append: (
@@ -129,5 +149,5 @@ export interface MailProviderAdapter {
     target: ConnectTarget,
     envelope: SmtpEnvelope,
     raw: Uint8Array,
-  ) => Effect.Effect<void, MailProviderError>;
+  ) => Effect.Effect<SendReceipt, MailProviderError>;
 }

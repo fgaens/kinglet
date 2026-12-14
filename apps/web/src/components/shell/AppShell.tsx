@@ -17,13 +17,11 @@ export function AppShell(props: {
 }) {
   const wide = props.wideList === true;
   const [active, setActive] = useState<Pane>("list");
-  const readerVisibility = wide
-    ? "hidden"
-    : props.assistantOpen
-      ? active === "reader"
-        ? "flex md:hidden xl:flex"
-        : "hidden xl:flex"
-      : paneVisibility("reader", active);
+  const readerVisibility = props.assistantOpen
+    ? active === "reader"
+      ? "flex md:hidden xl:flex"
+      : "hidden xl:flex"
+    : paneVisibility("reader", active);
   const assistantVisibility = props.assistantOpen
     ? active === "assistant"
       ? "flex"
@@ -54,9 +52,11 @@ export function AppShell(props: {
       >
         {props.list(setActive)}
       </section>
-      <main className={`${readerVisibility} min-w-0 flex-1 flex-col`}>
-        {props.reader(setActive)}
-      </main>
+      {wide ? null : (
+        <main className={`${readerVisibility} min-w-0 flex-1 flex-col`}>
+          {props.reader(setActive)}
+        </main>
+      )}
       <aside
         className={`${assistantVisibility} w-full min-w-0 flex-col border-border md:flex-1 md:border-l xl:w-[420px] xl:flex-none`}
       >

@@ -70,6 +70,40 @@ describe("new mail notifications", () => {
     }).pipe(Effect.scoped, Effect.provide(makeTestApp({ fake })));
   });
 
+  it.live("keeps announcing after the inbox was rebuilt on the server", () => {
+    const fake = new FakeMailServer();
+    for (let n = 0; n < 5; n++) fake.deliver("INBOX", `Before ${n}`);
+    return Effect.gen(function* () {
+      const client = yield* makeClient;
+      const received = yield* collect(client);
+      const account = yield* client["accounts.addImap"](input);
+      const scope = yield* inboxScope(client);
+      yield* eventually(
+        subjects(client, scope).pipe(Effect.map((s) => (s.length === 5 ? s : undefined))),
+      );
+      fake.folders.set("INBOX", {
+        path: "INBOX",
+        role: "inbox",
+        uidValidity: "2",
+        nextUid: 1,
+        messages: [],
+      });
+      fake.deliver("INBOX", "Restored");
+      yield* client["accounts.syncNow"]({ accountId: account.id });
+      yield* eventually(
+        subjects(client, scope).pipe(
+          Effect.map((s) => (s.length === 1 && s[0] === "Restored" ? s : undefined)),
+        ),
+      );
+      yield* Effect.sleep("200 millis");
+      expect(newMailSubjects(received)).toEqual([]);
+
+      fake.deliver("INBOX", "After the rebuild");
+      fake.signal();
+      expect(yield* until(received, ["After the rebuild"])).toEqual(["After the rebuild"]);
+    }).pipe(Effect.scoped, Effect.provide(makeTestApp({ fake })));
+  });
+
   it.live("does not announce older history", () => {
     const fake = new FakeMailServer();
     fake.deliver("INBOX", "Ancient unread");

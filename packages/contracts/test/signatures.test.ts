@@ -26,6 +26,14 @@ describe("signatures", () => {
     expect(withSignature("Hi Bob", "  ")).toBe("Hi Bob");
   });
 
+  it("still signs text that only mentions the signature", () => {
+    expect(withSignature("Hi Jane, thanks for the update", "Jane")).toBe(
+      "Hi Jane, thanks for the update\n\n-- \nJane",
+    );
+    const signedAboveQuote = `Sure${signatureBlock("Jane")}${quote}`;
+    expect(withSignature(signedAboveQuote, "Jane")).toBe(signedAboveQuote);
+  });
+
   it("swaps an untouched block when the account changes", () => {
     const text = `Hello${signatureBlock("Jane Doe")}${quote}`;
     expect(swapSignature(text, "Jane Doe", "J. Doe\nExample BV")).toBe(

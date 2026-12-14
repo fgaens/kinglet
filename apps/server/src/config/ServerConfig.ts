@@ -89,7 +89,11 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
         webDistDir,
         startedAt: new Date(),
       });
-      yield* Effect.sync(() => NodeFs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 }));
+      yield* Effect.sync(() => {
+        NodeFs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+        NodeFs.chmodSync(config.homeDir, 0o700);
+        NodeFs.chmodSync(config.dataDir, 0o700);
+      });
       return config;
     }),
   );

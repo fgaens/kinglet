@@ -1,7 +1,7 @@
 import { useAtomSet } from "@effect/atom-react";
 import type { Account, OAuthLoginId, OAuthStartInput } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { cancelOAuthAtom, finishOAuthAtom, startOAuthAtom } from "../state/mail.ts";
 
 export const failureMessage = (exit: Exit.Exit<unknown, unknown>, fallback: string) => {
@@ -25,7 +25,22 @@ export function useOAuthSignIn() {
   const cancel = useAtomSet(cancelOAuthAtom);
   const [pending, setPending] = useState<OAuthLoginId | null>(null);
 
+  const running = useRef(false);
+  const [starting, setStarting] = useState(false);
+
   const signIn = async (input: OAuthStartInput): Promise<SignInOutcome> => {
+    if (running.current) return { _tag: "failure", message: "Sign-in is already in progress" };
+    running.current = true;
+    setStarting(true);
+    try {
+      return await run(input);
+    } finally {
+      running.current = false;
+      setStarting(false);
+    }
+  };
+
+  const run = async (input: OAuthStartInput): Promise<SignInOutcome> => {
     const tab = window.open("about:blank", "_blank");
     if (tab !== null) tab.opener = null;
     const started = await start({ payload: input });
@@ -51,5 +66,5 @@ export function useOAuthSignIn() {
     if (pending !== null) cancel({ payload: { loginId: pending } });
   };
 
-  return { signIn, abort, pending: pending !== null };
+  return { signIn, abort, pending: starting || pending !== null };
 }

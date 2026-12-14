@@ -232,7 +232,7 @@ const make = Effect.gen(function* () {
   const refersToEntry = sql`EXISTS (
     SELECT 1 FROM reply_later_message_ids x WHERE x.entry_id = r.id AND (
       x.message_id_header = m.in_reply_to
-      OR instr(coalesce(mb.references_json, ''), x.message_id_header) > 0
+      OR instr(coalesce(mb.references_json, ''), json_quote(x.message_id_header)) > 0
     )
   )`;
 

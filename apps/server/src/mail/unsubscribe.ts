@@ -34,7 +34,10 @@ const singleLine = (value: string) => value.replace(/[\r\n]+/g, " ").trim();
 
 const mailTarget = (entry: string): UnsubscribeTarget | null => {
   if (!/^mailto:/i.test(entry)) return null;
-  const [recipients = "", query = ""] = entry.slice("mailto:".length).split("?", 2);
+  const rest = entry.slice("mailto:".length);
+  const queryAt = rest.indexOf("?");
+  const recipients = queryAt === -1 ? rest : rest.slice(0, queryAt);
+  const query = queryAt === -1 ? "" : rest.slice(queryAt + 1);
   const address = decode(recipients.split(",")[0] ?? "").trim();
   if (!isValidEmail(address)) return null;
   const params = new Map(
@@ -42,7 +45,9 @@ const mailTarget = (entry: string): UnsubscribeTarget | null => {
       .split("&")
       .filter((pair) => pair !== "")
       .map((pair) => {
-        const [key = "", value = ""] = pair.split("=", 2);
+        const equals = pair.indexOf("=");
+        const key = equals === -1 ? pair : pair.slice(0, equals);
+        const value = equals === -1 ? "" : pair.slice(equals + 1);
         return [key.toLowerCase(), decode(value)] as const;
       }),
   );

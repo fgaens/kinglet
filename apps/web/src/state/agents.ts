@@ -1,7 +1,8 @@
 import type { AgentEvent, ThreadId } from "@kinglet/contracts";
-import { Effect, Stream } from "effect";
+import { Effect } from "effect";
 import { Atom, Reactivity } from "effect/reactivity";
 import { KingletClient } from "../rpc/client.ts";
+import { subscribe } from "../rpc/subscribe.ts";
 
 export const threadKey = (threadId: ThreadId) => `thread:${threadId}`;
 
@@ -13,9 +14,16 @@ export const threadsAtom = KingletClient.query("threads.list", undefined, {
   reactivityKeys: ["threads"],
 });
 
-export const threadDetailAtom = Atom.family((threadId: ThreadId) =>
-  KingletClient.query("threads.get", { threadId }, { reactivityKeys: [threadKey(threadId)] }),
-);
+const openedThreadKeys = new Set<string>();
+
+export const threadDetailAtom = Atom.family((threadId: ThreadId) => {
+  openedThreadKeys.add(threadKey(threadId));
+  return KingletClient.query(
+    "threads.get",
+    { threadId },
+    { reactivityKeys: [threadKey(threadId)] },
+  );
+});
 
 export const usageAtom = KingletClient.query("usage.get", undefined, {
   reactivityKeys: ["usage"],
@@ -57,10 +65,12 @@ export const agentEventsAtom = KingletClient.runtime
   .atom(
     Effect.gen(function* () {
       const client = yield* KingletClient;
-      yield* client("agent.events", undefined).pipe(
-        Stream.runForEach(handle),
-        Effect.retry({ times: Number.POSITIVE_INFINITY }),
-      );
+      yield* subscribe(client("agent.events", undefined), handle, () => [
+        "providers",
+        "threads",
+        "usage",
+        ...openedThreadKeys,
+      ]);
     }),
   )
   .pipe(Atom.keepAlive);

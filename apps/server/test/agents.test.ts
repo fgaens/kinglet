@@ -3,6 +3,7 @@ import type { ThreadId } from "@kinglet/contracts";
 import { Effect, Fiber, type Scope, Stream } from "effect";
 import { describe, expect } from "vitest";
 import { AgentProviderError, type RuntimeEvent } from "../src/agents/AgentProvider.ts";
+import { TOOL_OUTPUT_MAX } from "../src/agents/AgentThreads.ts";
 import { FakeAgent, reply } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
@@ -206,6 +207,39 @@ describe("assistant threads", () => {
           false,
         ]);
         expect(detail.items.at(-1)).toMatchObject({ _tag: "Notice", text: "Stopped" });
+      }),
+    );
+  });
+
+  it.live("keeps the start of a long tool result and says how much it left out", () => {
+    const long = "x".repeat(TOOL_OUTPUT_MAX + 1_500);
+    const claude = new FakeAgent("claude", () =>
+      Stream.fromIterable<RuntimeEvent>([
+        { _tag: "SessionStarted", sessionId: "s" },
+        { _tag: "ToolStarted", callId: "short", name: "list_messages", input: "{}" },
+        { _tag: "ToolCompleted", callId: "short", output: "1 message", failed: false },
+        { _tag: "ToolStarted", callId: "long", name: "read_message", input: "{}" },
+        { _tag: "ToolCompleted", callId: "long", output: long, failed: false },
+        { _tag: "MessageCompleted", messageId: "m1", text: "Done" },
+        { _tag: "TurnCompleted", usage: null },
+      ]),
+    );
+    return withAgents([claude], (client) =>
+      Effect.gen(function* () {
+        const thread = yield* client["threads.create"]({
+          provider: "claude",
+          mode: "approval-required",
+          contextMessageId: null,
+          text: "Read it",
+        });
+        const detail = yield* settled(client, thread.id);
+        const outputs = detail.items.flatMap((item) =>
+          item._tag === "ToolCall" ? [item.output] : [],
+        );
+        expect(outputs[0]).toBe("1 message");
+        expect(outputs[1]).toBe(
+          `${"x".repeat(TOOL_OUTPUT_MAX)}\n… 1,500 more characters not shown`,
+        );
       }),
     );
   });

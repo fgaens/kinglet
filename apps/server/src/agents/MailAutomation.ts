@@ -2,7 +2,6 @@ import {
   automationPause,
   type AccountId,
   type AgentProviderKind,
-  type MailboxId,
   type MessageId,
 } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Semaphore, Stream } from "effect";
@@ -31,22 +30,9 @@ const make = Effect.gen(function* () {
   const usage = yield* AgentUsage;
   const lock = Semaphore.makeUnsafe(1);
 
-  const watermarks: Map<MailboxId, number> = yield* store.inboxWatermarks;
+  const watermarks = yield* store.inboxWatermarks;
 
-  const arrivedIn = Effect.fn("MailAutomation.arrivedIn")(function* (accountId: AccountId) {
-    const inbox = yield* store.findMailboxByRole(accountId, "inbox");
-    if (Option.isNone(inbox)) return [];
-    const id = inbox.value.id;
-    const mark = watermarks.get(id);
-    if (mark === undefined) {
-      watermarks.set(id, (yield* store.uidBounds(id)).max ?? 0);
-      return [];
-    }
-    const arrived = yield* store.inboxMessagesAbove(id, mark);
-    const last = arrived.at(-1);
-    if (last !== undefined) watermarks.set(id, last.uid);
-    return arrived;
-  });
+  const arrivedIn = (accountId: AccountId) => store.inboxArrivals(watermarks, accountId);
 
   const eligible = Effect.fn("MailAutomation.eligible")(function* (ids: ReadonlyArray<MessageId>) {
     if (ids.length === 0) return ids;
@@ -77,7 +63,11 @@ const make = Effect.gen(function* () {
   const draftFor = (messageId: MessageId, provider: AgentProviderKind) =>
     replyLater.add([messageId]).pipe(
       Effect.flatMap((added) =>
-        Effect.forEach(added.ids, (id) => drafts.draft(id, provider), { discard: true }),
+        Effect.forEach(
+          added.ids,
+          (id) => drafts.draft(id, provider, { unless: pausedFor(provider) }),
+          { discard: true },
+        ),
       ),
       Effect.catch((error) => Effect.logWarning("Automatic reply draft skipped", error.message)),
     );

@@ -11,8 +11,8 @@ const splitList = (input: string) => {
   let angle = false;
   for (const char of input) {
     if (char === '"') quoted = !quoted;
-    if (char === "<") angle = true;
-    if (char === ">") angle = false;
+    if (char === "<" && !quoted) angle = true;
+    if (char === ">" && !quoted) angle = false;
     if ((char === "," || char === ";") && !quoted && !angle) {
       parts.push(current);
       current = "";
@@ -39,10 +39,17 @@ export const parseAddressList = (
   return { addresses, invalid };
 };
 
-export const formatAddress = (address: Address) =>
-  address.name === ""
-    ? address.address
-    : `${address.name.includes(",") ? `"${address.name}"` : address.name} <${address.address}>`;
+const needsQuotes = /[,;<>()@:]/;
+
+const displayName = (name: string) => {
+  const plain = name.replaceAll('"', "'").trim();
+  return needsQuotes.test(plain) ? `"${plain}"` : plain;
+};
+
+export const formatAddress = (address: Address) => {
+  const name = displayName(address.name);
+  return name === "" ? address.address : `${name} <${address.address}>`;
+};
 
 export const formatAddressInput = (addresses: ReadonlyArray<Address>) =>
   addresses.map(formatAddress).join(", ");

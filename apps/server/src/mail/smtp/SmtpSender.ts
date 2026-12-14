@@ -1,7 +1,12 @@
 import { Effect, Redacted } from "effect";
 import { createTransport } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport";
-import { MailProviderError, type ConnectTarget, type SmtpEnvelope } from "../MailProvider.ts";
+import {
+  MailProviderError,
+  type ConnectTarget,
+  type SendReceipt,
+  type SmtpEnvelope,
+} from "../MailProvider.ts";
 
 const unreachableCodes = new Set([
   "ECONNECTION",
@@ -87,4 +92,8 @@ export const sendSmtp = (target: ConnectTarget, envelope: SmtpEnvelope, raw: Uin
         catch: classifySmtpError,
       }),
     (transport) => Effect.sync(() => transport.close()),
-  ).pipe(Effect.asVoid);
+  ).pipe(
+    Effect.map((info): SendReceipt => ({
+      rejected: (info.rejected ?? []).map(String),
+    })),
+  );

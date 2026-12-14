@@ -52,11 +52,17 @@ with a pending draft alone. A draft SHALL only prefill the composer; nothing SHA
 Before it triages or drafts, the server SHALL check the usage windows of the agent it is about to
 use and SHALL skip the newly arrived mail when a window is at 90% or more, or is more than 10
 percentage points ahead of its pace. Unknown or unavailable usage SHALL NOT pause automation.
-Skipped mail SHALL stay untriaged; the manual triage run still covers it.
+Skipped mail SHALL stay untriaged; the manual triage run still covers it. The server SHALL repeat
+the check before each automatic reply draft starts; a draft that is skipped SHALL leave its
+conversation in Reply later without a draft. Drafts the user asks for SHALL NOT be held back.
 
 #### Scenario: Limit almost reached
 - **WHEN** the agent's weekly window is at 92% and new mail arrives
 - **THEN** no agent turn starts and the mail stays untriaged
+
+#### Scenario: Limit reached between drafts
+- **WHEN** two new messages are labelled reply and the first draft takes the weekly window to 92%
+- **THEN** the second conversation is in Reply later without a draft and no second draft turn starts
 
 #### Scenario: Ahead of pace
 - **WHEN** a 5-hour window is 65% used with half of it elapsed and new mail arrives

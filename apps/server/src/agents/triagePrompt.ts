@@ -63,17 +63,47 @@ export interface ParsedTriage {
   readonly reason: string;
 }
 
-export const firstJsonArray = (text: string): unknown => {
-  for (let start = text.indexOf("["); start !== -1; start = text.indexOf("[", start + 1)) {
-    for (let end = text.lastIndexOf("]"); end > start; end = text.lastIndexOf("]", end - 1)) {
-      try {
-        return JSON.parse(text.slice(start, end + 1));
-      } catch {
-        continue;
-      }
+const JSON_ANSWER_MAX = 200_000;
+const JSON_PARSE_ATTEMPTS = 50;
+
+const holdsObjects = (value: unknown) =>
+  Array.isArray(value) && value.some((entry) => typeof entry === "object" && entry !== null);
+
+export const firstJsonArray = (answer: string): unknown => {
+  const text = answer.slice(0, JSON_ANSWER_MAX);
+  const first = text.indexOf("[");
+  const last = text.lastIndexOf("]");
+  if (first === -1 || last <= first) return null;
+  let attempts = 0;
+  const parse = (start: number, end: number): { readonly value: unknown } | null => {
+    if (attempts++ >= JSON_PARSE_ATTEMPTS) return null;
+    try {
+      return { value: JSON.parse(text.slice(start, end + 1)) };
+    } catch {
+      return null;
+    }
+  };
+  const whole = parse(first, last);
+  if (whole !== null) return whole.value;
+  let fallback: { readonly value: unknown } | null = null;
+  let depth = 0;
+  let start = first;
+  for (let index = first; index <= last; index++) {
+    const char = text[index];
+    if (char === "[") {
+      if (depth === 0) start = index;
+      depth++;
+    } else if (char === "]" && depth > 0) {
+      depth--;
+      if (depth > 0) continue;
+      if (attempts >= JSON_PARSE_ATTEMPTS) break;
+      const found = parse(start, index);
+      if (found === null) continue;
+      if (holdsObjects(found.value)) return found.value;
+      fallback ??= found;
     }
   }
-  return null;
+  return fallback?.value ?? null;
 };
 
 export const parseTriage = (

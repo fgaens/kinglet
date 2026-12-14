@@ -1,4 +1,5 @@
 import { Context, Effect, Layer, Option, Redacted } from "effect";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFs from "node:fs/promises";
 import * as NodePath from "node:path";
 import { ServerConfig } from "../config/ServerConfig.ts";
@@ -35,10 +36,21 @@ export class SecretStore extends Context.Service<
         value: Redacted.Redacted<string>,
       ) {
         const file = yield* fileFor(key);
-        const temp = `${file}.${process.pid}.tmp`;
+        const temp = `${file}.${NodeCrypto.randomUUID()}.tmp`;
         yield* Effect.promise(async () => {
-          await NodeFs.writeFile(temp, Redacted.value(value), { mode: 0o600 });
-          await NodeFs.rename(temp, file);
+          try {
+            const handle = await NodeFs.open(temp, "wx", 0o600);
+            try {
+              await handle.writeFile(Redacted.value(value));
+              await handle.sync();
+            } finally {
+              await handle.close();
+            }
+            await NodeFs.rename(temp, file);
+          } catch (cause) {
+            await NodeFs.rm(temp, { force: true });
+            throw cause;
+          }
         });
       });
 

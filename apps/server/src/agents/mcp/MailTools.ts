@@ -191,7 +191,11 @@ const SendEmail = Tool.make("send_email", {
     accountId: Schema.optional(AccountId),
     replyToMessageId: Schema.optional(MessageId),
   }),
-  success: Schema.Struct({ sent: Schema.Boolean, messageIdHeader: Schema.String }),
+  success: Schema.Struct({
+    sent: Schema.Boolean,
+    messageIdHeader: Schema.String,
+    refusedRecipients: Schema.Array(Schema.String),
+  }),
   failure: ToolFailure,
   dependencies: [McpCaller],
 })
@@ -651,7 +655,11 @@ export const MailToolHandlers = MailToolkit.toLayer(
               replyToMessageId: input.replyToMessageId ?? null,
             })
             .pipe(Effect.mapError(failure));
-          return { sent: true, messageIdHeader: result.messageIdHeader };
+          return {
+            sent: true,
+            messageIdHeader: result.messageIdHeader,
+            refusedRecipients: [...result.rejected],
+          };
         }),
       list_pending_senders: () =>
         Effect.gen(function* () {

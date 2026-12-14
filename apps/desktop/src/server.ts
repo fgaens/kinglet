@@ -37,13 +37,14 @@ const waitForHttp = async (url: string, child: UtilityProcess, timeoutMs: number
   child.once("exit", (code) => (exited = code));
   while (Date.now() < deadline) {
     if (exited !== null) throw new Error(`Kinglet server exited with code ${exited}`);
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(1_000) });
-      if (response.ok) return;
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    }
+    const ready = await fetch(url, { signal: AbortSignal.timeout(1_000) }).then(
+      (response) => response.ok,
+      () => false,
+    );
+    if (ready && exited === null) return;
+    await new Promise((resolve) => setTimeout(resolve, 150));
   }
+  if (exited !== null) throw new Error(`Kinglet server exited with code ${exited}`);
   throw new Error(`Kinglet server did not answer on ${url} within ${timeoutMs / 1000}s`);
 };
 
