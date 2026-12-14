@@ -11,7 +11,9 @@ import { MailStore } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
 import { ReplyLater } from "../mail/ReplyLater.ts";
 import { ReplyLaterStore } from "../mail/ReplyLaterStore.ts";
+import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 import { OneShotTurns } from "./OneShotTurns.ts";
+import { withWritingStyle } from "./prompts.ts";
 import {
   EARLIER_MESSAGES,
   cleanDraft,
@@ -28,6 +30,7 @@ const make = Effect.gen(function* () {
   const sync = yield* MailSync;
   const events = yield* MailEvents;
   const turns = yield* OneShotTurns;
+  const settings = yield* ServerSettingsStore;
   const queue = yield* Queue.unbounded<ReplyLaterId>();
   const running = yield* Ref.make<ReplyLaterId | null>(null);
 
@@ -80,10 +83,11 @@ const make = Effect.gen(function* () {
         onNone: () => ({ name: "", address: "" }),
         onSome: (value) => ({ name: value.displayName, address: value.email }),
       });
+      const { writingStyle } = (yield* settings.get).assistant;
       const outcome = yield* turns
         .run(provider, {
           text: replyDraftPrompt({ user, target: target.value, earlier }),
-          systemPrompt: replyDraftSystemPrompt,
+          systemPrompt: withWritingStyle(replyDraftSystemPrompt, writingStyle),
         })
         .pipe(
           Effect.map((result) => {

@@ -9,6 +9,7 @@ import { MailTriage } from "./MailTriage.ts";
 import { OneShotTurns } from "./OneShotTurns.ts";
 import { ReplyDrafts } from "./ReplyDrafts.ts";
 import { SenderSuggestions } from "./SenderSuggestions.ts";
+import { WritingStyle } from "./WritingStyle.ts";
 
 export const agentLayer = <R>(
   providers: Layer.Layer<AgentProviders>,
@@ -19,6 +20,7 @@ export const agentLayer = <R>(
     MailTriage.layer,
     SenderSuggestions.layer,
     ReplyDrafts.layer,
+    WritingStyle.layer,
   ).pipe(
     Layer.provideMerge(OneShotTurns.layer),
     Layer.provideMerge(AgentUsage.layer),

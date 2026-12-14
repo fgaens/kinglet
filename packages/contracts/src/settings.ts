@@ -33,8 +33,13 @@ export const ASSISTANT_INSTRUCTIONS_MAX = 4000;
 
 const AssistantInstructions = Schema.String.check(Schema.isMaxLength(ASSISTANT_INSTRUCTIONS_MAX));
 
+export const ASSISTANT_WRITING_STYLE_MAX = 2000;
+
+const AssistantWritingStyle = Schema.String.check(Schema.isMaxLength(ASSISTANT_WRITING_STYLE_MAX));
+
 export const AssistantSettings = Schema.Struct({
   instructions: AssistantInstructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  writingStyle: AssistantWritingStyle.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
 });
 export type AssistantSettings = typeof AssistantSettings.Type;
 
@@ -70,6 +75,7 @@ export const ServerSettingsPatch = Schema.Struct({
   assistant: Schema.optionalKey(
     Schema.Struct({
       instructions: Schema.optionalKey(AssistantInstructions),
+      writingStyle: Schema.optionalKey(AssistantWritingStyle),
     }),
   ),
 });

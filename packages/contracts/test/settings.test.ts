@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Schema } from "effect";
 import {
   ASSISTANT_INSTRUCTIONS_MAX,
+  ASSISTANT_WRITING_STYLE_MAX,
   DEFAULT_SERVER_SETTINGS,
   ServerSettingsPatch,
   applySettingsPatch,
@@ -30,18 +31,23 @@ describe("notification settings", () => {
 
 describe("assistant settings", () => {
   it("has no instructions by default", () => {
-    expect(DEFAULT_SERVER_SETTINGS.assistant).toEqual({ instructions: "" });
+    expect(DEFAULT_SERVER_SETTINGS.assistant).toEqual({ instructions: "", writingStyle: "" });
   });
 
   it("patches the instructions and keeps the other settings", () => {
     const next = applySettingsPatch(DEFAULT_SERVER_SETTINGS, {
       assistant: { instructions: "Answer in Dutch." },
     });
-    expect(next.assistant).toEqual({ instructions: "Answer in Dutch." });
+    expect(next.assistant).toEqual({ instructions: "Answer in Dutch.", writingStyle: "" });
     expect(next.screener).toEqual(DEFAULT_SERVER_SETTINGS.screener);
     expect(next.notifications).toEqual(DEFAULT_SERVER_SETTINGS.notifications);
     expect(applySettingsPatch(next, { screener: { enabled: true } }).assistant).toEqual({
       instructions: "Answer in Dutch.",
+      writingStyle: "",
+    });
+    expect(applySettingsPatch(next, { assistant: { writingStyle: "- Short" } }).assistant).toEqual({
+      instructions: "Answer in Dutch.",
+      writingStyle: "- Short",
     });
   });
 
@@ -50,5 +56,8 @@ describe("assistant settings", () => {
     const text = (length: number) => ({ assistant: { instructions: "a".repeat(length) } });
     expect(decode(text(ASSISTANT_INSTRUCTIONS_MAX))._tag).toBe("Some");
     expect(decode(text(ASSISTANT_INSTRUCTIONS_MAX + 1))._tag).toBe("None");
+    const style = (length: number) => ({ assistant: { writingStyle: "a".repeat(length) } });
+    expect(decode(style(ASSISTANT_WRITING_STYLE_MAX))._tag).toBe("Some");
+    expect(decode(style(ASSISTANT_WRITING_STYLE_MAX + 1))._tag).toBe("None");
   });
 });

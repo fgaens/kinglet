@@ -22,7 +22,7 @@ describe("server settings store", () => {
           newMail: "imbox",
           assistant: { finished: true, approval: true, question: true, failed: true },
         },
-        assistant: { instructions: "" },
+        assistant: { instructions: "", writingStyle: "" },
       });
       expect(DEFAULT_SERVER_SETTINGS.screener.enabled).toBe(false);
       expect(NodeFs.existsSync(file)).toBe(false);

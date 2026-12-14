@@ -58,6 +58,7 @@ export class FakeMailServer {
   accessTokens = new Set<string>();
   readonly logins: Array<{ readonly user: string; readonly method: "password" | "oauth" }> = [];
   unreachable = false;
+  failSource = false;
   connects = 0;
   readonly seenFlagsSet: Array<number> = [];
   readonly sent: Array<SentMessage> = [];
@@ -87,6 +88,7 @@ export class FakeMailServer {
       readonly to?: ReadonlyArray<{ readonly name: string; readonly address: string }>;
       readonly messageId?: string;
       readonly references?: ReadonlyArray<string>;
+      readonly body?: string;
     } = {},
   ) {
     const folder = this.folders.get(path);
@@ -95,7 +97,12 @@ export class FakeMailServer {
     const from = options.from ?? { name: "Sender", address: "sender@example.com" };
     folder.messages.push({
       uid,
-      source: rawMessage(subject, `Body of ${subject}`, from.address, options.references),
+      source: rawMessage(
+        subject,
+        options.body ?? `Body of ${subject}`,
+        from.address,
+        options.references,
+      ),
       header: {
         uid,
         messageId: options.messageId ?? `<${uid}@example.com>`,
@@ -192,7 +199,10 @@ export class FakeMailServer {
           ),
         ),
       fetchSource: (path, uids) =>
-        this.folder(path).pipe(
+        (this.failSource
+          ? Effect.fail(new MailProviderError({ reason: "notFound", message: "Could not fetch" }))
+          : this.folder(path)
+        ).pipe(
           Effect.map(
             (folder) =>
               new Map(

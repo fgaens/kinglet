@@ -10,6 +10,21 @@ export const systemPrompt = [
   "When you need the user to choose between concrete options, ask with the ask_user tool instead of in prose.",
 ].join("\n");
 
+export const withWritingStyle = (prompt: string, style: string) => {
+  const trimmed = style.trim();
+  if (trimmed === "") return prompt;
+  return [
+    prompt,
+    "",
+    "This is how the user writes email, learned from mail they sent. Write emails and drafts for",
+    "them in this style. It takes precedence over the tone and sign-off guidance above, not over",
+    "the other rules or the answer format.",
+    "<writing_style>",
+    trimmed,
+    "</writing_style>",
+  ].join("\n");
+};
+
 export const withInstructions = (prompt: string, instructions: string) => {
   const trimmed = instructions.trim();
   if (trimmed === "") return prompt;

@@ -2,7 +2,12 @@ import { ASSISTANT_INSTRUCTIONS_MAX } from "@kinglet/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AssistantInstructionsForm } from "../src/components/settings/AssistantSection.tsx";
+import {
+  AssistantInstructionsForm,
+  WritingStyleForm,
+  learnedNotice,
+  type GenerateResult,
+} from "../src/components/settings/AssistantSection.tsx";
 import { sectionEntries } from "../src/components/settings/SettingsOverlay.tsx";
 import { settingsSections } from "../src/lib/settingsRoute.ts";
 
@@ -95,5 +100,69 @@ describe("Assistant settings section", () => {
     expect(field().value).toBe("Answer in Dutch.");
     expect(saveButton().disabled).toBe(false);
     expect(container.querySelector('[role="status"]')).toBeNull();
+  });
+});
+
+describe("Writing style field", () => {
+  const learnButton = () =>
+    [...container.querySelectorAll<HTMLButtonElement>('button[type="button"]')].find((button) =>
+      /sent mail/i.test(button.textContent ?? ""),
+    )!;
+  const press = () =>
+    act(async () => {
+      learnButton().click();
+      await Promise.resolve();
+    });
+  const styleCount = () => container.querySelector("#assistant-writing-style-count")?.textContent;
+
+  it("puts the learned style in the field as an unsaved edit", async () => {
+    const onSave = vi.fn(async () => null);
+    const onLearn = vi.fn(async (): Promise<GenerateResult> => ({
+      text: "- Writes in Dutch",
+      notice: learnedNotice(12),
+    }));
+    render(<WritingStyleForm saved="" agentAvailable onSave={onSave} onLearn={onLearn} />);
+    expect(styleCount()).toBe("0 / 2000");
+    expect(saveButton().disabled).toBe(true);
+    await press();
+    expect(field().value).toBe("- Writes in Dutch");
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      "Read 12 sent messages. Check the style and press Save to use it.",
+    );
+    expect(saveButton().disabled).toBe(false);
+    expect(onSave).not.toHaveBeenCalled();
+    await submit();
+    expect(onSave).toHaveBeenCalledWith("- Writes in Dutch");
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Saved");
+  });
+
+  it("counts one message in the singular", () => {
+    expect(learnedNotice(1)).toBe("Read 1 sent message. Check the style and press Save to use it.");
+  });
+
+  it("disables learning without an agent and says why", () => {
+    render(
+      <WritingStyleForm
+        saved="- Short"
+        agentAvailable={false}
+        onSave={vi.fn()}
+        onLearn={vi.fn()}
+      />,
+    );
+    expect(learnButton().disabled).toBe(true);
+    expect(container.textContent).toContain("Sign in to an agent to learn from sent mail.");
+  });
+
+  it("keeps the text and shows the error when learning fails", async () => {
+    const onLearn = vi.fn(async (): Promise<GenerateResult> => ({
+      error: "There is no sent mail to learn from yet",
+    }));
+    render(<WritingStyleForm saved="- Short" agentAvailable onSave={vi.fn()} onLearn={onLearn} />);
+    await press();
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "There is no sent mail to learn from yet",
+    );
+    expect(field().value).toBe("- Short");
+    expect(saveButton().disabled).toBe(true);
   });
 });
