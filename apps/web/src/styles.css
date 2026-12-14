@@ -15,6 +15,12 @@
   --success: oklch(0.62 0.16 150);
   --warning: oklch(0.75 0.15 75);
   --danger: oklch(0.58 0.21 25);
+  --google-button: #ffffff;
+  --google-button-border: #747775;
+  --google-button-text: #1f1f1f;
+  --microsoft-button: #ffffff;
+  --microsoft-button-border: #8c8c8c;
+  --microsoft-button-text: #5e5e5e;
   color-scheme: light;
 }
 
@@ -29,6 +35,12 @@
     --accent: oklch(0.68 0.21 322);
     --accent-foreground: oklch(0.16 0 0);
     --accent-soft: oklch(0.3 0.07 322);
+    --google-button: #131314;
+    --google-button-border: #8e918f;
+    --google-button-text: #e3e3e3;
+    --microsoft-button: #2f2f2f;
+    --microsoft-button-border: #8c8c8c;
+    --microsoft-button-text: #ffffff;
     color-scheme: dark;
   }
 }

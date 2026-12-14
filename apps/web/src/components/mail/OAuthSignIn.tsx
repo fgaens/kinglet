@@ -7,12 +7,13 @@ import {
 } from "@kinglet/contracts";
 import { Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { ExternalLink, LogIn } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { failureMessage, useOAuthSignIn } from "../../hooks/useOAuthSignIn.ts";
 import { oauthProvidersAtom, setGoogleClientAtom } from "../../state/mail.ts";
 import { Button } from "../ui/Button.tsx";
-import { Field, Input } from "../ui/Field.tsx";
+import { Field, Input, PasswordInput } from "../ui/Field.tsx";
+import { OAuthLogo } from "./ProviderIcon.tsx";
 
 export function GuideLink(props: { readonly label: string }) {
   return (
@@ -67,8 +68,7 @@ export function GoogleClientForm(props: {
         />
       </Field>
       <Field label="Google client secret">
-        <Input
-          type="password"
+        <PasswordInput
           value={clientSecret}
           onChange={(event) => setClientSecret(event.target.value)}
           autoComplete="off"
@@ -91,6 +91,31 @@ export function GoogleClientForm(props: {
         </Button>
       </div>
     </form>
+  );
+}
+
+const signInButtonStyles: Record<OAuthProvider, string> = {
+  google:
+    "border-(--google-button-border) bg-(--google-button) text-(color:--google-button-text) font-[family-name:'Roboto',var(--font-sans)] text-sm font-medium",
+  microsoft:
+    "border-(--microsoft-button-border) bg-(--microsoft-button) text-(color:--microsoft-button-text) font-[family-name:'Segoe_UI',var(--font-sans)] text-[15px] font-semibold",
+};
+
+export function SignInButton(props: {
+  readonly provider: OAuthProvider;
+  readonly disabled?: boolean;
+  readonly onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={props.disabled === true}
+      onClick={props.onClick}
+      className={`inline-flex h-10 w-full items-center justify-center gap-2.5 rounded-md border px-3 transition-opacity hover:opacity-90 disabled:pointer-events-none disabled:opacity-50 ${signInButtonStyles[props.provider]}`}
+    >
+      <OAuthLogo provider={props.provider} />
+      Sign in with {oauthProviderLabels[props.provider]}
+    </button>
   );
 }
 
@@ -129,15 +154,11 @@ export function OAuthSignIn(props: {
           </Button>
         </div>
       ) : (
-        <Button
-          variant="primary"
-          className="h-10 w-full"
+        <SignInButton
+          provider={props.provider}
           disabled={!configured}
           onClick={() => void start()}
-        >
-          <LogIn className="size-4" />
-          Sign in with {label}
-        </Button>
+        />
       )}
       {status !== undefined && !configured && status.missing !== null ? (
         <p className="text-xs text-muted">
