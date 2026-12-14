@@ -306,4 +306,8 @@ export const migrations = {
       )
     `;
   }),
+  "0017_account_signature": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE accounts ADD COLUMN signature TEXT NOT NULL DEFAULT ''`;
+  }),
 };

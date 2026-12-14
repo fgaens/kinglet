@@ -39,6 +39,7 @@ export const Account = Schema.Struct({
   preset: PresetId,
   email: Schema.String,
   displayName: Schema.String,
+  signature: Schema.String,
   config: ImapAccountConfig,
   auth: AccountAuth,
   syncStatus: SyncStatus,
@@ -181,6 +182,7 @@ export class AccountError extends Schema.TaggedError<AccountError>()("AccountErr
     "notFound",
     "notConfigured",
     "signIn",
+    "invalid",
   ]),
   message: Schema.String,
 }) {}

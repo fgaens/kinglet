@@ -1,10 +1,16 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { formatAddressInput, type FollowUp } from "@kinglet/contracts";
+import { formatAddressInput, signatureBlock, type FollowUp } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Menu } from "lucide-react";
 import { displayName, formatListDate } from "../../lib/format.ts";
-import { composeAtom, dismissFollowUpAtom, followUpsAtom, noticeAtom } from "../../state/mail.ts";
+import {
+  accountsAtom,
+  composeAtom,
+  dismissFollowUpAtom,
+  followUpsAtom,
+  noticeAtom,
+} from "../../state/mail.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
 
 const replySubject = (subject: string) => (/^re:/i.test(subject) ? subject : `Re: ${subject}`);
@@ -51,6 +57,7 @@ export function FollowUpList(props: { readonly onShowFolders: () => void }) {
   const result = useAtomValue(followUpsAtom);
   const dismiss = useAtomSet(dismissFollowUpAtom, { mode: "promiseExit" });
   const setCompose = useAtomSet(composeAtom);
+  const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);
   const setNotice = useAtomSet(noticeAtom);
   const list = AsyncResult.getOrElse(result, () => null);
   const ordered = list === null ? [] : list.toSorted((a, b) => Number(b.due) - Number(a.due));
@@ -73,7 +80,9 @@ export function FollowUpList(props: { readonly onShowFolders: () => void }) {
       cc: "",
       bcc: "",
       subject: replySubject(followUp.subject),
-      text: "",
+      text: signatureBlock(
+        accounts.find((account) => account.id === followUp.accountId)?.signature ?? "",
+      ),
       replyToMessageId: null,
     });
 

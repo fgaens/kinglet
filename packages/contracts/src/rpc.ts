@@ -98,6 +98,10 @@ export class KingletRpcs extends RpcGroup.make(
   }),
   Rpc.make("accounts.remove", { payload: { accountId: AccountId }, error: AccountError }),
   Rpc.make("accounts.syncNow", { payload: { accountId: AccountId }, error: AccountError }),
+  Rpc.make("accounts.setSignature", {
+    payload: { accountId: AccountId, signature: Schema.String },
+    error: AccountError,
+  }),
   Rpc.make("oauth.providers", { success: Schema.Array(OAuthProviderStatus) }),
   Rpc.make("oauth.setGoogleClient", { payload: GoogleClientInput, error: AccountError }),
   Rpc.make("oauth.clearGoogleClient", { error: AccountError }),

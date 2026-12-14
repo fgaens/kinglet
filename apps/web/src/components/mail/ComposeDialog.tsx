@@ -2,6 +2,8 @@ import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   FOLLOW_UP_CHOICES,
   parseAddressList,
+  swapSignature,
+  type Account,
   type ComposeError,
   type MessageId,
 } from "@kinglet/contracts";
@@ -33,6 +35,20 @@ const MarkdownPreview = lazy(() =>
 
 const textArea =
   "min-h-64 w-full resize-y rounded-md border border-border bg-surface-raised p-2.5 font-[inherit] text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent/20";
+
+export const switchAccount = (
+  draft: ComposeState,
+  accountId: ComposeState["accountId"],
+  accounts: ReadonlyArray<Pick<Account, "id" | "signature">>,
+): ComposeState => {
+  const signatureOf = (id: ComposeState["accountId"]) =>
+    accounts.find((account) => account.id === id)?.signature ?? "";
+  return {
+    ...draft,
+    accountId,
+    text: swapSignature(draft.text, signatureOf(draft.accountId), signatureOf(accountId)),
+  };
+};
 
 export function ComposeForm(props: {
   readonly initial: ComposeState;
@@ -109,9 +125,10 @@ export function ComposeForm(props: {
         <Select
           value={draft.accountId}
           disabled={replying}
-          onChange={(event) =>
-            update({ accountId: event.target.value as ComposeState["accountId"] })
-          }
+          onChange={(event) => {
+            const accountId = event.target.value as ComposeState["accountId"];
+            setDraft((value) => switchAccount(value, accountId, accounts));
+          }}
         >
           {accounts.map((account) => (
             <option key={account.id} value={account.id}>
@@ -198,7 +215,10 @@ export function ComposeForm(props: {
         autoFocus={draft.to !== ""}
         onChange={(event) => update({ text: event.target.value })}
         onFocus={(event) => {
-          if (replying && event.target.selectionStart === event.target.value.length) {
+          if (
+            (replying || props.initial.text.startsWith("\n")) &&
+            event.target.selectionStart === event.target.value.length
+          ) {
             event.target.setSelectionRange(0, 0);
           }
         }}

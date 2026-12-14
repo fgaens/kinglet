@@ -1,7 +1,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ComposeDialog } from "../src/components/mail/ComposeDialog.tsx";
+import type { AccountId } from "@kinglet/contracts";
+import {
+  ComposeDialog,
+  ComposeForm,
+  switchAccount,
+} from "../src/components/mail/ComposeDialog.tsx";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -14,7 +19,15 @@ vi.mock("../src/state/mail.ts", async (importOriginal) => {
   return {
     ...original,
     accountsAtom: Atom.make(
-      AsyncResult.success([{ id: "acc-1", email: "jane@example.com", displayName: "Jane Doe" }]),
+      AsyncResult.success([
+        { id: "acc-1", email: "jane@example.com", displayName: "Jane Doe", signature: "" },
+        {
+          id: "acc-2",
+          email: "jane.doe@example.org",
+          displayName: "",
+          signature: "J. Doe\nExample BV",
+        },
+      ]),
     ),
     composeAtom: Atom.make({
       accountId: "acc-1",
@@ -90,5 +103,76 @@ describe("compose", () => {
         },
       },
     ]);
+  });
+
+  it("swaps the signature when From changes and sends what the editor shows", async () => {
+    act(() =>
+      root.render(
+        <ComposeForm
+          initial={{
+            accountId: "acc-1" as AccountId,
+            to: "bob@example.com",
+            cc: "",
+            bcc: "",
+            subject: "Lunch on Friday?",
+            text: "Friday works.",
+            replyToMessageId: null,
+          }}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    const from = document.querySelector("select")!;
+    const body = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    expect(body.value).toBe("Friday works.");
+    const pick = (accountId: string) =>
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+        setter?.call(from, accountId);
+        from.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    pick("acc-2");
+    expect(body.value).toBe("Friday works.\n\n-- \nJ. Doe\nExample BV");
+    pick("acc-1");
+    expect(body.value).toBe("Friday works.");
+    pick("acc-2");
+    const send = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent === "Send",
+    );
+    await act(async () => send?.click());
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      payload: {
+        draft: { accountId: "acc-2", text: "Friday works.\n\n-- \nJ. Doe\nExample BV" },
+      },
+    });
+  });
+});
+
+describe("switchAccount", () => {
+  const first = "acc-1" as AccountId;
+  const second = "acc-2" as AccountId;
+  const accounts = [
+    { id: first, signature: "Jane Doe" },
+    { id: second, signature: "J. Doe" },
+  ];
+  const draft = {
+    accountId: first,
+    to: "",
+    cc: "",
+    bcc: "",
+    subject: "",
+    text: "Hello\n\n-- \nJane Doe",
+    replyToMessageId: null,
+  };
+
+  it("replaces an untouched signature and keeps an edited one", () => {
+    expect(switchAccount(draft, second, accounts)).toEqual({
+      ...draft,
+      accountId: second,
+      text: "Hello\n\n-- \nJ. Doe",
+    });
+    const edited = { ...draft, text: "Hello\n\n-- \nJane" };
+    expect(switchAccount(edited, second, accounts)).toEqual({ ...edited, accountId: second });
   });
 });

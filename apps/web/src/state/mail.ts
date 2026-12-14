@@ -35,6 +35,8 @@ export const accountsAtom = KingletClient.query("accounts.list", undefined, {
   reactivityKeys: ["accounts"],
 });
 
+export const setSignatureAtom = KingletClient.mutation("accounts.setSignature");
+
 export const mailboxesAtom = KingletClient.query("mailboxes.list", undefined, {
   reactivityKeys: ["mailboxes"],
 });

@@ -72,6 +72,8 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "accounts.addImap": (input) => accounts.addImap(input),
       "accounts.remove": ({ accountId }) => accounts.remove(accountId),
       "accounts.syncNow": ({ accountId }) => accounts.syncNow(accountId),
+      "accounts.setSignature": ({ accountId, signature }) =>
+        accounts.setSignature(accountId, signature),
       "oauth.providers": () => oauthClients.status,
       "oauth.setGoogleClient": (input) => oauthClients.setGoogleClient(input),
       "oauth.clearGoogleClient": () => oauthClients.clearGoogleClient,

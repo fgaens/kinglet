@@ -86,7 +86,12 @@ const make = Effect.gen(function* () {
       const { writingStyle } = (yield* settings.get).assistant;
       const outcome = yield* turns
         .run(provider, {
-          text: replyDraftPrompt({ user, target: target.value, earlier }),
+          text: replyDraftPrompt({
+            user,
+            target: target.value,
+            earlier,
+            signature: Option.match(account, { onNone: () => "", onSome: (a) => a.signature }),
+          }),
           systemPrompt: withWritingStyle(replyDraftSystemPrompt, writingStyle),
         })
         .pipe(

@@ -17,6 +17,7 @@ export * from "./screener.ts";
 export * from "./senders.ts";
 export * from "./server.ts";
 export * from "./settings.ts";
+export * from "./signatures.ts";
 export * from "./snooze.ts";
 export * from "./speech.ts";
 export * from "./suggestions.ts";

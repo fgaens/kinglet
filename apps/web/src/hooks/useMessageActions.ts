@@ -8,6 +8,8 @@ import {
   normalizeSender,
   emailSpeech,
   replyDraft,
+  signatureBlock,
+  signedText,
   type AccountId,
   type MessageSummary,
   type MoveTarget,
@@ -303,7 +305,7 @@ export function useMessageActions() {
       cc: "",
       bcc: "",
       subject: "",
-      text: "",
+      text: signatureBlock(accounts.find((entry) => entry.id === accountId)?.signature ?? ""),
       replyToMessageId: null,
     });
   };
@@ -339,7 +341,7 @@ export function useMessageActions() {
       cc: formatAddressInput(draft.cc),
       bcc: "",
       subject: draft.subject,
-      text: draft.text,
+      text: signedText("", account.signature, draft.text),
       replyToMessageId: mode === "forward" ? null : detail.summary.id,
     });
   };

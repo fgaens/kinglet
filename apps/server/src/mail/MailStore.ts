@@ -51,6 +51,7 @@ interface AccountRow {
   readonly preset: string;
   readonly email: string;
   readonly display_name: string;
+  readonly signature: string;
   readonly config_json: string;
   readonly sync_status_json: string;
   readonly auth_json: string;
@@ -161,6 +162,7 @@ const toAccount = (row: AccountRow): Account => ({
   preset: row.preset as Account["preset"],
   email: row.email,
   displayName: row.display_name,
+  signature: row.signature,
   config: decodeConfig(row.config_json),
   auth: decodeAuth(row.auth_json),
   syncStatus: decodeSyncStatus(row.sync_status_json),
@@ -262,6 +264,7 @@ const make = Effect.gen(function* () {
         preset: input.preset,
         email: input.email,
         displayName: input.displayName,
+        signature: "",
         config: input.config,
         auth: input.auth ?? { _tag: "password" },
         syncStatus: { _tag: "idle", lastSyncedAt: null },
@@ -280,6 +283,9 @@ const make = Effect.gen(function* () {
       })}`;
       return account;
     }).pipe(orDie);
+
+  const setSignature = (id: AccountId, signature: string) =>
+    sql`UPDATE accounts SET signature = ${signature} WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
 
   const deleteAccount = (id: AccountId) =>
     sql`DELETE FROM accounts WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
@@ -1204,6 +1210,7 @@ const make = Effect.gen(function* () {
     findAccount,
     insertAccount,
     deleteAccount,
+    setSignature,
     setSyncStatus,
     listMailboxes,
     getMailbox,
