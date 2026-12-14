@@ -35,6 +35,7 @@ import {
 } from "../../state/mail.ts";
 import { AddAccountDialog } from "../mail/AddAccountDialog.tsx";
 import { GoogleClientForm, GuideLink } from "../mail/OAuthSignIn.tsx";
+import { ProviderIcon } from "../mail/ProviderIcon.tsx";
 import { Button } from "../ui/Button.tsx";
 import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
@@ -64,15 +65,9 @@ export function AccountRow(props: {
   const { account } = props;
   const signed = account.signature.trim() !== "";
   const status = syncStatusView(account.syncStatus);
-  const initial = (account.displayName.trim() || account.email).charAt(0).toUpperCase();
   return (
     <li className="flex flex-wrap items-center gap-3 px-4 py-3" aria-label={account.email}>
-      <span
-        aria-hidden
-        className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-semibold"
-      >
-        {initial}
-      </span>
+      <ProviderIcon preset={account.preset} />
       <div className="min-w-0 flex-1 basis-48">
         <div className="truncate text-sm font-medium">{account.displayName || account.email}</div>
         <div className="truncate text-sm text-muted">{account.email}</div>

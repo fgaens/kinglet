@@ -327,6 +327,11 @@ describe("AccountsList", () => {
     ]);
     expect(rows[0]?.textContent).toContain("Jane Doe");
     expect(rows[0]?.textContent).toContain("iCloud Mail · Password");
+    expect(
+      rows.map((row) =>
+        row.querySelector("[data-provider-icon]")?.getAttribute("data-provider-icon"),
+      ),
+    ).toEqual(["icloud", "gmail"]);
     expect(rows[0]?.textContent).toContain("Last synced");
     expect(rows[1]?.textContent).toContain("Gmail · Google sign-in");
     expect(rows[1]?.querySelector('[role="alert"]')?.textContent).toBe("Login failed");

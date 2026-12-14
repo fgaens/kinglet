@@ -103,15 +103,24 @@ const presetLogos: Record<Exclude<PresetId, "custom">, (props: LogoProps) => Rea
   fastmail: FastmailLogo,
 };
 
-export function ProviderIcon(props: { readonly preset: PresetId }) {
+const iconSizes = {
+  md: { chip: "size-9 rounded-lg", logo: "size-5" },
+  sm: { chip: "size-5 rounded", logo: "size-3" },
+};
+
+export function ProviderIcon(props: {
+  readonly preset: PresetId;
+  readonly size?: keyof typeof iconSizes;
+}) {
+  const size = iconSizes[props.size ?? "md"];
   const Logo = props.preset === "custom" ? Mail : presetLogos[props.preset];
   return (
     <span
       aria-hidden
       data-provider-icon={props.preset}
-      className={`flex size-9 shrink-0 items-center justify-center rounded-lg border border-border ${props.preset === "custom" ? "bg-surface text-muted" : "bg-white"}`}
+      className={`flex shrink-0 items-center justify-center border border-border ${size.chip} ${props.preset === "custom" ? "bg-surface text-muted" : "bg-white"}`}
     >
-      <Logo className="size-5" />
+      <Logo className={size.logo} />
     </span>
   );
 }
