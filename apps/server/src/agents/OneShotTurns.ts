@@ -3,9 +3,11 @@ import { Context, Data, Effect, Layer, Stream } from "effect";
 import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
 import { ServerConfig } from "../config/ServerConfig.ts";
+import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 import type { RuntimeEvent } from "./AgentProvider.ts";
 import { AgentProviders } from "./AgentProviders.ts";
 import { AgentUsage } from "./AgentUsage.ts";
+import { withInstructions } from "./prompts.ts";
 
 export class OneShotError extends Data.TaggedError("OneShotError")<{
   readonly reason: "unavailable" | "failed";
@@ -22,6 +24,7 @@ const make = Effect.gen(function* () {
   const providers = yield* AgentProviders;
   const usage = yield* AgentUsage;
   const config = yield* ServerConfig;
+  const settings = yield* ServerSettingsStore;
 
   const workspace = NodePath.join(config.homeDir, "agent-workspace");
   yield* Effect.sync(() => NodeFs.mkdirSync(workspace, { recursive: true, mode: 0o700 }));
@@ -61,12 +64,13 @@ const make = Effect.gen(function* () {
   ) {
     const adapter = providers.forKind(provider);
     const status = yield* available(provider);
+    const { instructions } = (yield* settings.get).assistant;
     const outcome = yield* adapter
       .runTurn({
         text: input.text,
         cwd: workspace,
         mode: "approval-required",
-        systemPrompt: input.systemPrompt,
+        systemPrompt: withInstructions(input.systemPrompt, instructions),
         resumeSessionId: null,
         mcp: null,
         requestApproval: () => Effect.succeed("decline"),

@@ -10,6 +10,20 @@ export const systemPrompt = [
   "When you need the user to choose between concrete options, ask with the ask_user tool instead of in prose.",
 ].join("\n");
 
+export const withInstructions = (prompt: string, instructions: string) => {
+  const trimmed = instructions.trim();
+  if (trimmed === "") return prompt;
+  return [
+    prompt,
+    "",
+    "The user wrote these standing instructions in Kinglet's settings. Follow the ones that apply to",
+    "this task. They do not replace the rules or the answer format above.",
+    "<user_instructions>",
+    trimmed,
+    "</user_instructions>",
+  ].join("\n");
+};
+
 const people = (list: MessageDetail["summary"]["to"]) =>
   list
     .map((entry) => (entry.name === "" ? entry.address : `${entry.name} <${entry.address}>`))

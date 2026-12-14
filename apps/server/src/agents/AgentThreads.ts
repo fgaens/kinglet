@@ -27,6 +27,7 @@ import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
 import { ServerConfig } from "../config/ServerConfig.ts";
 import { MailStore } from "../mail/MailStore.ts";
+import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 import { AgentEvents } from "./AgentEvents.ts";
 import { AgentMcp } from "./AgentMcp.ts";
 import type { ApprovalRequest, RuntimeEvent } from "./AgentProvider.ts";
@@ -34,7 +35,13 @@ import { AgentProviders } from "./AgentProviders.ts";
 import { AgentUsage } from "./AgentUsage.ts";
 import { AgentStore, newItemId, now, type StoredThread } from "./AgentStore.ts";
 import { accumulateUsage } from "./threadUsage.ts";
-import { conversationHistory, messageContext, systemPrompt, threadTitle } from "./prompts.ts";
+import {
+  conversationHistory,
+  messageContext,
+  systemPrompt,
+  threadTitle,
+  withInstructions,
+} from "./prompts.ts";
 
 interface PendingApproval {
   readonly threadId: ThreadId;
@@ -58,6 +65,7 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig;
   const mcp = yield* AgentMcp;
   const usage = yield* AgentUsage;
+  const settings = yield* ServerSettingsStore;
   const running = yield* FiberMap.make<ThreadId>();
   const approvals = new Map<ThreadItemId, PendingApproval>();
   const questions = new Map<ThreadItemId, PendingQuestion>();
@@ -328,13 +336,14 @@ const make = Effect.gen(function* () {
           });
 
         const mcpEndpoint = yield* mcp.endpointFor(threadId);
+        const { instructions } = (yield* settings.get).assistant;
 
         return yield* adapter
           .runTurn({
             text: prompt,
             cwd: workspace,
             mode: stored.thread.mode,
-            systemPrompt,
+            systemPrompt: withInstructions(systemPrompt, instructions),
             resumeSessionId: stored.providerSessionId,
             mcp: mcpEndpoint,
             requestApproval: requestApproval(threadId),

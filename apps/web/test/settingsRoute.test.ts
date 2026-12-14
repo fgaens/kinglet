@@ -16,6 +16,7 @@ describe("parseSettingsHash", () => {
     expect(parseSettingsHash("#/settings/accounts")).toBe("accounts");
     expect(parseSettingsHash("#/settings/destinations")).toBe("destinations");
     expect(parseSettingsHash("#/settings/notifications")).toBe("notifications");
+    expect(parseSettingsHash("#/settings/assistant")).toBe("assistant");
   });
 
   it("falls back to the first section", () => {
