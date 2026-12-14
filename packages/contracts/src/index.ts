@@ -21,6 +21,7 @@ export * from "./speech.ts";
 export * from "./suggestions.ts";
 export * from "./threadExport.ts";
 export * from "./triage.ts";
+export * from "./writingStyle.ts";
 export * from "./rpc.ts";
 export * from "./usage.ts";
 export * from "./workItems.ts";

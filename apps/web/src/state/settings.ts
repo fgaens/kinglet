@@ -8,6 +8,8 @@ export const settingsAtom = KingletClient.query("settings.get", undefined, {
 
 export const updateSettingsAtom = KingletClient.mutation("settings.update");
 
+export const learnWritingStyleAtom = KingletClient.mutation("writingStyle.learn");
+
 export const settingsEventsAtom = KingletClient.runtime
   .atom(
     Effect.gen(function* () {

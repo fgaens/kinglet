@@ -108,11 +108,11 @@ describe("standing instructions", () => {
     const stored = () => JSON.parse(NodeFs.readFileSync(file, "utf8")) as unknown;
     return Effect.gen(function* () {
       const client = yield* makeClient;
-      expect((yield* client["settings.get"]()).assistant).toEqual({ instructions: "" });
+      expect((yield* client["settings.get"]()).assistant.instructions).toBe("");
       const updated = yield* client["settings.update"]({
         patch: { assistant: { instructions: "Answer in Dutch." } },
       });
-      expect(updated.assistant).toEqual({ instructions: "Answer in Dutch." });
+      expect(updated.assistant.instructions).toBe("Answer in Dutch.");
       expect(stored()).toEqual({ assistant: { instructions: "Answer in Dutch." } });
 
       const exit = yield* Effect.exit(

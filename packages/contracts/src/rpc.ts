@@ -71,6 +71,7 @@ import { ServerInfo } from "./server.ts";
 import { ServerSettings, ServerSettingsPatch, SettingsError } from "./settings.ts";
 import { Snooze } from "./snooze.ts";
 import { MessageTriage, TriageError, TriageRunInput, TriageRunResult } from "./triage.ts";
+import { WritingStyleError, WritingStyleInput, WritingStyleResult } from "./writingStyle.ts";
 
 export class KingletRpcs extends RpcGroup.make(
   Rpc.make("server.getInfo", { success: ServerInfo }),
@@ -238,6 +239,11 @@ export class KingletRpcs extends RpcGroup.make(
   }),
   Rpc.make("threads.delete", { payload: { threadId: ThreadId }, error: AgentError }),
   Rpc.make("agent.events", { success: AgentEvent, stream: true }),
+  Rpc.make("writingStyle.learn", {
+    payload: WritingStyleInput,
+    success: WritingStyleResult,
+    error: WritingStyleError,
+  }),
   Rpc.make("usage.get", { success: Schema.Array(ProviderUsage) }),
   Rpc.make("usage.refresh", { success: Schema.Array(ProviderUsage) }),
   Rpc.make("notifications.events", { success: AppNotification, stream: true }),

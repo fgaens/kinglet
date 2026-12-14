@@ -41,6 +41,7 @@ import {
   systemPrompt,
   threadTitle,
   withInstructions,
+  withWritingStyle,
 } from "./prompts.ts";
 
 interface PendingApproval {
@@ -336,14 +337,17 @@ const make = Effect.gen(function* () {
           });
 
         const mcpEndpoint = yield* mcp.endpointFor(threadId);
-        const { instructions } = (yield* settings.get).assistant;
+        const { instructions, writingStyle } = (yield* settings.get).assistant;
 
         return yield* adapter
           .runTurn({
             text: prompt,
             cwd: workspace,
             mode: stored.thread.mode,
-            systemPrompt: withInstructions(systemPrompt, instructions),
+            systemPrompt: withInstructions(
+              withWritingStyle(systemPrompt, writingStyle),
+              instructions,
+            ),
             resumeSessionId: stored.providerSessionId,
             mcp: mcpEndpoint,
             requestApproval: requestApproval(threadId),
