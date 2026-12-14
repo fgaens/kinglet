@@ -2,15 +2,81 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   ASSISTANT_INSTRUCTIONS_MAX,
   ASSISTANT_WRITING_STYLE_MAX,
+  automationPause,
+  type AssistantSettings,
   type ServerSettingsPatch,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Sparkles } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useNow } from "../../hooks/useNow.ts";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
+import { usageAtom } from "../../state/agents.ts";
 import { learnWritingStyleAtom, settingsAtom, updateSettingsAtom } from "../../state/settings.ts";
 import { Button } from "../ui/Button.tsx";
+import { SettingRow } from "./ScreenerSection.tsx";
+
+type AssistantPatch = NonNullable<ServerSettingsPatch["assistant"]>;
+
+export type AutomationState =
+  | { readonly _tag: "ready" }
+  | { readonly _tag: "noAgent" }
+  | { readonly _tag: "paused"; readonly reason: string };
+
+export function AutomationForm(props: {
+  readonly settings: Pick<AssistantSettings, "autoTriage" | "autoDraft"> | null;
+  readonly state: AutomationState;
+  readonly saving: boolean;
+  readonly error: string | null;
+  readonly onChange: (patch: AssistantPatch) => void;
+}) {
+  if (props.settings === null) return <p className="text-sm text-muted">Loading…</p>;
+  const { autoTriage, autoDraft } = props.settings;
+  return (
+    <section className="flex flex-col gap-3" aria-labelledby="assistant-automation">
+      <h3 id="assistant-automation" className="text-sm font-semibold">
+        Automation
+      </h3>
+      <p className="text-sm text-muted">
+        Let the assistant work when mail arrives. Both switches use your agent's tokens for every
+        batch of new Imbox mail. Drafts only wait in Reply Later; Kinglet never sends them.
+        Automation pauses while a usage limit of your agent is 90% used or more than 10% ahead of
+        its pace, and mail that arrives meanwhile stays untriaged.
+      </p>
+      <ul className="divide-y divide-border rounded-lg border border-border bg-surface-raised">
+        <SettingRow
+          id="assistant-auto-triage"
+          title="Triage new mail automatically"
+          description="Labels new Imbox mail as Needs reply, To do, FYI, Updates or Promotions in one short turn."
+          checked={autoTriage}
+          disabled={props.saving}
+          onChange={(checked) => props.onChange({ autoTriage: checked })}
+        />
+        <SettingRow
+          id="assistant-auto-draft"
+          title="Draft replies automatically"
+          description="Puts new mail labelled Needs reply in Reply Later with a draft ready, one turn per draft. Needs automatic triage."
+          checked={autoDraft}
+          disabled={props.saving || !autoTriage}
+          onChange={(checked) => props.onChange({ autoDraft: checked })}
+        />
+      </ul>
+      {!autoTriage || props.state._tag === "ready" ? null : (
+        <p className="text-sm text-warning" role="status">
+          {props.state._tag === "noAgent"
+            ? "Automation waits until an agent is signed in."
+            : `Paused: ${props.state.reason}`}
+        </p>
+      )}
+      {props.error === null ? null : (
+        <p className="text-sm text-danger" role="alert">
+          {props.error}
+        </p>
+      )}
+    </section>
+  );
+}
 
 export type GenerateResult =
   | { readonly text: string; readonly notice: string }
@@ -209,12 +275,23 @@ export function AssistantSection() {
   const learn = useAtomSet(learnWritingStyleAtom, { mode: "promiseExit" });
   const provider = useDefaultProvider();
 
-  const save = async (patch: NonNullable<ServerSettingsPatch["assistant"]>, fallback: string) => {
+  const usage = AsyncResult.getOrElse(useAtomValue(usageAtom), () => []);
+  const now = useNow(60_000);
+  const [saving, setSaving] = useState(false);
+  const [automationError, setAutomationError] = useState<string | null>(null);
+
+  const save = async (patch: AssistantPatch, fallback: string) => {
     const exit = await update({
       payload: { patch: { assistant: patch } },
       reactivityKeys: ["settings"],
     });
     return Exit.isSuccess(exit) ? null : messageOf(exit.cause, fallback);
+  };
+
+  const changeAutomation = async (patch: AssistantPatch) => {
+    setSaving(true);
+    setAutomationError(await save(patch, "Could not save the setting"));
+    setSaving(false);
   };
 
   const learnStyle = async (): Promise<GenerateResult> => {
@@ -225,8 +302,26 @@ export function AssistantSection() {
       : { error: messageOf(exit.cause, "Could not learn the writing style") };
   };
 
+  const pause =
+    provider === null
+      ? null
+      : automationPause(usage.find((entry) => entry.provider === provider)?.windows ?? [], now);
+  const automationState: AutomationState =
+    provider === null
+      ? { _tag: "noAgent" }
+      : pause === null
+        ? { _tag: "ready" }
+        : { _tag: "paused", reason: pause };
+
   return (
     <div className="flex flex-col gap-8">
+      <AutomationForm
+        settings={settings?.assistant ?? null}
+        state={automationState}
+        saving={saving}
+        error={automationError}
+        onChange={(patch) => void changeAutomation(patch)}
+      />
       <AssistantInstructionsForm
         saved={settings?.assistant.instructions ?? null}
         onSave={(instructions) => save({ instructions }, "Could not save the instructions")}
