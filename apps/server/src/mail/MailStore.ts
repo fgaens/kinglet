@@ -619,9 +619,18 @@ const make = Effect.gen(function* () {
     for (const term of terms) {
       const pattern = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
       conditions.push(
-        sql`(m.subject LIKE ${pattern} ESCAPE '\\' OR m.from_json LIKE ${pattern} ESCAPE '\\'
-          OR m.to_json LIKE ${pattern} ESCAPE '\\' OR m.snippet LIKE ${pattern} ESCAPE '\\'
-          OR b.text LIKE ${pattern} ESCAPE '\\')`,
+        sql`(m.subject LIKE ${pattern} ESCAPE '\\' OR m.snippet LIKE ${pattern} ESCAPE '\\'
+          OR b.text LIKE ${pattern} ESCAPE '\\'
+          OR EXISTS (
+            SELECT 1 FROM json_each(m.from_json) a
+            WHERE a.value ->> 'name' LIKE ${pattern} ESCAPE '\\'
+              OR a.value ->> 'address' LIKE ${pattern} ESCAPE '\\'
+          )
+          OR EXISTS (
+            SELECT 1 FROM json_each(m.to_json) a
+            WHERE a.value ->> 'name' LIKE ${pattern} ESCAPE '\\'
+              OR a.value ->> 'address' LIKE ${pattern} ESCAPE '\\'
+          ))`,
       );
     }
     return sql<MessageRow>`

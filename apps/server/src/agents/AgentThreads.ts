@@ -57,6 +57,13 @@ interface PendingQuestion {
   readonly deferred: Deferred.Deferred<QuestionAnswers | null>;
 }
 
+export const TOOL_OUTPUT_MAX = 8_000;
+
+export const clipToolOutput = (output: string) =>
+  output.length <= TOOL_OUTPUT_MAX
+    ? output
+    : `${output.slice(0, TOOL_OUTPUT_MAX)}\n… ${(output.length - TOOL_OUTPUT_MAX).toLocaleString("en-US")} more characters not shown`;
+
 const notFound = () => new AgentError({ reason: "notFound", message: "Thread not found" });
 
 const make = Effect.gen(function* () {
@@ -298,7 +305,7 @@ const make = Effect.gen(function* () {
                 const done = {
                   ...item,
                   status: event.failed ? ("failed" as const) : ("completed" as const),
-                  output: event.output,
+                  output: event.output === null ? null : clipToolOutput(event.output),
                 };
                 toolItems.set(event.callId, done);
                 return yield* put(threadId, done);

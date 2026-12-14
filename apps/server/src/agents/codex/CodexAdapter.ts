@@ -58,19 +58,34 @@ export const CODEX_DISABLED_FEATURES = [
   "in_app_browser",
   "image_generation",
   "apps",
+  "plugins",
 ] as const;
 
 const builtInToolsOff = Object.fromEntries(
   CODEX_DISABLED_FEATURES.map((feature) => [`features.${feature}`, false] as const),
 );
 
-export const codexThreadParams = (input: TurnInput) => ({
+const SERVER_NAME = /^[A-Za-z0-9_-]+$/;
+
+export const foreignMcpServers = (configRead: unknown, own: string | null): ReadonlyArray<string> =>
+  Object.entries(asRecord(asRecord(asRecord(configRead)["config"])["mcp_servers"]))
+    .filter(
+      ([name, server]) =>
+        name !== own && SERVER_NAME.test(name) && asRecord(server)["enabled"] !== false,
+    )
+    .map(([name]) => name);
+
+export const codexThreadParams = (
+  input: TurnInput,
+  foreignServers: ReadonlyArray<string> = [],
+) => ({
   cwd: input.cwd,
   approvalPolicy: input.mode === "full-access" ? "never" : "untrusted",
   sandbox: "read-only",
   developerInstructions: input.systemPrompt,
   config: {
     ...builtInToolsOff,
+    ...Object.fromEntries(foreignServers.map((name) => [`mcp_servers.${name}.enabled`, false])),
     ...(input.mcp === null
       ? {}
       : {
@@ -183,7 +198,15 @@ export const makeCodexAdapter = (
           capabilities: { experimentalApi: true },
         });
         rpc.notify("initialized");
-        const params = codexThreadParams(input);
+        const foreignServers = yield* call("config/read", { cwd: input.cwd }).pipe(
+          Effect.map((result) => foreignMcpServers(result, input.mcp?.name ?? null)),
+          Effect.catch((error) =>
+            Effect.logWarning("Codex did not report its MCP servers", error.message).pipe(
+              Effect.as([]),
+            ),
+          ),
+        );
+        const params = codexThreadParams(input, foreignServers);
         const started = asRecord(
           input.resumeSessionId === null
             ? yield* call("thread/start", params)

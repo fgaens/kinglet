@@ -63,7 +63,11 @@ const make = Effect.gen(function* () {
   const draftFor = (messageId: MessageId, provider: AgentProviderKind) =>
     replyLater.add([messageId]).pipe(
       Effect.flatMap((added) =>
-        Effect.forEach(added.ids, (id) => drafts.draft(id, provider), { discard: true }),
+        Effect.forEach(
+          added.ids,
+          (id) => drafts.draft(id, provider, { unless: pausedFor(provider) }),
+          { discard: true },
+        ),
       ),
       Effect.catch((error) => Effect.logWarning("Automatic reply draft skipped", error.message)),
     );

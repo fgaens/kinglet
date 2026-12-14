@@ -1,7 +1,8 @@
 import { it } from "@effect/vitest";
 import type { IsoDateTime, UsageWindow } from "@kinglet/contracts";
-import { Effect, type Scope } from "effect";
+import { Effect, type Scope, Stream } from "effect";
 import { describe, expect } from "vitest";
+import type { RuntimeEvent } from "../src/agents/AgentProvider.ts";
 import { FakeAgent, reply, type Script } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
@@ -211,6 +212,48 @@ describe("automation usage guard", () => {
           labelOf(client, "Dinner on Saturday?").pipe(Effect.map((label) => label ?? undefined)),
         );
         expect(claude.turns[0]?.text).not.toContain("Lunch on Friday?");
+      }),
+    );
+  });
+
+  it.live("stops drafting once a draft pushes a usage window over the limit", () => {
+    const label = labelling({ "Lunch on Friday?": "reply", "Dinner on Saturday?": "reply" });
+    const claude = new FakeAgent("claude", (turn, n) =>
+      isTriage(turn.text)
+        ? label(turn, n)
+        : Stream.concat(
+            Stream.make<Array<RuntimeEvent>>({
+              _tag: "UsageUpdated",
+              windows: [window("seven_day", "Weekly", 92)],
+            }),
+            reply("s", "Friday works for me.")(turn, n),
+          ),
+    );
+    return withAutomation(claude, (client, fake) =>
+      Effect.gen(function* () {
+        yield* client["settings.update"](on({ autoTriage: true, autoDraft: true }));
+        fake.deliver("INBOX", "Lunch on Friday?", { from: jane });
+        fake.deliver("INBOX", "Dinner on Saturday?", { from: jane });
+        fake.signal();
+        yield* eventually(
+          client["replyLater.list"]().pipe(
+            Effect.map((list) => (list[0]?.draft?.status === "ready" ? true : undefined)),
+          ),
+        );
+        const waiting = yield* eventually(
+          client["replyLater.list"]().pipe(
+            Effect.map((list) =>
+              list.some((entry) => entry.draft?.status === "pending") ? undefined : list,
+            ),
+          ),
+        );
+        yield* settle;
+        expect(triageTurns(claude)).toHaveLength(1);
+        expect(draftTurns(claude)).toHaveLength(1);
+        expect(waiting.map((entry) => entry.draft?.status ?? "none").toSorted()).toEqual([
+          "none",
+          "ready",
+        ]);
       }),
     );
   });

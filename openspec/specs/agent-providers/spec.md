@@ -44,7 +44,8 @@ without asking.
 Agent sessions SHALL run with the working directory set to a dedicated empty folder under the Kinglet
 home. Claude sessions SHALL have no built-in tools and SHALL NOT load the user's Claude settings;
 Codex sessions SHALL run in Codex's read-only sandbox with Codex's own shell, image, browser,
-computer-use and app tools switched off, so only Kinglet's mail tools remain.
+computer-use, app and plugin tools switched off, and with every MCP server from the user's own
+Codex configuration disabled, so Kinglet's mail server is the only MCP server in the session.
 
 #### Scenario: Shell tool not offered
 - **WHEN** a Claude session starts
@@ -57,6 +58,10 @@ computer-use and app tools switched off, so only Kinglet's mail tools remain.
 #### Scenario: Codex has no shell
 - **WHEN** a Codex thread starts
 - **THEN** its configuration turns the shell tool and the other built-in tool features off
+
+#### Scenario: The user's own MCP servers stay out
+- **WHEN** the user's Codex configuration lists an enabled MCP server `notes` and a Codex thread starts
+- **THEN** the thread's configuration disables `notes` and keeps Kinglet's server
 
 ### Requirement: Interrupt
 The user SHALL be able to interrupt a running turn; the provider turn is cancelled and the thread

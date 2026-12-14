@@ -111,6 +111,10 @@ describe("mail MCP tools", () => {
         const search = yield* call(mcp, "search_messages", { query: "invoice" });
         const found = search.data["messages"] as ReadonlyArray<{ subject: string }>;
         expect(found.map((message) => message.subject)).toEqual(["Invoice 42"]);
+        for (const key of ["name", "address"]) {
+          const none = yield* call(mcp, "search_messages", { query: key });
+          expect(none.data["messages"]).toEqual([]);
+        }
         const id = yield* messageIdOf(mcp, "Invoice 42");
         const read = yield* call(mcp, "read_message", { messageId: id });
         expect(read.isError).toBe(false);

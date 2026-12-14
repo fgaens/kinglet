@@ -81,6 +81,8 @@ describe("Codex app-server adapter", () => {
           "features.shell_tool": false,
           "features.view_image": false,
           "features.computer_use": false,
+          "features.plugins": false,
+          "mcp_servers.notes.enabled": false,
           "mcp_servers.kinglet": {
             url: "http://127.0.0.1:1/mcp",
             http_headers: { Authorization: "Bearer t" },
@@ -88,8 +90,23 @@ describe("Codex app-server adapter", () => {
           },
         },
       });
+      const config = start?.params?.["config"] as Record<string, unknown>;
+      expect(Object.keys(config).filter((key) => key.endsWith(".enabled"))).toEqual([
+        "mcp_servers.notes.enabled",
+      ]);
       expect(sent().map((message) => message.method)).toContain("initialized");
     });
+  });
+
+  it.live("still starts when Codex cannot list its MCP servers", () => {
+    const { dir, adapter, sent } = setup();
+    process.env["FAKE_CODEX_CONFIG"] = "unsupported";
+    return Effect.gen(function* () {
+      const events = yield* adapter.runTurn(turn(dir)).pipe(Stream.runCollect);
+      expect(events.at(-1)?._tag).toBe("TurnCompleted");
+      const start = sent().find((message) => message.method === "thread/start");
+      expect(start?.params?.["config"]).toMatchObject({ "features.plugins": false });
+    }).pipe(Effect.ensuring(Effect.sync(() => delete process.env["FAKE_CODEX_CONFIG"])));
   });
 
   it.live("resumes the thread and answers approval requests", () => {
