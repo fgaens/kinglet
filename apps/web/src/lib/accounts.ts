@@ -7,11 +7,17 @@ import {
   type MessageListScope,
   type MessageSummary,
   type OAuthProviderStatus,
+  type ProviderPreset,
   type SyncStatus,
 } from "@kinglet/contracts";
 import { formatFullDate } from "./format.ts";
 
 export const providerLabel = (account: Account) => findPreset(account.preset).label;
+
+export const presetSignInHint = (preset: ProviderPreset) => {
+  if (preset.oauth !== null) return `Sign in with ${oauthProviderLabels[preset.oauth]}`;
+  return preset.id === "custom" ? "Any IMAP and SMTP server" : preset.passwordLabel;
+};
 
 export const authLabel = (account: Account) =>
   account.auth._tag === "oauth"

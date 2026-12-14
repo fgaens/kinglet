@@ -1,25 +1,30 @@
-import type {
-  Account,
-  AccountId,
-  IsoDateTime,
-  Mailbox,
-  MailboxId,
-  MessageId,
-  MessageSummary,
-  OAuthProviderStatus,
+import {
+  providerPresets,
+  type Account,
+  type AccountId,
+  type IsoDateTime,
+  type Mailbox,
+  type MailboxId,
+  type MessageId,
+  type MessageSummary,
+  type OAuthProviderStatus,
 } from "@kinglet/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProviderPicker } from "../src/components/mail/AddAccountDialog.tsx";
+import { SignInButton } from "../src/components/mail/OAuthSignIn.tsx";
 import {
   AccountsList,
   SignatureDialog,
   SignInClientRow,
 } from "../src/components/settings/AccountsSection.tsx";
 import { ConfirmDialog } from "../src/components/ui/ConfirmDialog.tsx";
+import { PasswordInput } from "../src/components/ui/Field.tsx";
 import {
   authLabel,
   clientSourceText,
+  presetSignInHint,
   providerLabel,
   selectionAfterRemoval,
   syncStatusView,
@@ -123,6 +128,77 @@ describe("account labels", () => {
     );
     expect(clientSourceText(status({ source: "settings" }))).toBe("Saved in Kinglet.");
     expect(clientSourceText(status({}))).toContain("Google Cloud OAuth client");
+  });
+});
+
+describe("ProviderPicker", () => {
+  it("says how each provider signs in", () => {
+    expect(providerPresets.map((preset) => [preset.id, presetSignInHint(preset)])).toEqual([
+      ["icloud", "App-specific password"],
+      ["gmail", "Sign in with Google"],
+      ["outlook", "Sign in with Microsoft"],
+      ["yahoo", "App password"],
+      ["fastmail", "App password"],
+      ["custom", "Any IMAP and SMTP server"],
+    ]);
+  });
+
+  it("lists every provider with its icon and sign-in method", () => {
+    render(<ProviderPicker onPick={vi.fn()} />);
+    const rows = [...container.querySelectorAll("li")];
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "iCloud MailApp-specific password",
+      "GmailSign in with Google",
+      "Outlook / Microsoft 365Sign in with Microsoft",
+      "Yahoo MailApp password",
+      "FastmailApp password",
+      "Other IMAPAny IMAP and SMTP server",
+    ]);
+    expect(
+      rows.map((row) =>
+        row.querySelector("[data-provider-icon]")?.getAttribute("data-provider-icon"),
+      ),
+    ).toEqual(providerPresets.map((preset) => preset.id));
+    expect(rows.every((row) => row.querySelector("svg") !== null)).toBe(true);
+  });
+
+  it("picks the clicked provider", () => {
+    const onPick = vi.fn();
+    render(<ProviderPicker onPick={onPick} />);
+    act(() =>
+      [...container.querySelectorAll("button")]
+        .find((element) => element.textContent?.startsWith("Fastmail"))
+        ?.click(),
+    );
+    expect(onPick).toHaveBeenCalledWith("fastmail");
+  });
+});
+
+describe("SignInButton", () => {
+  it("shows the provider logo next to its name", () => {
+    const onClick = vi.fn();
+    render(<SignInButton provider="google" onClick={onClick} />);
+    const google = button("Sign in with Google");
+    expect(google?.querySelector("svg")).not.toBeNull();
+    act(() => google?.click());
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it("is unavailable without a client", () => {
+    render(<SignInButton provider="microsoft" disabled onClick={vi.fn()} />);
+    expect(button("Sign in with Microsoft")?.disabled).toBe(true);
+  });
+});
+
+describe("PasswordInput", () => {
+  it("reveals and hides the password", () => {
+    render(<PasswordInput defaultValue="abcd efgh ijkl mnop" />);
+    const input = container.querySelector("input");
+    expect(input?.type).toBe("password");
+    act(() => button("Show password")?.click());
+    expect(input?.type).toBe("text");
+    act(() => button("Hide password")?.click());
+    expect(input?.type).toBe("password");
   });
 });
 
