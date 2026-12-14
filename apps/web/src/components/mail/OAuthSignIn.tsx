@@ -122,6 +122,7 @@ export function SignInButton(props: {
 export function OAuthSignIn(props: {
   readonly provider: OAuthProvider;
   readonly displayName: string;
+  readonly loginHint?: string;
   readonly onSignedIn: (account: Account) => void;
 }) {
   const providers = AsyncResult.getOrElse(useAtomValue(oauthProvidersAtom), () => []);
@@ -139,6 +140,9 @@ export function OAuthSignIn(props: {
       provider: props.provider,
       displayName: props.displayName,
       accountId: null,
+      ...(props.loginHint === undefined || props.loginHint === ""
+        ? {}
+        : { loginHint: props.loginHint }),
     });
     if (outcome._tag === "success") props.onSignedIn(outcome.account);
     else setError(outcome.message);

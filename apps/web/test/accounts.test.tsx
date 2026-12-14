@@ -12,7 +12,7 @@ import {
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ProviderPicker } from "../src/components/mail/AddAccountDialog.tsx";
+import { EmailStart, ProviderPicker } from "../src/components/mail/AddAccountDialog.tsx";
 import { SignInButton } from "../src/components/mail/OAuthSignIn.tsx";
 import {
   AccountsList,
@@ -24,6 +24,7 @@ import { PasswordInput } from "../src/components/ui/Field.tsx";
 import {
   authLabel,
   clientSourceText,
+  discoveryNotice,
   presetSignInHint,
   providerLabel,
   selectionAfterRemoval,
@@ -171,6 +172,70 @@ describe("ProviderPicker", () => {
         ?.click(),
     );
     expect(onPick).toHaveBeenCalledWith("fastmail");
+  });
+});
+
+describe("EmailStart", () => {
+  const setEmail = (value: string) =>
+    act(() => {
+      const input = container.querySelector("input");
+      if (input === null) throw new Error("no email field");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+  it("hands over the trimmed address", () => {
+    const onSubmit = vi.fn();
+    render(<EmailStart initial="" busy={false} onSubmit={onSubmit} />);
+    setEmail(" jane@example.org ");
+    act(() =>
+      container
+        .querySelector("form")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    );
+    expect(onSubmit).toHaveBeenCalledWith("jane@example.org");
+  });
+
+  it("keeps the address when coming back and waits during a lookup", () => {
+    render(<EmailStart initial="jane@example.org" busy onSubmit={vi.fn()} />);
+    expect(container.querySelector("input")?.value).toBe("jane@example.org");
+    expect(button("Looking up…")?.disabled).toBe(true);
+  });
+});
+
+describe("discoveryNotice", () => {
+  const found = { imap: null, smtp: null, username: "" };
+
+  it("stays quiet for a well-known address", () => {
+    expect(
+      discoveryNotice({ ...found, preset: "icloud", source: "domain" }, "jane@icloud.com"),
+    ).toBeNull();
+  });
+
+  it("names the provider behind a custom domain", () => {
+    expect(discoveryNotice({ ...found, preset: "gmail", source: "mx" }, "jane@Example.org")).toBe(
+      "example.org uses Gmail.",
+    );
+  });
+
+  it("asks to check found settings and to enter missing ones", () => {
+    expect(
+      discoveryNotice(
+        {
+          preset: "custom",
+          source: "autoconfig",
+          imap: endpoint,
+          smtp: endpoint,
+          username: "",
+        },
+        "jane@example.org",
+      ),
+    ).toBe("Found the server settings for example.org. Check them before you continue.");
+    const missing = "No settings found for example.org. Enter your mail server's details.";
+    expect(
+      discoveryNotice({ ...found, preset: "custom", source: "none" }, "jane@example.org"),
+    ).toBe(missing);
+    expect(discoveryNotice(null, "jane@example.org")).toBe(missing);
   });
 });
 

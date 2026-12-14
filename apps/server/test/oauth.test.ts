@@ -83,6 +83,7 @@ const signIn = (
     readonly accountId?: Account["id"];
     readonly claims?: Record<string, string>;
     readonly code?: string;
+    readonly loginHint?: string;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -91,6 +92,7 @@ const signIn = (
       provider: options.provider ?? "google",
       displayName: "",
       accountId: options.accountId ?? null,
+      ...(options.loginHint === undefined ? {} : { loginHint: options.loginHint }),
     });
     const url = new URL(started.authorizeUrl);
     const state = url.searchParams.get("state") ?? "";
@@ -346,10 +348,12 @@ describe("OAuth sign-in", () => {
   it.live("adds a Microsoft work account as a public client", () =>
     withOAuthApp({ microsoftClientId: "00000000-0000-0000-0000-000000000000" }, (context) =>
       Effect.gen(function* () {
-        const { result } = yield* signIn(context, {
+        const { result, url } = yield* signIn(context, {
           provider: "microsoft",
+          loginHint: " jane@example.com ",
           claims: { preferred_username: "jane@example.com", name: "Jane Doe" },
         });
+        expect(url.searchParams.get("login_hint")).toBe("jane@example.com");
         if (result._tag !== "Success") throw new Error(result.failure.message);
         expect(result.success).toMatchObject({
           preset: "outlook",

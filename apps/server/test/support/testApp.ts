@@ -8,6 +8,7 @@ import { AgentProviders } from "../../src/agents/AgentProviders.ts";
 import { agentLayer } from "../../src/agents/AgentLayer.ts";
 import { AgentMcp } from "../../src/agents/AgentMcp.ts";
 import { ServerConfig, type OAuthEnv } from "../../src/config/ServerConfig.ts";
+import { DiscoveryTransport } from "../../src/mail/DiscoveryTransport.ts";
 import { MailAccounts } from "../../src/mail/MailAccounts.ts";
 import { MailCore, MailFeatures } from "../../src/mail/MailLayer.ts";
 import { MailProviders } from "../../src/mail/MailProviders.ts";
@@ -50,6 +51,7 @@ export interface TestAppOptions {
   readonly smartTimeout?: Duration.Input;
   readonly oauthEnv?: OAuthEnv;
   readonly unsubscribe?: Layer.Layer<UnsubscribeTransport>;
+  readonly discovery?: Layer.Layer<DiscoveryTransport>;
   readonly oauthClients?: Layer.Layer<OAuthClients, never, ServerConfig | SecretStore>;
   readonly oauthLogins?: Layer.Layer<OAuthLogins, never, OAuthClients | MailAccounts>;
 }
@@ -87,6 +89,7 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
         ServerSettingsStore.layer,
         providers,
         options.unsubscribe ?? UnsubscribeTransport.layer,
+        options.discovery ?? DiscoveryTransport.none,
       ),
     ),
     Layer.provideMerge(makeSqlLayer(NodePath.join(home, "userdata", "kinglet.sqlite"))),

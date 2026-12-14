@@ -34,6 +34,7 @@ export const OAuthStartInput = Schema.Struct({
   provider: OAuthProvider,
   displayName: Schema.String,
   accountId: Schema.NullOr(AccountId),
+  loginHint: Schema.optionalKey(Schema.String),
 });
 export type OAuthStartInput = typeof OAuthStartInput.Type;
 

@@ -109,6 +109,7 @@ export class OAuthLogins extends Context.Service<
           });
         }
         let intent: Intent = { _tag: "add", displayName: input.displayName };
+        const hint = input.loginHint?.trim() ?? "";
         if (input.accountId !== null) {
           const account = yield* accounts.requireAccount(input.accountId);
           if (account.auth._tag !== "oauth" || account.auth.provider !== input.provider) {
@@ -141,7 +142,7 @@ export class OAuthLogins extends Context.Service<
             redirectUri,
             state: pending.state,
             challenge: pkce.challenge,
-            loginHint: intent._tag === "reauth" ? intent.email : null,
+            loginHint: intent._tag === "reauth" ? intent.email : hint === "" ? null : hint,
           }),
         };
         return result;

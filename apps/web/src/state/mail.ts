@@ -159,6 +159,7 @@ export const mailEventsAtom = KingletClient.runtime
 export const openMailboxAtom = KingletClient.mutation("mailboxes.open");
 export const loadOlderAtom = KingletClient.mutation("messages.loadOlder");
 export const addAccountAtom = KingletClient.mutation("accounts.addImap");
+export const discoverAccountAtom = KingletClient.mutation("accounts.discover");
 export const removeAccountAtom = KingletClient.mutation("accounts.remove");
 export const syncNowAtom = KingletClient.mutation("accounts.syncNow");
 export const oauthProvidersAtom = KingletClient.query("oauth.providers", undefined, {

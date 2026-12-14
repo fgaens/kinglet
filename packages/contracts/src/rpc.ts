@@ -24,6 +24,7 @@ import {
 } from "./oauth.ts";
 import { ProviderUsage } from "./usage.ts";
 import { IsoDateTime } from "./baseSchemas.ts";
+import { AccountDiscovery } from "./mailPresets.ts";
 import {
   Account,
   AccountError,
@@ -96,6 +97,7 @@ export class KingletRpcs extends RpcGroup.make(
     success: Account,
     error: AccountError,
   }),
+  Rpc.make("accounts.discover", { payload: { email: Schema.String }, success: AccountDiscovery }),
   Rpc.make("accounts.remove", { payload: { accountId: AccountId }, error: AccountError }),
   Rpc.make("accounts.syncNow", { payload: { accountId: AccountId }, error: AccountError }),
   Rpc.make("accounts.setSignature", {
