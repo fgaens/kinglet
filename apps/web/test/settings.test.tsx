@@ -30,6 +30,7 @@ const sections: Record<SettingsSection, SectionEntry> = {
     component: () => <p>Notifications body</p>,
   },
   assistant: { label: "Assistant", icon: Info, component: () => <p>Assistant body</p> },
+  access: { label: "Agent access", icon: Info, component: () => <p>Agent access body</p> },
   about: { label: "About", icon: Info, component: () => <p>About body</p> },
 };
 

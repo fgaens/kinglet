@@ -1,4 +1,5 @@
 import { Layer } from "effect";
+import { AccessTokens } from "./AccessTokens.ts";
 import { AgentEvents } from "./AgentEvents.ts";
 import { AgentProviders } from "./AgentProviders.ts";
 import { AgentStore } from "./AgentStore.ts";
@@ -28,6 +29,7 @@ export const agentLayer = <R>(
     ),
     Layer.provideMerge(OneShotTurns.layer),
     Layer.provideMerge(AgentUsage.layer),
+    Layer.provideMerge(AccessTokens.layer),
     Layer.provideMerge(Layer.mergeAll(AgentStore.layer, AgentEvents.layer, providers, mcp)),
   );
 

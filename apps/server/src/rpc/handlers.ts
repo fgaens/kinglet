@@ -7,6 +7,7 @@ import { MailTriage } from "../agents/MailTriage.ts";
 import { ReplyDrafts } from "../agents/ReplyDrafts.ts";
 import { SenderSuggestions } from "../agents/SenderSuggestions.ts";
 import { WritingStyle } from "../agents/WritingStyle.ts";
+import { AccessTokens } from "../agents/AccessTokens.ts";
 import { ServerConfig } from "../config/ServerConfig.ts";
 import { MailAccounts } from "../mail/MailAccounts.ts";
 import { MailActions } from "../mail/MailActions.ts";
@@ -53,6 +54,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const replyLater = yield* ReplyLater;
     const drafts = yield* ReplyDrafts;
     const writingStyle = yield* WritingStyle;
+    const accessTokens = yield* AccessTokens;
 
     return KingletRpcs.of({
       "server.getInfo": () =>
@@ -139,6 +141,9 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "mail.send": ({ draft }) => composer.send(draft),
       "mail.events": () => events.stream,
       "writingStyle.learn": ({ provider }) => writingStyle.learn(provider),
+      "agentAccess.list": () => accessTokens.list,
+      "agentAccess.create": (input) => accessTokens.create(input),
+      "agentAccess.revoke": ({ id }) => accessTokens.revoke(id),
       "triage.list": () => triage.list,
       "triage.run": ({ provider }) => triage.run(provider),
       "screener.summary": () => screener.summary,

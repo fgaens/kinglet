@@ -6,6 +6,7 @@ export const settingsSections = [
   "destinations",
   "notifications",
   "assistant",
+  "access",
   "about",
 ] as const;
 export type SettingsSection = (typeof settingsSections)[number];

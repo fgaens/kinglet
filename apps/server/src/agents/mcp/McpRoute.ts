@@ -1,6 +1,7 @@
 import { Effect, Layer, Option, Schema } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { ServerConfig } from "../../config/ServerConfig.ts";
+import { AccessTokens } from "../AccessTokens.ts";
 import { AgentMcp, MCP_PATH, MCP_SERVER_NAME } from "../AgentMcp.ts";
 import { MailToolHandlers, MailToolkit, McpCaller } from "./MailTools.ts";
 
@@ -18,12 +19,23 @@ const bearer = (header: string | undefined) => {
 export const McpAuth = McpServer.middleware<{ provides: McpCaller }>()(
   Effect.gen(function* () {
     const mcp = yield* AgentMcp;
+    const accessTokens = yield* AccessTokens;
+    const refused = Effect.fail(new Unauthorized({ message: "Missing or expired agent token" }));
     return (effect, { headers }) => {
       const token = bearer(headers["authorization"]);
-      const threadId = token === undefined ? Option.none() : mcp.verify(token);
-      return Option.match(threadId, {
-        onNone: () => Effect.fail(new Unauthorized({ message: "Missing or expired agent token" })),
-        onSome: (id) => Effect.provideService(effect, McpCaller, { threadId: id }),
+      if (token === undefined) return refused;
+      return Option.match(mcp.verify(token), {
+        onSome: (threadId) =>
+          Effect.provideService(effect, McpCaller, { _tag: "thread", threadId }),
+        onNone: () =>
+          Effect.flatMap(
+            accessTokens.verify(token),
+            Option.match({
+              onNone: () => refused,
+              onSome: (grant) =>
+                Effect.provideService(effect, McpCaller, { _tag: "external", ...grant }),
+            }),
+          ),
       });
     };
   }),

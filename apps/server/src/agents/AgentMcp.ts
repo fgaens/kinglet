@@ -13,6 +13,7 @@ export interface AgentMcpShape {
     threadId: ThreadId,
   ) => Effect.Effect<McpEndpoint | null, never, Scope.Scope>;
   readonly verify: (token: string) => Option.Option<ThreadId>;
+  readonly url: Effect.Effect<string | null>;
 }
 
 const hash = (token: string) => NodeCrypto.createHash("sha256").update(token).digest("hex");
@@ -45,6 +46,7 @@ export const makeAgentMcp = (baseUrl: Effect.Effect<string | null>): AgentMcpSha
         };
       }),
     verify: (token) => Option.fromNullishOr(tokens.get(hash(token))),
+    url: Effect.map(baseUrl, (base) => (base === null ? null : `${base}${MCP_PATH}`)),
   };
 };
 
@@ -53,7 +55,11 @@ export class AgentMcp extends Context.Service<AgentMcp, AgentMcpShape>()(
 ) {
   static readonly none = Layer.succeed(
     AgentMcp,
-    AgentMcp.of({ endpointFor: () => Effect.succeed(null), verify: () => Option.none() }),
+    AgentMcp.of({
+      endpointFor: () => Effect.succeed(null),
+      verify: () => Option.none(),
+      url: Effect.succeed(null),
+    }),
   );
 
   static readonly layer = Layer.effect(

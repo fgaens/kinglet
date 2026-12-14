@@ -71,6 +71,13 @@ import { ServerInfo } from "./server.ts";
 import { ServerSettings, ServerSettingsPatch, SettingsError } from "./settings.ts";
 import { Snooze } from "./snooze.ts";
 import { MessageTriage, TriageError, TriageRunInput, TriageRunResult } from "./triage.ts";
+import {
+  AccessTokenCreated,
+  AccessTokenId,
+  AccessTokenInput,
+  AgentAccess,
+  AgentAccessError,
+} from "./agentAccess.ts";
 import { WritingStyleError, WritingStyleInput, WritingStyleResult } from "./writingStyle.ts";
 
 export class KingletRpcs extends RpcGroup.make(
@@ -244,6 +251,13 @@ export class KingletRpcs extends RpcGroup.make(
     success: WritingStyleResult,
     error: WritingStyleError,
   }),
+  Rpc.make("agentAccess.list", { success: AgentAccess }),
+  Rpc.make("agentAccess.create", {
+    payload: AccessTokenInput,
+    success: AccessTokenCreated,
+    error: AgentAccessError,
+  }),
+  Rpc.make("agentAccess.revoke", { payload: { id: AccessTokenId } }),
   Rpc.make("usage.get", { success: Schema.Array(ProviderUsage) }),
   Rpc.make("usage.refresh", { success: Schema.Array(ProviderUsage) }),
   Rpc.make("notifications.events", { success: AppNotification, stream: true }),

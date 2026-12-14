@@ -1,4 +1,5 @@
 export * from "./addresses.ts";
+export * from "./agentAccess.ts";
 export * from "./agents.ts";
 export * from "./baseSchemas.ts";
 export * from "./compose.ts";

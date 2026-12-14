@@ -84,6 +84,32 @@ Kinglet has a built-in Microsoft client id (`MICROSOFT_CLIENT_ID` in
 Work or school accounts may need an administrator to consent to these permissions and to allow IMAP
 and SMTP AUTH for the mailbox.
 
+## Mail for your own agents
+
+Claude Code and Codex on the same computer can use your mail through Kinglet's MCP endpoint.
+
+1. Open **Settings → Agent access**, name a token and pick a level.
+2. Copy the token and the command Kinglet shows; the token is shown once.
+
+| Level     | Allows                                                                                |
+| --------- | ------------------------------------------------------------------------------------- |
+| Read only | Search and read mail, list folders, senders and Reply later                           |
+| Triage    | Also mark, flag, archive and move mail, screen senders, set destinations, Reply later |
+
+No token can send mail, delete it or move it to Trash. Start with Read only.
+
+```sh
+claude mcp add --transport http kinglet http://127.0.0.1:4870/mcp \
+  --header "Authorization: Bearer kinglet_<token>"
+
+export KINGLET_TOKEN=kinglet_<token>
+codex mcp add kinglet --url http://127.0.0.1:4870/mcp --bearer-token-env-var KINGLET_TOKEN
+```
+
+The endpoint only answers on `127.0.0.1` and while Kinglet is running. The Mac app keeps its port
+between launches; if another program took it, Settings → Agent access shows the new URL. Revoke a
+token there to cut an agent off.
+
 ## Mac app
 
 Install: download `Kinglet-<version>-universal.dmg` from
