@@ -28,12 +28,25 @@ import { MailScreener } from "../../mail/MailScreener.ts";
 import { MailStore, type StoredMailbox, type StoredMessage } from "../../mail/MailStore.ts";
 import { MailSync } from "../../mail/MailSync.ts";
 import { ReplyLater } from "../../mail/ReplyLater.ts";
+import type { AccessGrant } from "../AccessTokens.ts";
 import type { ApprovalRequest } from "../AgentProvider.ts";
 import { AgentThreads } from "../AgentThreads.ts";
 
-export class McpCaller extends Context.Service<McpCaller, { readonly threadId: ThreadId }>()(
+export type McpCallerShape =
+  | { readonly _tag: "thread"; readonly threadId: ThreadId }
+  | ({ readonly _tag: "external" } & AccessGrant);
+
+export class McpCaller extends Context.Service<McpCaller, McpCallerShape>()(
   "kinglet/agents/McpCaller",
 ) {}
+
+export const READ_ONLY_REFUSAL =
+  "This access token is read-only. Create a Triage token in Kinglet's settings to organise mail.";
+export const NO_DELETE_REFUSAL =
+  "External agents cannot delete mail or move it to Trash. Archive it, or delete it in Kinglet.";
+export const NO_SEND_REFUSAL = "External agents cannot send mail. Send it from Kinglet.";
+export const NO_ASK_REFUSAL =
+  "External agents cannot ask questions in Kinglet. Ask the user in your own conversation.";
 
 const ToolFailure = Schema.Struct({ error: Schema.String });
 
@@ -442,14 +455,30 @@ export const MailToolHandlers = MailToolkit.toLayer(
     const destinations = yield* MailDestinations;
     const replyLater = yield* ReplyLater;
 
-    const approved = (request: ApprovalRequest) =>
+    const approved = (request: ApprovalRequest, never?: string) =>
       Effect.gen(function* () {
         const caller = yield* McpCaller;
+        if (caller._tag === "external") {
+          if (never !== undefined) return yield* fail(never);
+          if (caller.level !== "triage") return yield* fail(READ_ONLY_REFUSAL);
+          return;
+        }
         const decision = yield* threads
           .approve(caller.threadId, request)
           .pipe(Effect.mapError(failure));
         if (decision !== "approve") return yield* fail("The user declined this action");
       });
+
+    const toTrash = (target: MoveTarget) =>
+      target._tag === "role"
+        ? Effect.succeed(target.role === "trash")
+        : store
+            .getMailbox(target.mailboxId)
+            .pipe(
+              Effect.map((mailbox) =>
+                Option.match(mailbox, { onNone: () => false, onSome: (m) => m.role === "trash" }),
+              ),
+            );
 
     const existing = (ids: ReadonlyArray<MessageId>) =>
       Effect.gen(function* () {
@@ -559,10 +588,13 @@ export const MailToolHandlers = MailToolkit.toLayer(
               ? { _tag: "role", role: destination ?? "archive" }
               : { _tag: "mailbox", mailboxId: folderId };
           const messages = yield* existing(messageIds);
-          yield* approved({
-            toolName: "move_messages",
-            detail: `Move ${count(messages.length)} to ${yield* folderName(target)}:\n${describe(messages)}`,
-          });
+          yield* approved(
+            {
+              toolName: "move_messages",
+              detail: `Move ${count(messages.length)} to ${yield* folderName(target)}:\n${describe(messages)}`,
+            },
+            (yield* toTrash(target)) ? NO_DELETE_REFUSAL : undefined,
+          );
           yield* actions
             .move(
               messages.map((message) => message.summary.id),
@@ -574,10 +606,13 @@ export const MailToolHandlers = MailToolkit.toLayer(
       delete_messages: ({ messageIds }) =>
         Effect.gen(function* () {
           const messages = yield* existing(messageIds);
-          yield* approved({
-            toolName: "delete_messages",
-            detail: `Delete ${count(messages.length)}:\n${describe(messages)}`,
-          });
+          yield* approved(
+            {
+              toolName: "delete_messages",
+              detail: `Delete ${count(messages.length)}:\n${describe(messages)}`,
+            },
+            NO_DELETE_REFUSAL,
+          );
           yield* actions
             .delete(messages.map((message) => message.summary.id))
             .pipe(Effect.mapError(failure));
@@ -599,7 +634,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
             "",
             input.text,
           ];
-          yield* approved({ toolName: "send_email", detail: lines.join("\n") });
+          yield* approved({ toolName: "send_email", detail: lines.join("\n") }, NO_SEND_REFUSAL);
           const result = yield* composer
             .send({
               accountId,
@@ -739,6 +774,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
       ask_user: (input) =>
         Effect.gen(function* () {
           const caller = yield* McpCaller;
+          if (caller._tag === "external") return yield* fail(NO_ASK_REFUSAL);
           const asked = toAgentQuestions(input.questions);
           const answers = yield* threads.ask(caller.threadId, asked).pipe(Effect.mapError(failure));
           if (answers === null) return yield* fail("The user skipped the question");

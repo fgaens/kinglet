@@ -10,6 +10,14 @@ export const updateSettingsAtom = KingletClient.mutation("settings.update");
 
 export const learnWritingStyleAtom = KingletClient.mutation("writingStyle.learn");
 
+export const agentAccessAtom = KingletClient.query("agentAccess.list", undefined, {
+  reactivityKeys: ["agentAccess"],
+});
+
+export const createAccessTokenAtom = KingletClient.mutation("agentAccess.create");
+
+export const revokeAccessTokenAtom = KingletClient.mutation("agentAccess.revoke");
+
 export const settingsEventsAtom = KingletClient.runtime
   .atom(
     Effect.gen(function* () {

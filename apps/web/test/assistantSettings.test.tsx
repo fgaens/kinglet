@@ -48,8 +48,8 @@ const submit = () =>
   });
 
 describe("Assistant settings section", () => {
-  it("sits between Notifications and About", () => {
-    expect(settingsSections.slice(-3)).toEqual(["notifications", "assistant", "about"]);
+  it("sits after Notifications", () => {
+    expect(settingsSections.slice(3, 5)).toEqual(["notifications", "assistant"]);
     expect(sectionEntries.assistant.label).toBe("Assistant");
   });
 

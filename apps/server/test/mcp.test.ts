@@ -1,9 +1,8 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import type { RuntimeMode, ThreadId } from "@kinglet/contracts";
-import { Context, Effect, Fiber, Layer, type Scope, Stream } from "effect";
-import { McpClient, McpProtocol } from "effect/ai";
-import { FetchHttpClient, HttpRouter } from "effect/http";
+import { Effect, Fiber, Layer, type Scope, Stream } from "effect";
+import { HttpRouter } from "effect/http";
 import { describe, expect } from "vitest";
 import { AgentMcp } from "../src/agents/AgentMcp.ts";
 import type { McpEndpoint, RuntimeEvent, TurnInput } from "../src/agents/AgentProvider.ts";
@@ -11,6 +10,7 @@ import { McpRoute } from "../src/agents/mcp/McpRoute.ts";
 import { FakeAgent } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
+import { call, connect, messageIdOf } from "./support/mcpClient.ts";
 import { buildTestApp } from "./support/testApp.ts";
 
 const holdTurn = (turns: Array<TurnInput>) => (turnInput: TurnInput) => {
@@ -66,41 +66,6 @@ const withMcp = <A, E>(body: (harness: Harness) => Effect.Effect<A, E, Scope.Sco
     return yield* body({ client, fake, start });
   }).pipe(Effect.scoped, Effect.provide(server));
 };
-
-const connect = (endpoint: Pick<McpEndpoint, "url" | "headers">) =>
-  Layer.build(
-    McpClient.layerHttp({
-      name: "kinglet-test",
-      version: "1.0.0",
-      url: endpoint.url,
-      protocol: McpProtocol.v2025_06_18,
-      headers: endpoint.headers,
-    }).pipe(Layer.provide(FetchHttpClient.layer)),
-  ).pipe(Effect.map(Context.get(McpClient.McpClient)));
-
-const call = (client: McpClient.McpClient, name: string, args: Record<string, unknown> = {}) =>
-  Effect.gen(function* () {
-    const tools = yield* client.listTools();
-    const tool = tools.find((candidate) => candidate.name === name);
-    if (tool === undefined) return yield* Effect.die(`no tool ${name}`);
-    const result = yield* client.callTool({ tool, arguments: args });
-    const text = result.content.map((part) => ("text" in part ? part.text : "")).join("");
-    return {
-      isError: result.isError === true,
-      text,
-      data: (result.structuredContent ?? {}) as Record<string, unknown>,
-    };
-  });
-
-const messageIdOf = (client: McpClient.McpClient, subject: string) =>
-  call(client, "search_messages", { query: subject }).pipe(
-    Effect.map((result) => {
-      const messages = result.data["messages"] as ReadonlyArray<{ id: string; subject: string }>;
-      const found = messages.find((message) => message.subject === subject);
-      if (found === undefined) throw new Error(`no message ${subject}`);
-      return found.id;
-    }),
-  );
 
 const pendingApproval = (client: Client, threadId: ThreadId) =>
   eventually(

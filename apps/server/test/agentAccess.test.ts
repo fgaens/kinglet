@@ -1,0 +1,268 @@
+import { NodeHttpServer } from "@effect/platform-node";
+import { it } from "@effect/vitest";
+import {
+  ACCESS_TOKEN_LIMIT,
+  ACCESS_TOKEN_PREFIX,
+  type AccessLevel,
+  type AccessTokenCreated,
+} from "@kinglet/contracts";
+import { Effect, Layer, type Scope } from "effect";
+import { HttpRouter } from "effect/http";
+import { SqlClient } from "effect/sql";
+import { describe, expect } from "vitest";
+import { AgentMcp } from "../src/agents/AgentMcp.ts";
+import { McpRoute } from "../src/agents/mcp/McpRoute.ts";
+import { FakeMailServer } from "./support/FakeMailServer.ts";
+import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
+import { call, connect, messageIdOf } from "./support/mcpClient.ts";
+import { buildTestApp, makeTestApp } from "./support/testApp.ts";
+
+interface Harness {
+  readonly client: Client;
+  readonly fake: FakeMailServer;
+  readonly url: string;
+  readonly grant: (name: string, level: AccessLevel) => Effect.Effect<AccessTokenCreated>;
+  readonly as: (
+    created: AccessTokenCreated,
+  ) => ReturnType<typeof connect> extends Effect.Effect<infer A, infer E, infer R>
+    ? Effect.Effect<A, E, R>
+    : never;
+}
+
+const withAccess = <A, E>(
+  body: (harness: Harness) => Effect.Effect<A, E, Scope.Scope | SqlClient.SqlClient>,
+) => {
+  const fake = new FakeMailServer();
+  fake.addFolder("Trash", "trash");
+  fake.deliver("INBOX", "Invoice 42");
+  fake.deliver("INBOX", "Lunch on Thursday?");
+  const app = buildTestApp({ fake }, AgentMcp.layer);
+  const server = HttpRouter.serve(McpRoute).pipe(
+    Layer.provideMerge(app),
+    Layer.provideMerge(NodeHttpServer.layerTest),
+  );
+  return Effect.gen(function* () {
+    const client = yield* makeClient;
+    yield* client["accounts.addImap"](input);
+    const scope = yield* inboxScope(client);
+    yield* eventually(
+      client["messages.list"]({ scope, limit: 10 }).pipe(
+        Effect.map((result) => (result.messages.length === 2 ? true : undefined)),
+      ),
+    );
+    const url = (yield* client["agentAccess.list"]()).url ?? "";
+    return yield* body({
+      client,
+      fake,
+      url,
+      grant: (name, level) => client["agentAccess.create"]({ name, level }).pipe(Effect.orDie),
+      as: (created) => connect({ url, headers: { Authorization: `Bearer ${created.token}` } }),
+    });
+  }).pipe(Effect.scoped, Effect.provide(server));
+};
+
+const inboxSubjects = (fake: FakeMailServer) =>
+  fake.folders.get("INBOX")?.messages.map((message) => message.header.subject);
+
+describe("access tokens", () => {
+  it.live("creates a token, shows it once and keeps only a hash", () =>
+    withAccess(({ client, url, grant }) =>
+      Effect.gen(function* () {
+        expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+        const created = yield* grant("  Claude Code  ", "read");
+        expect(created.token.startsWith(ACCESS_TOKEN_PREFIX)).toBe(true);
+        expect(created.token.length).toBeGreaterThan(40);
+        const listed = yield* client["agentAccess.list"]();
+        expect(listed.tokens).toEqual([
+          {
+            id: created.info.id,
+            name: "Claude Code",
+            level: "read",
+            createdAt: created.info.createdAt,
+            lastUsedAt: null,
+          },
+        ]);
+        expect(JSON.stringify(listed)).not.toContain(created.token);
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql`SELECT * FROM access_tokens`;
+        expect(rows).toHaveLength(1);
+        expect(JSON.stringify(rows)).not.toContain(created.token);
+      }),
+    ),
+  );
+
+  it.live("refuses an empty or too long name and a token past the limit", () =>
+    withAccess(({ client, grant }) =>
+      Effect.gen(function* () {
+        const empty = yield* client["agentAccess.create"]({ name: "   ", level: "read" }).pipe(
+          Effect.flip,
+        );
+        expect(empty.reason).toBe("invalidName");
+        const long = yield* client["agentAccess.create"]({
+          name: "x".repeat(61),
+          level: "read",
+        }).pipe(Effect.flip);
+        expect(long.reason).toBe("invalidName");
+        for (let index = 0; index < ACCESS_TOKEN_LIMIT; index++) {
+          yield* grant(`Agent ${index}`, "read");
+        }
+        const extra = yield* client["agentAccess.create"]({ name: "One more", level: "read" }).pipe(
+          Effect.flip,
+        );
+        expect(extra.reason).toBe("limit");
+        expect(extra.message).toContain("Revoke one first");
+      }),
+    ),
+  );
+
+  it.live("reports no endpoint when the MCP server is not running", () =>
+    Effect.gen(function* () {
+      const client = yield* makeClient;
+      expect((yield* client["agentAccess.list"]()).url).toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(makeTestApp({ fake: new FakeMailServer() }))),
+  );
+
+  it.live("lets a read token search and read but change nothing", () =>
+    withAccess(({ client, fake, grant, as }) =>
+      Effect.gen(function* () {
+        const mcp = yield* as(yield* grant("Claude Code", "read"));
+        const accounts = yield* call(mcp, "list_accounts");
+        expect(accounts.text).toContain("jane@example.com");
+        const id = yield* messageIdOf(mcp, "Invoice 42");
+        const read = yield* call(mcp, "read_message", { messageId: id });
+        expect(read.data["text"]).toContain("Body of Invoice 42");
+        expect(read.data["unread"]).toBe(true);
+        expect((yield* call(mcp, "list_reply_later")).isError).toBe(false);
+        expect((yield* call(mcp, "list_senders")).isError).toBe(false);
+
+        const refusals = [
+          yield* call(mcp, "move_messages", { messageIds: [id], destination: "archive" }),
+          yield* call(mcp, "mark_messages", { messageIds: [id], read: true }),
+          yield* call(mcp, "add_to_reply_later", { messageId: id }),
+          yield* call(mcp, "set_sender_destination", {
+            address: "sender@example.com",
+            destination: "feed",
+          }),
+          yield* call(mcp, "set_sender_notifications", {
+            address: "sender@example.com",
+            notify: "never",
+          }),
+        ];
+        for (const refusal of refusals) {
+          expect(refusal.isError).toBe(true);
+          expect(refusal.text).toContain("read-only");
+        }
+        expect(inboxSubjects(fake)).toEqual(["Invoice 42", "Lunch on Thursday?"]);
+        expect(fake.seenFlagsSet).toEqual([]);
+        expect(yield* client["replyLater.list"]()).toEqual([]);
+      }),
+    ),
+  );
+
+  it.live("lets a triage token organise mail without an approval", () =>
+    withAccess(({ client, fake, grant, as }) =>
+      Effect.gen(function* () {
+        const mcp = yield* as(yield* grant("Codex", "triage"));
+        const id = yield* messageIdOf(mcp, "Invoice 42");
+        const moved = yield* call(mcp, "move_messages", {
+          messageIds: [id],
+          destination: "archive",
+        });
+        expect(moved.isError).toBe(false);
+        expect(fake.folders.get("Archive")?.messages.map((m) => m.header.subject)).toEqual([
+          "Invoice 42",
+        ]);
+        const lunch = yield* messageIdOf(mcp, "Lunch on Thursday?");
+        const flagged = yield* call(mcp, "mark_messages", { messageIds: [lunch], flagged: true });
+        expect(flagged.isError).toBe(false);
+        const later = yield* call(mcp, "add_to_reply_later", { messageId: lunch });
+        expect(later.isError).toBe(false);
+        expect(yield* client["replyLater.list"]()).toHaveLength(1);
+        const removed = yield* call(mcp, "remove_from_reply_later", { id: later.data["id"] });
+        expect(removed.isError).toBe(false);
+        expect(yield* client["threads.list"]()).toEqual([]);
+      }),
+    ),
+  );
+
+  it.live("never lets an access token delete, send or ask", () =>
+    withAccess(({ fake, grant, as }) =>
+      Effect.gen(function* () {
+        const mcp = yield* as(yield* grant("Codex", "triage"));
+        const id = yield* messageIdOf(mcp, "Invoice 42");
+        const trashRole = yield* call(mcp, "move_messages", {
+          messageIds: [id],
+          destination: "trash",
+        });
+        expect(trashRole.isError).toBe(true);
+        expect(trashRole.text).toContain("cannot delete mail");
+        const folders = (yield* call(mcp, "list_folders")).data["folders"] as ReadonlyArray<{
+          id: string;
+          role: string;
+        }>;
+        const trash = folders.find((folder) => folder.role === "trash");
+        expect(trash).toBeDefined();
+        const trashFolder = yield* call(mcp, "move_messages", {
+          messageIds: [id],
+          folderId: trash?.id,
+        });
+        expect(trashFolder.isError).toBe(true);
+        expect(trashFolder.text).toContain("cannot delete mail");
+        const deleted = yield* call(mcp, "delete_messages", { messageIds: [id] });
+        expect(deleted.isError).toBe(true);
+        expect(deleted.text).toContain("cannot delete mail");
+        expect(inboxSubjects(fake)).toEqual(["Invoice 42", "Lunch on Thursday?"]);
+
+        const sent = yield* call(mcp, "send_email", {
+          to: "Bob <bob@example.com>",
+          subject: "Hello",
+          text: "Hi Bob",
+        });
+        expect(sent.isError).toBe(true);
+        expect(sent.text).toContain("cannot send mail");
+        expect(fake.sent).toHaveLength(0);
+
+        const asked = yield* call(mcp, "ask_user", {
+          questions: [
+            {
+              header: "Archive",
+              question: "Archive it?",
+              options: [
+                { label: "Yes", description: "Archive the invoice" },
+                { label: "No", description: "Leave it in the inbox" },
+              ],
+            },
+          ],
+        });
+        expect(asked.isError).toBe(true);
+        expect(asked.text).toContain("cannot ask questions");
+      }),
+    ),
+  );
+
+  it.live("records the last use and refuses a revoked token", () =>
+    withAccess(({ client, url, grant, as }) =>
+      Effect.gen(function* () {
+        const created = yield* grant("Claude Code", "read");
+        const mcp = yield* as(created);
+        expect((yield* call(mcp, "list_accounts")).isError).toBe(false);
+        const used = (yield* client["agentAccess.list"]()).tokens[0]?.lastUsedAt;
+        expect(used).not.toBeNull();
+        expect((yield* call(mcp, "list_accounts")).isError).toBe(false);
+        expect((yield* client["agentAccess.list"]()).tokens[0]?.lastUsedAt).toBe(used);
+
+        const forged = yield* connect({
+          url,
+          headers: { Authorization: `Bearer ${ACCESS_TOKEN_PREFIX}not-a-token` },
+        });
+        const denied = yield* call(forged, "list_accounts").pipe(Effect.flip);
+        expect(String(denied)).toContain("expired agent token");
+
+        yield* client["agentAccess.revoke"]({ id: created.info.id });
+        expect((yield* client["agentAccess.list"]()).tokens).toEqual([]);
+        const revoked = yield* call(mcp, "list_accounts").pipe(Effect.flip);
+        expect(String(revoked)).toContain("expired agent token");
+      }),
+    ),
+  );
+});

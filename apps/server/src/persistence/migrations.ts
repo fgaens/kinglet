@@ -282,4 +282,17 @@ export const migrations = {
     `;
     yield* sql`CREATE INDEX watched_message_ids_header ON watched_message_ids (message_id_header)`;
   }),
+  "0015_access_tokens": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE access_tokens (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        level TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT
+      )
+    `;
+  }),
 };
