@@ -26,19 +26,19 @@ const make = Effect.gen(function* () {
     adapter.status.pipe(Effect.map((status) => status.installed && status.authenticated)),
   ).pipe(Effect.map(Option.map((adapter) => adapter.kind)));
 
-  const labelsFor = Effect.fn("MailTriage.labelsFor")(function* (ids: ReadonlyArray<MessageId>) {
+  const labelMissing = Effect.fn("MailTriage.labelMissing")(function* (
+    ids: ReadonlyArray<MessageId>,
+  ) {
     const stored = yield* store.triageAmong(ids);
     const missing = ids.filter((id) => !stored.has(id));
     if (missing.length === 0) return stored;
     const provider = yield* firstAvailable;
     if (Option.isNone(provider)) return stored;
     const summaries = (yield* store.getMessages(missing)).map((message) => message.summary);
-    const outcome = yield* semaphore.withPermits(1)(
-      turns.run(provider.value, {
-        text: triagePrompt(summaries),
-        systemPrompt: triageSystemPrompt,
-      }),
-    );
+    const outcome = yield* turns.run(provider.value, {
+      text: triagePrompt(summaries),
+      systemPrompt: triageSystemPrompt,
+    });
     const triagedAt = new Date().toISOString() as IsoDateTime;
     const labels = parseTriage(
       outcome.text,
@@ -49,6 +49,13 @@ const make = Effect.gen(function* () {
     yield* events.publish({ _tag: "TriageChanged" });
     return new Map([...stored, ...labels.map((label) => [label.messageId, label] as const)]);
   });
+
+  const labelsFor = (ids: ReadonlyArray<MessageId>) =>
+    Effect.gen(function* () {
+      const stored = yield* store.triageAmong(ids);
+      if (ids.every((id) => stored.has(id))) return stored;
+      return yield* semaphore.withPermits(1)(labelMissing(ids));
+    });
 
   const runOnce = Effect.fn("MailTriage.run")(function* (provider: AgentProviderKind) {
     const toTriageError = (error: {
@@ -83,6 +90,7 @@ const make = Effect.gen(function* () {
   return {
     list: store.listTriage,
     labelsFor,
+    firstAvailable,
     run: (provider: AgentProviderKind) => semaphore.withPermits(1)(runOnce(provider)),
   };
 });

@@ -113,3 +113,19 @@ export const describePace = (pace: UsagePace, now: Date) => {
     ? base
     : `${base} · runs out in ${formatDuration(pace.runsOutAt.getTime() - now.getTime())}`;
 };
+
+export const AUTOMATION_PAUSE_PERCENT = 90;
+
+export const automationPause = (windows: ReadonlyArray<UsageWindow>, now: Date): string | null => {
+  const full = windows.find((window) => window.usedPercent >= AUTOMATION_PAUSE_PERCENT);
+  if (full !== undefined) {
+    return `${full.label} limit is ${Math.round(full.usedPercent)}% used`;
+  }
+  for (const window of windows) {
+    const pace = usagePace(window, now);
+    if (pace?.status === "ahead") {
+      return `${window.label} usage is ${Math.round(pace.deltaPercent)}% ahead of pace`;
+    }
+  }
+  return null;
+};

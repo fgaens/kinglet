@@ -31,23 +31,36 @@ describe("notification settings", () => {
 
 describe("assistant settings", () => {
   it("has no instructions by default", () => {
-    expect(DEFAULT_SERVER_SETTINGS.assistant).toEqual({ instructions: "", writingStyle: "" });
+    expect(DEFAULT_SERVER_SETTINGS.assistant).toEqual({
+      instructions: "",
+      writingStyle: "",
+      autoTriage: false,
+      autoDraft: false,
+    });
   });
 
   it("patches the instructions and keeps the other settings", () => {
     const next = applySettingsPatch(DEFAULT_SERVER_SETTINGS, {
       assistant: { instructions: "Answer in Dutch." },
     });
-    expect(next.assistant).toEqual({ instructions: "Answer in Dutch.", writingStyle: "" });
+    expect(next.assistant).toMatchObject({ instructions: "Answer in Dutch.", writingStyle: "" });
     expect(next.screener).toEqual(DEFAULT_SERVER_SETTINGS.screener);
     expect(next.notifications).toEqual(DEFAULT_SERVER_SETTINGS.notifications);
-    expect(applySettingsPatch(next, { screener: { enabled: true } }).assistant).toEqual({
+    expect(applySettingsPatch(next, { screener: { enabled: true } }).assistant).toMatchObject({
       instructions: "Answer in Dutch.",
       writingStyle: "",
     });
-    expect(applySettingsPatch(next, { assistant: { writingStyle: "- Short" } }).assistant).toEqual({
+    expect(
+      applySettingsPatch(next, { assistant: { writingStyle: "- Short" } }).assistant,
+    ).toMatchObject({
       instructions: "Answer in Dutch.",
       writingStyle: "- Short",
+    });
+    expect(applySettingsPatch(next, { assistant: { autoTriage: true } }).assistant).toEqual({
+      instructions: "Answer in Dutch.",
+      writingStyle: "",
+      autoTriage: true,
+      autoDraft: false,
     });
   });
 

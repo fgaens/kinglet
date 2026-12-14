@@ -40,6 +40,8 @@ const AssistantWritingStyle = Schema.String.check(Schema.isMaxLength(ASSISTANT_W
 export const AssistantSettings = Schema.Struct({
   instructions: AssistantInstructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   writingStyle: AssistantWritingStyle.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  autoTriage: flag(false),
+  autoDraft: flag(false),
 });
 export type AssistantSettings = typeof AssistantSettings.Type;
 
@@ -76,6 +78,8 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({
       instructions: Schema.optionalKey(AssistantInstructions),
       writingStyle: Schema.optionalKey(AssistantWritingStyle),
+      autoTriage: Schema.optionalKey(Schema.Boolean),
+      autoDraft: Schema.optionalKey(Schema.Boolean),
     }),
   ),
 });

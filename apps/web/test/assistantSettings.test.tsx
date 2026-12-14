@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AssistantInstructionsForm,
+  AutomationForm,
   WritingStyleForm,
   learnedNotice,
   type GenerateResult,
@@ -164,5 +165,84 @@ describe("Writing style field", () => {
     );
     expect(field().value).toBe("- Short");
     expect(saveButton().disabled).toBe(true);
+  });
+});
+
+describe("Automation block", () => {
+  const switchFor = (id: string) =>
+    container.querySelector<HTMLElement>(`[role="switch"][aria-labelledby="${id}-label"]`)!;
+  const off = { autoTriage: false, autoDraft: false };
+
+  it("turns on triage and keeps drafting disabled until then", () => {
+    const onChange = vi.fn();
+    render(
+      <AutomationForm
+        settings={off}
+        state={{ _tag: "ready" }}
+        saving={false}
+        error={null}
+        onChange={onChange}
+      />,
+    );
+    expect(container.textContent).toContain("Kinglet never sends them");
+    expect(container.textContent).toContain("90% used");
+    expect(switchFor("assistant-auto-triage").getAttribute("aria-checked")).toBe("false");
+    expect(switchFor("assistant-auto-draft").getAttribute("aria-disabled")).toBe("true");
+    act(() => switchFor("assistant-auto-triage").click());
+    expect(onChange).toHaveBeenCalledWith({ autoTriage: true });
+  });
+
+  it("lets drafting be switched on once triage is on", () => {
+    const onChange = vi.fn();
+    render(
+      <AutomationForm
+        settings={{ autoTriage: true, autoDraft: false }}
+        state={{ _tag: "ready" }}
+        saving={false}
+        error={null}
+        onChange={onChange}
+      />,
+    );
+    expect(container.querySelector('[role="status"]')).toBeNull();
+    act(() => switchFor("assistant-auto-draft").click());
+    expect(onChange).toHaveBeenCalledWith({ autoDraft: true });
+  });
+
+  it("says why automation is paused or waiting, only while it is on", () => {
+    const paused = { _tag: "paused", reason: "Weekly limit is 92% used" } as const;
+    const form = (settings: typeof off, state: Parameters<typeof AutomationForm>[0]["state"]) => (
+      <AutomationForm
+        settings={settings}
+        state={state}
+        saving={false}
+        error={null}
+        onChange={vi.fn()}
+      />
+    );
+    render(form({ autoTriage: true, autoDraft: false }, paused));
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      "Paused: Weekly limit is 92% used",
+    );
+    render(form({ autoTriage: true, autoDraft: false }, { _tag: "noAgent" }));
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      "Automation waits until an agent is signed in.",
+    );
+    render(form(off, paused));
+    expect(container.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("shows a failed save", () => {
+    render(
+      <AutomationForm
+        settings={off}
+        state={{ _tag: "ready" }}
+        saving={false}
+        error="Could not save settings: disk full"
+        onChange={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Could not save settings: disk full",
+    );
   });
 });
