@@ -3,7 +3,6 @@ import type {
   AppNotification,
   AssistantThread,
   AttentionReason,
-  MailboxId,
   NewMailItem,
   ThreadId,
   ThreadStatus,
@@ -80,7 +79,7 @@ const make = (options: NotifierOptions) =>
     const publish = (notification: AppNotification) =>
       PubSub.publish(pubsub, notification).pipe(Effect.asVoid);
 
-    const watermarks: Map<MailboxId, number> = yield* mailStore.inboxWatermarks;
+    const watermarks = yield* mailStore.inboxWatermarks;
     const snapshot = (thread: AssistantThread, previous?: ThreadSnapshot): ThreadSnapshot => ({
       status: thread.status,
       turns: thread.status._tag === "idle" ? thread.usage.turns : (previous?.turns ?? 0),
@@ -111,19 +110,8 @@ const make = (options: NotifierOptions) =>
     const checkInbox = (accountId: AccountId) =>
       mailLock.withPermits(1)(
         Effect.gen(function* () {
-          const inbox = yield* mailStore.findMailboxByRole(accountId, "inbox");
-          if (Option.isNone(inbox)) return;
-          const id = inbox.value.id;
-          const mark = watermarks.get(id);
-          if (mark === undefined) {
-            const bounds = yield* mailStore.uidBounds(id);
-            watermarks.set(id, bounds.max ?? 0);
-            return;
-          }
-          const arrived = yield* mailStore.inboxMessagesAbove(id, mark);
-          const last = arrived.at(-1);
-          if (last === undefined) return;
-          watermarks.set(id, last.uid);
+          const arrived = yield* mailStore.inboxArrivals(watermarks, accountId);
+          if (arrived.length === 0) return;
           const watched = yield* watch.matchAmong(arrived.map((message) => message.summary.id));
           const unread = arrived.filter((message) => !message.summary.flags.seen);
           if (unread.length === 0) return;

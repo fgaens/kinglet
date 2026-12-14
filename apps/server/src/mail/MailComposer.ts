@@ -100,7 +100,10 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const send = Effect.fn("MailComposer.send")(function* (draft: Draft) {
+  const send = Effect.fn("MailComposer.send")(function* (
+    draft: Draft,
+    options: { readonly recordContacts?: boolean } = {},
+  ) {
     yield* validate(draft);
     const account = yield* store.getAccount(draft.accountId);
     if (Option.isNone(account)) return yield* composeError("notFound", "Account not found");
@@ -125,15 +128,20 @@ const make = Effect.gen(function* () {
         }),
       catch: (cause) => composeError("rejected", `Could not build the message: ${String(cause)}`),
     });
-    yield* sync
+    const receipt = yield* sync
       .withTarget(draft.accountId, ({ adapter, target }) =>
         adapter.send(target, mime.envelope, mime.raw),
       )
       .pipe(Effect.mapError(fromProvider));
-    yield* senders.recordContacted(
-      [...draft.to, ...draft.cc, ...draft.bcc].map((recipient) => recipient.address),
-      new Date().toISOString() as IsoDateTime,
-    );
+    const refused = new Set(receipt.rejected.map((address) => address.toLowerCase()));
+    if (options.recordContacts !== false) {
+      yield* senders.recordContacted(
+        [...draft.to, ...draft.cc, ...draft.bcc]
+          .map((recipient) => recipient.address)
+          .filter((address) => !refused.has(address.toLowerCase())),
+        new Date().toISOString() as IsoDateTime,
+      );
+    }
     if (!findPreset(account.value.preset).storesSentCopy) {
       yield* storeSentCopy(draft.accountId, mime.raw);
     }
@@ -161,7 +169,10 @@ const make = Effect.gen(function* () {
       yield* events.publish({ _tag: "FollowUpsChanged" });
     }
     yield* sync.trigger(draft.accountId);
-    const result: SendResult = { messageIdHeader: mime.messageIdHeader };
+    const result: SendResult = {
+      messageIdHeader: mime.messageIdHeader,
+      rejected: [...receipt.rejected],
+    };
     return result;
   });
 

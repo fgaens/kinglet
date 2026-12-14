@@ -96,4 +96,26 @@ describe("snooze", () => {
       }),
     );
   });
+
+  it.live("rejects a time that is not a date and stores a comparable instant", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Now");
+    fake.deliver("INBOX", "Later");
+    return run(
+      fake,
+      Effect.gen(function* () {
+        const { client, later } = yield* setup;
+        const error = yield* Effect.flip(
+          client["messages.snooze"]({ messageIds: [later.id], until: "tomorrow" as never }),
+        );
+        expect(error.reason).toBe("protocol");
+        yield* client["messages.snooze"]({
+          messageIds: [later.id],
+          until: "2999-01-01T09:00:00+01:00" as never,
+        });
+        const snoozes = yield* client["snooze.list"]();
+        expect(snoozes.map((snooze) => snooze.until)).toEqual(["2999-01-01T08:00:00.000Z"]);
+      }),
+    );
+  });
 });

@@ -78,6 +78,9 @@ describe("Codex app-server adapter", () => {
         sandbox: "read-only",
         developerInstructions: "Be brief",
         config: {
+          "features.shell_tool": false,
+          "features.view_image": false,
+          "features.computer_use": false,
           "mcp_servers.kinglet": {
             url: "http://127.0.0.1:1/mcp",
             http_headers: { Authorization: "Bearer t" },

@@ -5,9 +5,10 @@ import type {
   MessageListScope,
   TriageCategory,
 } from "@kinglet/contracts";
-import { Effect, Stream } from "effect";
+import { Effect } from "effect";
 import { Atom, Reactivity } from "effect/reactivity";
 import { KingletClient } from "../rpc/client.ts";
+import { subscribe } from "../rpc/subscribe.ts";
 
 export const senderViewsKey = "messages:senderViews";
 
@@ -49,9 +50,12 @@ export const selectedMessageIdAtom = Atom.make<MessageId | null>(null).pipe(Atom
 
 export const listLimitAtom = Atom.family((_key: string) => Atom.make(100));
 
+const openedKeys = new Set<string>();
+
 export const messageListAtom = Atom.family((key: string) => {
   const [scopeJson, limit] = key.split("|");
   const scope = JSON.parse(scopeJson ?? "{}") as MessageListScope;
+  for (const opened of scopeKeys(scope)) openedKeys.add(opened);
   return KingletClient.query(
     "messages.list",
     { scope, limit: Number(limit) },
@@ -64,9 +68,19 @@ export const unsubscribeAtom = KingletClient.mutation("messages.unsubscribe");
 export const messageListKey = (scope: MessageListScope, limit: number) =>
   `${JSON.stringify(scope)}|${limit}`;
 
-export const messageDetailAtom = Atom.family((messageId: MessageId) =>
-  KingletClient.query("messages.get", { messageId }, { reactivityKeys: [`message:${messageId}`] }),
-);
+export const messageDetailAtom = Atom.family((messageId: MessageId) => {
+  openedKeys.add(`message:${messageId}`);
+  return KingletClient.query(
+    "messages.get",
+    { messageId },
+    { reactivityKeys: [`message:${messageId}`] },
+  );
+});
+
+export const selectedDetailAtom = Atom.make((get) => {
+  const messageId = get(selectedMessageIdAtom);
+  return messageId === null ? null : get(messageDetailAtom(messageId));
+});
 
 const keysFor = (event: MailEvent): ReadonlyArray<string> => {
   switch (event._tag) {
@@ -112,13 +126,31 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
   }
 };
 
+const sharedKeys = [
+  "accounts",
+  "mailboxes",
+  "messages:allInboxes",
+  "messages:snoozed",
+  "messages:replyLater",
+  "replyLater",
+  senderViewsKey,
+  "snoozes",
+  "muted",
+  "watched",
+  "triage",
+  "screener",
+  "senders",
+  "followUps",
+];
+
 export const mailEventsAtom = KingletClient.runtime
   .atom(
     Effect.gen(function* () {
       const client = yield* KingletClient;
-      yield* client("mail.events", undefined).pipe(
-        Stream.runForEach((event) => Reactivity.invalidate(keysFor(event))),
-        Effect.retry({ times: Number.POSITIVE_INFINITY }),
+      yield* subscribe(
+        client("mail.events", undefined),
+        (event) => Reactivity.invalidate(keysFor(event)),
+        () => [...sharedKeys, ...openedKeys],
       );
     }),
   )
@@ -151,6 +183,7 @@ export interface ComposeState {
   readonly subject: string;
   readonly text: string;
   readonly replyToMessageId: MessageId | null;
+  readonly followUpDays?: number | null;
 }
 
 export const composeAtom = Atom.make<ComposeState | null>(null).pipe(Atom.keepAlive);

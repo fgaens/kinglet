@@ -19,14 +19,41 @@ const decodeEntities = (value: string) =>
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'");
 
+const SNIPPET_LENGTH = 200;
+const SNIPPET_TEXT_BUDGET = 4000;
+const hiddenElements = new Set(["style", "script", "head", "title"]);
+
+const visibleText = (html: string) => {
+  const lower = html.toLowerCase();
+  const parts: Array<string> = [];
+  let collected = 0;
+  let index = 0;
+  while (index < html.length && collected < SNIPPET_TEXT_BUDGET) {
+    const open = html.indexOf("<", index);
+    const text = open === -1 ? html.slice(index) : html.slice(index, open);
+    if (text.trim() !== "") {
+      parts.push(text.slice(0, SNIPPET_TEXT_BUDGET));
+      collected += text.length;
+    }
+    if (open === -1) break;
+    const close = html.indexOf(">", open + 1);
+    if (close === -1) break;
+    index = close + 1;
+    const name = /^<([a-z]+)/.exec(lower.slice(open, open + 8))?.[1];
+    if (name === undefined || !hiddenElements.has(name)) continue;
+    const end = lower.indexOf(`</${name}`, index);
+    if (end === -1) break;
+    const endClose = html.indexOf(">", end);
+    if (endClose === -1) break;
+    index = endClose + 1;
+  }
+  return parts.join(" ");
+};
+
 export const makeSnippet = (text: string | null, html: string | null) => {
   const source =
-    html !== null
-      ? decodeEntities(
-          html.replace(/<(style|script|head|title)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " "),
-        )
-      : (text ?? "");
-  return source.replace(/\s+/g, " ").trim().slice(0, 200);
+    html !== null ? decodeEntities(visibleText(html)) : (text ?? "").slice(0, SNIPPET_TEXT_BUDGET);
+  return source.replace(/\s+/g, " ").trim().slice(0, SNIPPET_LENGTH);
 };
 
 export const parseMessage = async (source: Uint8Array): Promise<ParsedMessage> => {

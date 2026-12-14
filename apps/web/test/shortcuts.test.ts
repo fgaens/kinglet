@@ -77,4 +77,21 @@ describe("shortcutFor", () => {
     expect(shortcutFor(press("e", button), a)).toBeNull();
     expect(shortcutFor(press("c", document.body, { metaKey: true }), a)).toBeNull();
   });
+
+  it("ignores keys pressed inside an open menu", () => {
+    const a = actions();
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    const item = document.createElement("div");
+    menu.append(item);
+    document.body.append(menu);
+    expect(shortcutFor(press("e", item), a)).toBeNull();
+  });
+
+  it("repeats navigation but nothing else while a key is held", () => {
+    const a = actions();
+    expect(shortcutFor(press("e", document.body, { repeat: true }), a)).toBeNull();
+    expect(shortcutFor(press("#", document.body, { repeat: true }), a)).toBeNull();
+    expect(shortcutFor(press("j", document.body, { repeat: true }), a)).toBe(a.next);
+  });
 });

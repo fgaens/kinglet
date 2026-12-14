@@ -1,5 +1,5 @@
 import { ImageOff } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { emailDocument, sanitizeEmailHtml } from "../../lib/sanitizeEmail.ts";
 import { Button } from "../ui/Button.tsx";
 
@@ -41,16 +41,36 @@ export function HtmlBody(props: { readonly html: string }) {
     [sanitized.html, allowRemote],
   );
 
-  const measure = () => {
-    const body = frame.current?.contentDocument?.body;
-    if (body)
-      setHeight(
-        Math.max(
-          body.scrollHeight,
-          frame.current?.contentDocument?.documentElement.scrollHeight ?? 0,
-        ) + 8,
-      );
-  };
+  const [loaded, setLoaded] = useState(0);
+
+  useEffect(() => {
+    const inner = frame.current?.contentDocument;
+    if (loaded === 0 || !inner?.body) return;
+    const measure = () =>
+      setHeight(Math.max(inner.body.scrollHeight, inner.documentElement.scrollHeight) + 8);
+    const forward = (event: KeyboardEvent) => {
+      const copy = new KeyboardEvent("keydown", {
+        key: event.key,
+        code: event.code,
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        repeat: event.repeat,
+        bubbles: true,
+        cancelable: true,
+      });
+      if (!window.dispatchEvent(copy)) event.preventDefault();
+    };
+    measure();
+    inner.addEventListener("keydown", forward);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(inner.body);
+    return () => {
+      inner.removeEventListener("keydown", forward);
+      observer?.disconnect();
+    };
+  }, [loaded]);
 
   return (
     <div className="flex flex-col gap-3">
@@ -69,7 +89,7 @@ export function HtmlBody(props: { readonly html: string }) {
           title="Message body"
           sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
           srcDoc={document}
-          onLoad={measure}
+          onLoad={() => setLoaded((count) => count + 1)}
           style={{ height }}
           className="w-full border-0"
         />

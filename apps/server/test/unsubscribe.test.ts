@@ -52,6 +52,17 @@ describe("parseUnsubscribe", () => {
     });
   });
 
+  it("keeps equals signs and question marks inside mailto values", () => {
+    expect(
+      parseUnsubscribe("<mailto:leave@news.example.com?subject=stop?&body=token=abc==>", null),
+    ).toEqual({
+      method: "mail",
+      address: "leave@news.example.com",
+      subject: "stop?",
+      body: "token=abc==",
+    });
+  });
+
   it("ignores http links, credentials in links and broken entries", () => {
     expect(parseUnsubscribe(null, "List-Unsubscribe=One-Click")).toBeNull();
     expect(parseUnsubscribe("<http://news.example.com/u/42>", null)).toBeNull();
@@ -227,6 +238,8 @@ describe("unsubscribing", () => {
         expect(fake.sent[0]?.envelope.to).toEqual(["leave@news.example.org"]);
         expect(fake.sent[0]?.raw).toMatch(/^Subject: stop$/m);
         expect(fake.sent[0]?.raw).toContain("unsubscribe");
+        const known = yield* client["senders.list"]({ query: "leave@news.example.org", limit: 10 });
+        expect(known.senders.filter((sender) => sender.decision === "allowed")).toEqual([]);
       }),
     );
   });

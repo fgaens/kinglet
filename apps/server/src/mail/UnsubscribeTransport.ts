@@ -55,6 +55,7 @@ const guardedLookup: NodeNet.LookupFunction = (hostname, options, callback) => {
 };
 
 const TIMEOUT_MS = 15_000;
+const DEADLINE_MS = 30_000;
 const BODY = "List-Unsubscribe=One-Click";
 
 const refused = (message: string) => new UnsubscribeError({ reason: "refused", message });
@@ -88,8 +89,9 @@ const post = (input: string) =>
         },
       },
       (response) => {
-        response.resume();
         const status = response.statusCode ?? 0;
+        clearTimeout(deadline);
+        response.destroy();
         resume(
           status >= 200 && status < 300
             ? Effect.void
@@ -97,7 +99,9 @@ const post = (input: string) =>
         );
       },
     );
+    const deadline = setTimeout(() => request.destroy(new Error("timeout")), DEADLINE_MS);
     request.on("timeout", () => request.destroy(new Error("timeout")));
+    request.on("close", () => clearTimeout(deadline));
     request.on("error", (error) =>
       resume(
         Effect.fail(
@@ -112,7 +116,10 @@ const post = (input: string) =>
       ),
     );
     request.end(BODY);
-    return Effect.sync(() => request.destroy());
+    return Effect.sync(() => {
+      clearTimeout(deadline);
+      request.destroy();
+    });
   });
 
 export class UnsubscribeTransport extends Context.Service<

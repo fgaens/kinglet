@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { displayName, formatListDate } from "../../lib/format.ts";
+import { visibleMessages } from "../../lib/visibleMessages.ts";
 import {
   accountsAtom,
   listLimitAtom,
@@ -256,12 +257,7 @@ export function MessageList(props: {
   );
   const triage = new Map(triageList.map((entry) => [entry.messageId as string, entry]));
   const activeFilter = inboxView ? filter : null;
-  const visible =
-    list === null
-      ? []
-      : activeFilter === null
-        ? list.messages
-        : list.messages.filter((message) => triage.get(message.id)?.category === activeFilter);
+  const visible = list === null ? [] : visibleMessages(list.messages, scope, filter, triageList);
 
   const more = async () => {
     if (list === null) return;

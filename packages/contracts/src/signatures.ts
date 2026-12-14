@@ -14,9 +14,9 @@ export const signedText = (body: string, signature: string, quoted = "") =>
 
 export const withSignature = (text: string, signature: string) => {
   const trimmed = signature.trim();
-  return trimmed === "" || text.includes(trimmed)
-    ? text
-    : `${text.trimEnd()}${signatureBlock(trimmed)}`;
+  const signed =
+    text.includes(`${SIGNATURE_DELIMITER}\n${trimmed}`) || text.trimEnd().endsWith(trimmed);
+  return trimmed === "" || signed ? text : `${text.trimEnd()}${signatureBlock(trimmed)}`;
 };
 
 export const swapSignature = (text: string, previous: string, next: string) => {

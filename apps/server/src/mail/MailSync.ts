@@ -38,12 +38,43 @@ import { parseMessage } from "./parseMessage.ts";
 export const INITIAL_WINDOW = 500;
 export const OLDER_PAGE = 100;
 export const BODY_PREFETCH = 50;
+export const BODY_BATCH_COUNT = 10;
+export const BODY_BATCH_BYTES = 20 * 1024 * 1024;
 export const POLL_INTERVAL = "5 minutes";
 
 export const toMailError = (error: MailProviderError) =>
   new MailError({ reason: error.reason, message: error.message });
 
 const now = () => new Date().toISOString() as IsoDateTime;
+
+interface BodyRequest {
+  readonly id: MessageId;
+  readonly uid: number;
+  readonly size?: number;
+}
+
+export const bodyBatches = (
+  messages: ReadonlyArray<BodyRequest>,
+): ReadonlyArray<ReadonlyArray<BodyRequest>> => {
+  const batches: Array<Array<BodyRequest>> = [];
+  let current: Array<BodyRequest> = [];
+  let bytes = 0;
+  for (const message of messages) {
+    const size = message.size ?? 0;
+    if (
+      current.length > 0 &&
+      (current.length >= BODY_BATCH_COUNT || bytes + size > BODY_BATCH_BYTES)
+    ) {
+      batches.push(current);
+      current = [];
+      bytes = 0;
+    }
+    current.push(message);
+    bytes += size;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+};
 
 const make = Effect.gen(function* () {
   const store = yield* MailStore;
@@ -128,11 +159,17 @@ const make = Effect.gen(function* () {
     use: (connection: MailConnection) => Effect.Effect<A, MailProviderError>,
   ) =>
     Effect.scoped(RcMap.get(connections, accountId).pipe(Effect.flatMap(use))).pipe(
-      Effect.tapError((error) =>
-        error.reason === "unreachable" || error.reason === "protocol"
+      Effect.tapError((error) => {
+        if (error.folderChanged === true) {
+          return Effect.sync(() => {
+            const queue = triggers.get(accountId);
+            if (queue !== undefined) Queue.offerUnsafe(queue, undefined);
+          });
+        }
+        return error.reason === "unreachable" || error.reason === "protocol"
           ? RcMap.invalidate(connections, accountId)
-          : Effect.void,
-      ),
+          : Effect.void;
+      }),
     );
 
   const syncMailbox = Effect.fn("MailSync.syncMailbox")(function* (
@@ -175,24 +212,46 @@ const make = Effect.gen(function* () {
   const fetchBodies = Effect.fn("MailSync.fetchBodies")(function* (
     connection: MailConnection,
     mailbox: StoredMailbox,
-    messages: ReadonlyArray<{ readonly id: MessageId; readonly uid: number }>,
+    messages: ReadonlyArray<BodyRequest>,
+    options: { readonly uidValidity?: string | null; readonly skipUnreadable?: boolean } = {},
   ) {
-    if (messages.length === 0) return 0;
-    const sources = yield* connection.fetchSource(
-      mailbox.path,
-      messages.map((message) => message.uid),
-    );
     let saved = 0;
-    for (const message of messages) {
-      const source = sources.get(message.uid);
-      if (source === undefined) continue;
-      const parsed = yield* Effect.tryPromise({
-        try: () => parseMessage(source),
-        catch: (cause) =>
-          new MailProviderError({ reason: "protocol", message: "Could not parse message", cause }),
-      });
-      yield* store.saveBody(message.id, parsed.body, parsed.snippet);
-      saved++;
+    for (const batch of bodyBatches(messages)) {
+      const sources = yield* connection.fetchSource(
+        mailbox.path,
+        batch.map((message) => message.uid),
+        options.uidValidity,
+      );
+      for (const message of batch) {
+        const source = sources.get(message.uid);
+        if (source === undefined) continue;
+        const parsed = yield* Effect.tryPromise({
+          try: () => parseMessage(source),
+          catch: (cause) =>
+            new MailProviderError({ reason: "notFound", message: "Could not read message", cause }),
+        }).pipe(
+          Effect.catchDefect((cause) =>
+            Effect.fail(
+              new MailProviderError({
+                reason: "notFound",
+                message: "Could not read message",
+                cause,
+              }),
+            ),
+          ),
+          Effect.map(Option.some),
+          Effect.catch((error) =>
+            options.skipUnreadable === true
+              ? Effect.logWarning(`Skipped unreadable message ${message.id}`, error.cause).pipe(
+                  Effect.as(Option.none()),
+                )
+              : Effect.fail(error),
+          ),
+        );
+        if (Option.isNone(parsed)) continue;
+        yield* store.saveBody(message.id, parsed.value.body, parsed.value.snippet);
+        saved++;
+      }
     }
     return saved;
   });
@@ -207,7 +266,15 @@ const make = Effect.gen(function* () {
         yield* events.publish({ _tag: "MailboxesChanged", accountId });
         const changedIds: Array<MailboxId> = [];
         for (const mailbox of mailboxes.filter((entry) => entry.synced)) {
-          const result = yield* syncMailbox(connection, mailbox);
+          const result = yield* syncMailbox(connection, mailbox).pipe(
+            Effect.catchIf(
+              (error) => error.reason === "protocol" && mailbox.role !== "inbox",
+              (error) =>
+                Effect.logWarning(`Could not sync folder ${mailbox.path}`, error.message).pipe(
+                  Effect.as({ changed: false, countsChanged: false }),
+                ),
+            ),
+          );
           if (result.changed) changedIds.push(mailbox.id);
           if (result.countsChanged) yield* events.publish({ _tag: "MailboxesChanged", accountId });
         }
@@ -219,7 +286,12 @@ const make = Effect.gen(function* () {
           const saved = yield* fetchBodies(
             connection,
             inbox,
-            missing.map((message) => ({ id: message.summary.id, uid: message.uid })),
+            missing.map((message) => ({
+              id: message.summary.id,
+              uid: message.uid,
+              size: message.summary.size,
+            })),
+            { skipUnreadable: true },
           );
           if (saved > 0)
             yield* events.publish({ _tag: "MessagesChanged", accountId, mailboxIds: [inbox.id] });
@@ -232,6 +304,7 @@ const make = Effect.gen(function* () {
 
   const watchInbox = (accountId: AccountId, queue: Queue.Queue<void>) => {
     let rejected: Redacted.Redacted<string> | undefined;
+    let passwordRefused = false;
     return Stream.unwrap(
       Effect.suspend(() => loadTarget(accountId, rejected)).pipe(
         Effect.map(({ adapter, target }) =>
@@ -239,6 +312,7 @@ const make = Effect.gen(function* () {
             Stream.tapError((error) =>
               Effect.sync(() => {
                 rejected = Option.getOrUndefined(rejectedToken(target, error));
+                passwordRefused = error.reason === "auth" && target.credentials._tag === "password";
               }),
             ),
           ),
@@ -249,7 +323,8 @@ const make = Effect.gen(function* () {
       Stream.runForEach(() => Queue.offer(queue, undefined)),
       Effect.retry({
         schedule: Schedule.spaced("30 seconds"),
-        while: (error) => error.signInRequired !== true,
+        while: (error) =>
+          error.signInRequired !== true && error.reason !== "notFound" && !passwordRefused,
       }),
       Effect.ignore,
     );
@@ -257,7 +332,7 @@ const make = Effect.gen(function* () {
 
   const worker = (accountId: AccountId, queue: Queue.Queue<void>) =>
     Effect.gen(function* () {
-      yield* Effect.forkScoped(watchInbox(accountId, queue));
+      let watcher = yield* Effect.forkScoped(watchInbox(accountId, queue));
       let failures = 0;
       while (true) {
         const result = yield* syncPass(accountId).pipe(
@@ -294,6 +369,9 @@ const make = Effect.gen(function* () {
           wait = Effect.sleep(`${Math.min(300, 5 * 2 ** Math.min(failures, 6))} seconds`);
         } else {
           failures = 0;
+          if (watcher.pollUnsafe() !== undefined) {
+            watcher = yield* Effect.forkScoped(watchInbox(accountId, queue));
+          }
         }
         yield* Effect.raceFirst(wait, Queue.take(queue));
       }
@@ -344,7 +422,7 @@ const make = Effect.gen(function* () {
       const bounds = yield* store.uidBounds(mailbox.id);
       if (bounds.min === null) return;
       const headers = yield* withConnection(mailbox.accountId, (connection) =>
-        connection.fetchOlder(mailbox.path, bounds.min ?? 1, OLDER_PAGE),
+        connection.fetchOlder(mailbox.path, bounds.min ?? 1, OLDER_PAGE, mailbox.uidValidity),
       ).pipe(Effect.mapError(toMailError));
       yield* store.upsertHeaders(mailbox.accountId, mailbox.id, headers);
       if (headers.length > 0) {
@@ -377,7 +455,9 @@ const make = Effect.gen(function* () {
     let body = yield* store.getBody(messageId);
     if (Option.isNone(body)) {
       yield* withConnection(mailbox.accountId, (connection) =>
-        fetchBodies(connection, mailbox, [{ id: messageId, uid: message.uid }]),
+        fetchBodies(connection, mailbox, [{ id: messageId, uid: message.uid }], {
+          uidValidity: mailbox.uidValidity,
+        }),
       ).pipe(Effect.mapError(toMailError));
       body = yield* store.getBody(messageId);
     }
@@ -385,7 +465,7 @@ const make = Effect.gen(function* () {
       return yield* new MailError({ reason: "notFound", message: "Message body is gone" });
     if (!message.summary.flags.seen && options.markSeen !== false) {
       yield* withConnection(mailbox.accountId, (connection) =>
-        connection.setFlags(mailbox.path, [message.uid], { add: ["seen"] }),
+        connection.setFlags(mailbox.path, [message.uid], { add: ["seen"] }, mailbox.uidValidity),
       ).pipe(
         Effect.andThen(
           Effect.gen(function* () {

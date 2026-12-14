@@ -65,7 +65,7 @@ const make = Effect.gen(function* () {
       const { mailbox } = group;
       yield* sync
         .withConnection(mailbox.accountId, (connection) =>
-          connection.setFlags(mailbox.path, uidsOf(group), { add, remove }),
+          connection.setFlags(mailbox.path, uidsOf(group), { add, remove }, mailbox.uidValidity),
         )
         .pipe(Effect.mapError(toMailError));
       let unreadDelta = 0;
@@ -124,7 +124,12 @@ const make = Effect.gen(function* () {
       if (destination.id === group.mailbox.id) return;
       yield* sync
         .withConnection(group.mailbox.accountId, (connection) =>
-          connection.move(group.mailbox.path, uidsOf(group), destination.path),
+          connection.move(
+            group.mailbox.path,
+            uidsOf(group),
+            destination.path,
+            group.mailbox.uidValidity,
+          ),
         )
         .pipe(Effect.mapError(toMailError));
       yield* removeLocally(group, destination);
@@ -145,7 +150,7 @@ const make = Effect.gen(function* () {
       if (group.mailbox.role === "trash") {
         yield* sync
           .withConnection(group.mailbox.accountId, (connection) =>
-            connection.expunge(group.mailbox.path, uidsOf(group)),
+            connection.expunge(group.mailbox.path, uidsOf(group), group.mailbox.uidValidity),
           )
           .pipe(Effect.mapError(toMailError));
         yield* removeLocally(group, null);

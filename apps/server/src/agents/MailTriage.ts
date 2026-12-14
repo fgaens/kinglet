@@ -9,6 +9,7 @@ import {
 import { Context, Effect, Layer, Option, Semaphore } from "effect";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailStore } from "../mail/MailStore.ts";
+import { MailSync } from "../mail/MailSync.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 import { AgentProviders } from "./AgentProviders.ts";
 import { OneShotTurns } from "./OneShotTurns.ts";
@@ -16,6 +17,7 @@ import { TRIAGE_BATCH, parseTriage, triagePrompt, triageSystemPrompt } from "./t
 
 const make = Effect.gen(function* () {
   const store = yield* MailStore;
+  const sync = yield* MailSync;
   const events = yield* MailEvents;
   const turns = yield* OneShotTurns;
   const settings = yield* ServerSettingsStore;
@@ -26,6 +28,30 @@ const make = Effect.gen(function* () {
     adapter.status.pipe(Effect.map((status) => status.installed && status.authenticated)),
   ).pipe(Effect.map(Option.map((adapter) => adapter.kind)));
 
+  const summariesWithText = Effect.fn("MailTriage.summariesWithText")(function* (
+    ids: ReadonlyArray<MessageId>,
+  ) {
+    const order = new Map(ids.map((id, index) => [id, index] as const));
+    const load = store
+      .getMessages(ids)
+      .pipe(
+        Effect.map((messages) =>
+          messages
+            .map((message) => message.summary)
+            .toSorted((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)),
+        ),
+      );
+    const stored = yield* load;
+    const blank = stored.filter((summary) => summary.snippet === "");
+    if (blank.length === 0) return stored;
+    yield* Effect.forEach(
+      blank,
+      (summary) => sync.getDetail(summary.id, { markSeen: false }).pipe(Effect.ignore),
+      { discard: true },
+    );
+    return yield* load;
+  });
+
   const labelMissing = Effect.fn("MailTriage.labelMissing")(function* (
     ids: ReadonlyArray<MessageId>,
   ) {
@@ -34,7 +60,7 @@ const make = Effect.gen(function* () {
     if (missing.length === 0) return stored;
     const provider = yield* firstAvailable;
     if (Option.isNone(provider)) return stored;
-    const summaries = (yield* store.getMessages(missing)).map((message) => message.summary);
+    const summaries = yield* summariesWithText(missing);
     const outcome = yield* turns.run(provider.value, {
       text: triagePrompt(summaries),
       systemPrompt: triageSystemPrompt,
@@ -66,7 +92,7 @@ const make = Effect.gen(function* () {
     const options = { hideScreened: (yield* settings.get).screener.enabled };
     const batch = yield* store.untriagedInbox(TRIAGE_BATCH, options);
     if (batch.length === 0) return { triaged: 0, remaining: 0 } satisfies TriageRunResult;
-    const summaries = batch.map((message) => message.summary);
+    const summaries = yield* summariesWithText(batch.map((message) => message.summary.id));
     const outcome = yield* turns
       .run(provider, { text: triagePrompt(summaries), systemPrompt: triageSystemPrompt })
       .pipe(Effect.mapError(toTriageError));

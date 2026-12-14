@@ -42,4 +42,13 @@ describe("sanitizeEmailHtml", () => {
     expect(contentSecurityPolicy(false)).toContain("img-src data:;");
     expect(contentSecurityPolicy(true)).toContain("img-src data: https:");
   });
+
+  it("counts a stylesheet imported without url() as blocked remote content", () => {
+    const html = '<style>@import "https://fonts.example/x.css"; p{color:red}</style><p>Hi</p>';
+    const blocked = sanitizeEmailHtml(html, false);
+    expect(blocked.blockedRemote).toBe(1);
+    expect(blocked.html).not.toContain("fonts.example");
+    expect(blocked.html).toContain("color:red");
+    expect(sanitizeEmailHtml(html, true).html).toContain("fonts.example");
+  });
 });

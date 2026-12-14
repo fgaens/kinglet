@@ -153,6 +153,66 @@ describe("mail accounts", () => {
     );
   });
 
+  it.live("refuses to act on a message whose folder was rebuilt on the server", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Old");
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        yield* client["accounts.addImap"](input);
+        const scope = yield* inboxScope(client);
+        const stale = yield* eventually(
+          client["messages.list"]({ scope, limit: 10 }).pipe(Effect.map((r) => r.messages[0])),
+        );
+        fake.folders.set("INBOX", {
+          path: "INBOX",
+          role: "inbox",
+          uidValidity: "2",
+          nextUid: 1,
+          messages: [],
+        });
+        fake.deliver("INBOX", "Unrelated");
+        const error = yield* client["messages.move"]({
+          messageIds: [stale.id],
+          target: { _tag: "role", role: "archive" },
+        }).pipe(Effect.flip);
+        expect(error.message).toContain("changed on the mail server");
+        expect(fake.folders.get("INBOX")?.messages.map((m) => m.header.subject)).toEqual([
+          "Unrelated",
+        ]);
+        const list = yield* eventually(
+          subjects(client, scope).pipe(
+            Effect.map((s) => (s.includes("Unrelated") ? s : undefined)),
+          ),
+        );
+        expect(list).toEqual(["Unrelated"]);
+      }),
+    );
+  });
+
+  it.live("archives to All Mail when the account has no archive folder", () => {
+    const fake = new FakeMailServer();
+    fake.folders.delete("Archive");
+    fake.addFolder("[Gmail]/All Mail", "all");
+    fake.deliver("INBOX", "File me");
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        yield* client["accounts.addImap"](input);
+        const scope = yield* inboxScope(client);
+        const message = yield* eventually(
+          client["messages.list"]({ scope, limit: 10 }).pipe(Effect.map((r) => r.messages[0])),
+        );
+        yield* client["messages.move"]({
+          messageIds: [message.id],
+          target: { _tag: "role", role: "archive" },
+        });
+        expect(fake.folders.get("INBOX")?.messages).toEqual([]);
+        expect(fake.folders.get("[Gmail]/All Mail")?.messages.map((m) => m.header.subject)).toEqual(
+          ["File me"],
+        );
+      }),
+    );
+  });
+
   it.live("opening a message fetches the body and marks it read", () => {
     const fake = new FakeMailServer();
     const uid = fake.deliver("INBOX", "Hello");

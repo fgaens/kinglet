@@ -29,11 +29,18 @@ most once each.
 
 ### Requirement: Local-only listener
 The server SHALL listen on `127.0.0.1` by default on port `$KINGLET_PORT` (default `4870`), and SHALL
-reject WebSocket upgrades whose `Origin` is neither absent nor same-host.
+reject WebSocket upgrades whose `Origin` is neither absent nor same-host. Every request SHALL name
+the server by a loopback name (`localhost`, `127.0.0.1`, `[::1]`) or by the address it was
+configured to listen on in its `Host` header; any other host SHALL be answered with 403, so a
+foreign domain that resolves to the loopback address cannot reach the server.
 
 #### Scenario: Foreign origin
 - **WHEN** a page served from `https://evil.example` opens `ws://127.0.0.1:4870/ws`
 - **THEN** the upgrade is refused
+
+#### Scenario: Foreign host name
+- **WHEN** a request arrives with `Host: evil.example:4870`
+- **THEN** it is answered with 403, whatever its path or `Origin`
 
 ### Requirement: Web app and RPC endpoint
 The server SHALL serve the built web client at `/` (falling back to `index.html` for client

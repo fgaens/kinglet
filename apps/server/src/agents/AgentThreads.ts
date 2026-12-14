@@ -16,6 +16,7 @@ import {
   Context,
   Deferred,
   Effect,
+  Exit,
   Fiber,
   FiberMap,
   Layer,
@@ -195,15 +196,40 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const release = (threadId: ThreadId, notice: string) =>
+    Effect.gen(function* () {
+      const current = yield* store.getThread(threadId);
+      if (Option.isNone(current) || !busy(current.value)) return;
+      yield* store.putItem(threadId, {
+        _tag: "Notice",
+        id: newItemId(),
+        level: "info",
+        text: notice,
+        createdAt: now(),
+      });
+      yield* store.setStatus(threadId, { _tag: "idle" });
+      yield* changed(threadId);
+      yield* events.publish({ _tag: "ThreadsChanged" });
+    });
+
   const runTurns = (stored: StoredThread, prompt: string): Effect.Effect<void> =>
     Effect.gen(function* () {
+      const threadId = stored.thread.id;
       const next = yield* runTurn(stored, prompt);
       if (Option.isNone(next)) return;
-      const fresh = yield* store.getThread(stored.thread.id);
-      if (Option.isNone(fresh)) return;
-      const items = yield* store.listItems(stored.thread.id);
-      const nextPrompt = yield* promptFor(fresh.value, next.value.text, items.slice(0, -1));
-      yield* runTurns(fresh.value, nextPrompt);
+      const following = yield* Effect.gen(function* () {
+        const fresh = yield* store.getThread(threadId);
+        if (Option.isNone(fresh)) return Option.none();
+        const items = yield* store.listItems(threadId);
+        const nextPrompt = yield* promptFor(fresh.value, next.value.text, items.slice(0, -1));
+        return Option.some({ stored: fresh.value, prompt: nextPrompt });
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? release(threadId, "Stopped") : Effect.void,
+        ),
+      );
+      if (Option.isNone(following)) return;
+      yield* runTurns(following.value.stored, following.value.prompt);
     });
 
   const runTurn = (stored: StoredThread, prompt: string) =>
@@ -442,11 +468,11 @@ const make = Effect.gen(function* () {
       const threadId = stored.thread.id;
       const finishing = yield* FiberMap.get(running, threadId);
       if (Option.isSome(finishing)) yield* Fiber.await(finishing.value);
+      const prompt = yield* promptFor(stored, text, previous);
       if (options.record) yield* recordUserMessage(threadId, text);
       yield* store.setStatus(threadId, { _tag: "running" });
       yield* changed(threadId);
       yield* events.publish({ _tag: "ThreadsChanged" });
-      const prompt = yield* promptFor(stored, text, previous);
       yield* FiberMap.run(running, threadId)(runTurns(stored, prompt));
     });
 
@@ -532,7 +558,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const retry = Effect.fn("AgentThreads.retry")(function* (
+  const retryLocked = Effect.fn("AgentThreads.retry")(function* (
     threadId: ThreadId,
     provider: AgentProviderKind,
   ) {
@@ -559,13 +585,20 @@ const make = Effect.gen(function* () {
         text: `Continued with ${label}`,
         createdAt: now(),
       });
+    } else if (stored.thread.status._tag === "error" && stored.providerSessionId !== null) {
+      yield* store.clearProviderSession(threadId);
+      current = { ...stored, providerSessionId: null };
     }
     yield* startTurn(current, message.text, items.slice(0, last), { record: false });
   });
 
+  const retry = (threadId: ThreadId, provider: AgentProviderKind) =>
+    turnLock.withPermits(1)(retryLocked(threadId, provider));
+
   const interrupt = Effect.fn("AgentThreads.interrupt")(function* (threadId: ThreadId) {
     yield* requireThread(threadId);
     yield* FiberMap.remove(running, threadId);
+    yield* release(threadId, "Stopped");
   });
 
   const respond = Effect.fn("AgentThreads.respond")(function* (

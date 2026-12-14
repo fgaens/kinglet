@@ -49,13 +49,29 @@ const answer = (method: string, decision: ApprovalDecision) =>
     ? { action: decision === "approve" ? "accept" : "decline" }
     : { decision: decision === "approve" ? "accept" : "decline" };
 
+export const CODEX_DISABLED_FEATURES = [
+  "shell_tool",
+  "view_image",
+  "computer_use",
+  "browser_use",
+  "browser_use_external",
+  "in_app_browser",
+  "image_generation",
+  "apps",
+] as const;
+
+const builtInToolsOff = Object.fromEntries(
+  CODEX_DISABLED_FEATURES.map((feature) => [`features.${feature}`, false] as const),
+);
+
 export const codexThreadParams = (input: TurnInput) => ({
   cwd: input.cwd,
   approvalPolicy: input.mode === "full-access" ? "never" : "untrusted",
   sandbox: "read-only",
   developerInstructions: input.systemPrompt,
-  config:
-    input.mcp === null
+  config: {
+    ...builtInToolsOff,
+    ...(input.mcp === null
       ? {}
       : {
           [`mcp_servers.${input.mcp.name}`]: {
@@ -63,7 +79,8 @@ export const codexThreadParams = (input: TurnInput) => ({
             http_headers: { ...input.mcp.headers },
             default_tools_approval_mode: "approve",
           },
-        },
+        }),
+  },
 });
 
 const fail = (message: string, cause?: unknown) =>

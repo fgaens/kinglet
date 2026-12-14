@@ -33,12 +33,15 @@ import {
   mutedAtom,
   noticeAtom,
   scopeKey,
+  selectedDetailAtom,
   selectedMessageIdAtom,
   selectedScopeAtom,
   setFlagsAtom,
   snoozeAtom,
   snoozeMenuOpenAtom,
   snoozesAtom,
+  triageAtom,
+  triageFilterAtom,
   unmuteAtom,
   unsnoozeAtom,
   unwatchAtom,
@@ -54,6 +57,7 @@ import {
   setNotifyAtom,
 } from "../state/senders.ts";
 import { useSpeech } from "../lib/speech.ts";
+import { visibleMessages } from "../lib/visibleMessages.ts";
 import { useReplyLater } from "./useReplyLater.ts";
 
 const failureText = (cause: Cause.Cause<{ readonly message: string }>) => {
@@ -93,10 +97,18 @@ export function useMessageActions() {
   const setNotify = useAtomSet(setNotifyAtom, { mode: "promiseExit" });
   const customNotify = AsyncResult.getOrElse(useAtomValue(customNotifyAtom), () => null);
   const replyLater = useReplyLater();
+  const triageList = AsyncResult.getOrElse(useAtomValue(triageAtom), () => []);
+  const triageFilter = useAtomValue(triageFilterAtom);
+  const selectedDetail = useAtomValue(selectedDetailAtom);
 
-  const messages = list?.messages ?? [];
+  const messages = visibleMessages(list?.messages ?? [], scope, triageFilter, triageList);
   const index = messages.findIndex((message) => message.id === selectedId);
-  const current: MessageSummary | null = messages[index] ?? null;
+  const opened =
+    selectedDetail !== null && AsyncResult.isSuccess(selectedDetail)
+      ? selectedDetail.value.summary
+      : null;
+  const current: MessageSummary | null =
+    messages[index] ?? (opened?.id === selectedId ? opened : null);
 
   const notify = (text: string) => setNotice({ id: Date.now(), text });
 

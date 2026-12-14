@@ -2,6 +2,8 @@ import DOMPurify from "dompurify";
 
 const remoteUrl = /^(https?:)?\/\//i;
 const remoteCssUrl = /url\(\s*['"]?\s*(https?:)?\/\//i;
+const remoteCssImport = /@import\s*['"]\s*(https?:)?\/\//i;
+const remoteCss = (css: string) => remoteCssUrl.test(css) || remoteCssImport.test(css);
 
 export interface SanitizedEmail {
   readonly html: string;
@@ -39,7 +41,7 @@ export const sanitizeEmailHtml = (html: string, allowRemote: boolean): Sanitized
       !allowRemote &&
       data.tagName === "style" &&
       node.textContent !== null &&
-      remoteCssUrl.test(node.textContent)
+      remoteCss(node.textContent)
     ) {
       node.textContent = node.textContent
         .replace(/@import[^;]+;/gi, "")

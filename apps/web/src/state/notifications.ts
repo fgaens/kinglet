@@ -1,7 +1,8 @@
 import type { AppNotification } from "@kinglet/contracts";
-import { Effect, Stream } from "effect";
+import { Effect } from "effect";
 import { Atom } from "effect/reactivity";
 import { KingletClient } from "../rpc/client.ts";
+import { subscribe } from "../rpc/subscribe.ts";
 
 export const STORAGE_KEY = "kinglet.notifications";
 
@@ -43,13 +44,13 @@ export const notificationEventsAtom = KingletClient.runtime
   .atom(
     Effect.gen(function* () {
       const client = yield* KingletClient;
-      yield* client("notifications.events", undefined).pipe(
-        Stream.runForEach((notification) =>
+      yield* subscribe(
+        client("notifications.events", undefined),
+        (notification) =>
           Effect.sync(() => {
             for (const listener of listeners) listener(notification);
           }),
-        ),
-        Effect.retry({ times: Number.POSITIVE_INFINITY }),
+        () => [],
       );
     }),
   )

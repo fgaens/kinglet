@@ -20,6 +20,7 @@ import {
   type ComposeState,
 } from "../../state/mail.ts";
 import { Button } from "../ui/Button.tsx";
+import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { Field, Input, Select } from "../ui/Field.tsx";
 import { DictationPreview, MicButton } from "../ui/MicButton.tsx";
@@ -50,11 +51,20 @@ export const switchAccount = (
   };
 };
 
+export const sameCompose = (a: ComposeState, b: ComposeState) =>
+  a.accountId === b.accountId &&
+  a.to === b.to &&
+  a.cc === b.cc &&
+  a.bcc === b.bcc &&
+  a.subject === b.subject &&
+  a.text === b.text;
+
 export function ComposeForm(props: {
   readonly initial: ComposeState;
   readonly onClose: () => void;
   readonly onSent?: () => void;
   readonly onChange?: (draft: ComposeState) => void;
+  readonly onBusyChange?: (busy: boolean) => void;
   readonly showDiscard?: boolean;
   readonly replyTo?: MessageId;
 }) {
@@ -65,8 +75,27 @@ export function ComposeForm(props: {
   const [showCopies, setShowCopies] = useState(props.initial.cc !== "" || props.initial.bcc !== "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [followUpDays, setFollowUpDays] = useState<number | null>(null);
+  const followUpDays = draft.followUpDays ?? null;
   const [previewing, setPreviewing] = useState(false);
+  const sending = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const finish = useRef(props.onSent ?? props.onClose);
+  const reportBusy = useRef(props.onBusyChange);
+  useEffect(() => {
+    finish.current = props.onSent ?? props.onClose;
+    reportBusy.current = props.onBusyChange;
+  });
+  const markBusy = (value: boolean) => {
+    sending.current = value;
+    reportBusy.current?.(value);
+    if (mounted.current) setBusy(value);
+  };
   const replying = props.initial.replyToMessageId !== null;
 
   const update = (patch: Partial<ComposeState>) => setDraft((value) => ({ ...value, ...patch }));
@@ -76,6 +105,7 @@ export function ComposeForm(props: {
   const dictation = useDictation(body, draft.text, (text) => update({ text }));
 
   const submit = async () => {
+    if (sending.current) return;
     dictation.stop();
     const to = parseAddressList(draft.to);
     const cc = parseAddressList(draft.cc);
@@ -89,7 +119,7 @@ export function ComposeForm(props: {
       setError("Add at least one recipient");
       return;
     }
-    setBusy(true);
+    markBusy(true);
     setError(null);
     const exit = await send({
       payload: {
@@ -105,18 +135,26 @@ export function ComposeForm(props: {
         },
       },
     });
-    setBusy(false);
+    markBusy(false);
     if (Exit.isFailure(exit)) {
       const failure = Cause.findErrorOption(exit.cause);
-      setError(
+      const message =
         failure._tag === "Some"
           ? (failure.value as ComposeError).message
-          : "Sending failed. Check your connection and try again.",
-      );
+          : "Sending failed. Check your connection and try again.";
+      if (mounted.current) setError(message);
+      else setNotice({ id: Date.now(), text: `Message not sent: ${message}` });
       return;
     }
-    setNotice({ id: Date.now(), text: "Message sent" });
-    (props.onSent ?? props.onClose)();
+    const refused = exit.value.rejected;
+    setNotice({
+      id: Date.now(),
+      text:
+        refused.length === 0
+          ? "Message sent"
+          : `Message sent, but the mail server refused ${refused.join(", ")}`,
+    });
+    if (mounted.current) finish.current();
   };
 
   return (
@@ -236,7 +274,9 @@ export function ComposeForm(props: {
             aria-label="Remind me if no reply"
             value={followUpDays ?? ""}
             onChange={(event) =>
-              setFollowUpDays(event.target.value === "" ? null : Number(event.target.value))
+              update({
+                followUpDays: event.target.value === "" ? null : Number(event.target.value),
+              })
             }
           >
             <option value="">Off</option>
@@ -252,7 +292,11 @@ export function ComposeForm(props: {
             <MicButton listening={dictation.listening} onToggle={dictation.toggle} />
           )
         ) : null}
-        {props.showDiscard === false ? null : <Button onClick={props.onClose}>Discard</Button>}
+        {props.showDiscard === false ? null : (
+          <Button disabled={busy} onClick={props.onClose}>
+            Discard
+          </Button>
+        )}
         <Button variant="primary" disabled={busy} onClick={() => void submit()}>
           <Send className="size-4" />
           {busy ? "Sending…" : "Send"}
@@ -264,12 +308,27 @@ export function ComposeForm(props: {
 
 export function ComposeDialog() {
   const [compose, setCompose] = useAtom(composeAtom);
-  const close = () => setCompose(null);
+  const [confirming, setConfirming] = useState(false);
+  const latest = useRef<ComposeState | null>(null);
+  const busy = useRef(false);
+  const close = () => {
+    latest.current = null;
+    setConfirming(false);
+    setCompose(null);
+  };
+  const dismiss = () => {
+    if (busy.current) return;
+    if (compose !== null && latest.current !== null && !sameCompose(compose, latest.current)) {
+      setConfirming(true);
+      return;
+    }
+    close();
+  };
   return (
     <Dialog
       open={compose !== null}
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open) dismiss();
       }}
       title={
         compose === null
@@ -282,7 +341,31 @@ export function ComposeDialog() {
       }
       width="max-w-2xl"
     >
-      {compose === null ? null : <ComposeForm initial={compose} onClose={close} />}
+      {compose === null ? null : (
+        <>
+          <ComposeForm
+            initial={compose}
+            onClose={close}
+            onChange={(draft) => {
+              latest.current = draft;
+            }}
+            onBusyChange={(value) => {
+              busy.current = value;
+            }}
+          />
+          <ConfirmDialog
+            open={confirming}
+            onOpenChange={setConfirming}
+            title="Discard this message?"
+            description="What you wrote is not saved anywhere."
+            confirmLabel="Discard message"
+            onConfirm={() => {
+              close();
+              return Promise.resolve(null);
+            }}
+          />
+        </>
+      )}
     </Dialog>
   );
 }

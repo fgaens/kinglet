@@ -67,6 +67,11 @@ describe("automationPause", () => {
     expect(automationPause([window(65, 300, 150)], now)).toBe("Session usage is 15% ahead of pace");
   });
 
+  it("does not pause on a window that has already reset", () => {
+    expect(automationPause([window(95, 300, -5)], now)).toBeNull();
+    expect(automationPause([window(95, 300, 5)], now)).toBe("Session limit is 95% used");
+  });
+
   it("does not pause on pace, under pace or without usage", () => {
     expect(automationPause([window(60, 300, 150)], now)).toBeNull();
     expect(automationPause([window(10, 300, 150)], now)).toBeNull();

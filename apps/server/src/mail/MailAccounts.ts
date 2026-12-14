@@ -171,9 +171,9 @@ const make = Effect.gen(function* () {
   const remove = Effect.fn("MailAccounts.remove")(function* (accountId: AccountId) {
     yield* requireAccount(accountId);
     yield* sync.stop(accountId);
-    yield* store.deleteAccount(accountId);
     yield* secrets.remove(accountId);
     yield* tokens.forget(accountId);
+    yield* store.deleteAccount(accountId);
     yield* events.publish({ _tag: "AccountsChanged" });
     yield* events.publish({ _tag: "MailboxesChanged", accountId });
     yield* events.publish({ _tag: "MessagesChanged", accountId, mailboxIds: [] });

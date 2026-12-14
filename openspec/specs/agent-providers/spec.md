@@ -43,7 +43,8 @@ without asking.
 ### Requirement: Sandboxed workspace
 Agent sessions SHALL run with the working directory set to a dedicated empty folder under the Kinglet
 home. Claude sessions SHALL have no built-in tools and SHALL NOT load the user's Claude settings;
-Codex sessions SHALL run in Codex's read-only sandbox.
+Codex sessions SHALL run in Codex's read-only sandbox with Codex's own shell, image, browser,
+computer-use and app tools switched off, so only Kinglet's mail tools remain.
 
 #### Scenario: Shell tool not offered
 - **WHEN** a Claude session starts
@@ -52,6 +53,10 @@ Codex sessions SHALL run in Codex's read-only sandbox.
 #### Scenario: Codex cannot write
 - **WHEN** a Codex turn starts
 - **THEN** the thread uses the `read-only` sandbox and the turn the `readOnly` sandbox policy
+
+#### Scenario: Codex has no shell
+- **WHEN** a Codex thread starts
+- **THEN** its configuration turns the shell tool and the other built-in tool features off
 
 ### Requirement: Interrupt
 The user SHALL be able to interrupt a running turn; the provider turn is cancelled and the thread

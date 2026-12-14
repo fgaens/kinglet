@@ -40,6 +40,14 @@ describe("parseTriage", () => {
     expect(label?.reason.length).toBe(120);
     expect(parseTriage("I cannot help with that [sic].", ids)).toEqual([]);
   });
+
+  it("finds the labels between other bracketed text", () => {
+    const text = `See [1] for the rules.\n[{"id":"a","category":"read","reason":"Weekly [digest]"}]\nThanks [bot]`;
+    expect(parseTriage(text, ids)).toEqual([
+      { messageId: "a", category: "read", reason: "Weekly [digest]" },
+    ]);
+    expect(parseTriage(`${"[".repeat(5000)}${"]".repeat(5000)} [x`, ids)).toEqual([]);
+  });
 });
 
 const labelAll =

@@ -2,7 +2,9 @@ import type { MailboxRole, MessageFlags } from "@kinglet/contracts";
 import { Effect, PubSub, Redacted, Stream } from "effect";
 import {
   MailProviderError,
+  folderChangedError,
   type ConnectTarget,
+  type ExpectedUidValidity,
   type MailConnection,
   type MailProviderAdapter,
   type RemoteHeader,
@@ -66,6 +68,7 @@ export class FakeMailServer {
   readonly sent: Array<SentMessage> = [];
   readonly createdFolders: Array<string> = [];
   smtpError: MailProviderError | null = null;
+  readonly refusedRecipients = new Set<string>();
   beforeSourceReturned: Effect.Effect<void> = Effect.void;
   private readonly signals = Effect.runSync(PubSub.unbounded<void>({ replay: 1 }));
 
@@ -135,7 +138,10 @@ export class FakeMailServer {
     Effect.runSync(PubSub.publish(this.signals, undefined));
   }
 
-  private folder(path: string): Effect.Effect<FakeFolder, MailProviderError> {
+  private folder(
+    path: string,
+    uidValidity?: ExpectedUidValidity,
+  ): Effect.Effect<FakeFolder, MailProviderError> {
     if (this.unreachable) {
       return Effect.fail(
         new MailProviderError({
@@ -145,9 +151,15 @@ export class FakeMailServer {
       );
     }
     const folder = this.folders.get(path);
-    return folder === undefined
-      ? Effect.fail(new MailProviderError({ reason: "notFound", message: `No folder ${path}` }))
-      : Effect.succeed(folder);
+    if (folder === undefined) {
+      return Effect.fail(
+        new MailProviderError({ reason: "notFound", message: `No folder ${path}` }),
+      );
+    }
+    if (uidValidity !== undefined && uidValidity !== null && uidValidity !== folder.uidValidity) {
+      return Effect.fail(folderChangedError());
+    }
+    return Effect.succeed(folder);
   }
 
   private folderList() {
@@ -188,8 +200,8 @@ export class FakeMailServer {
         this.folder(path).pipe(
           Effect.map((folder) => headers(folder.messages.filter((m) => m.uid >= fromUid))),
         ),
-      fetchOlder: (path, beforeUid, count) =>
-        this.folder(path).pipe(
+      fetchOlder: (path, beforeUid, count, uidValidity) =>
+        this.folder(path, uidValidity).pipe(
           Effect.map((folder) =>
             headers(folder.messages.filter((m) => m.uid < beforeUid).slice(-count)),
           ),
@@ -202,10 +214,10 @@ export class FakeMailServer {
               .map((m) => ({ uid: m.uid, flags: m.header.flags })),
           ),
         ),
-      fetchSource: (path, uids) =>
+      fetchSource: (path, uids, uidValidity) =>
         (this.failSource
           ? Effect.fail(new MailProviderError({ reason: "notFound", message: "Could not fetch" }))
-          : this.folder(path)
+          : this.folder(path, uidValidity)
         ).pipe(
           Effect.map(
             (folder) =>
@@ -217,8 +229,8 @@ export class FakeMailServer {
           ),
           Effect.tap(() => this.beforeSourceReturned),
         ),
-      setFlags: (path, uids, change) =>
-        this.folder(path).pipe(
+      setFlags: (path, uids, change, uidValidity) =>
+        this.folder(path, uidValidity).pipe(
           Effect.map((folder) => {
             for (const message of folder.messages.filter((m) => uids.includes(m.uid))) {
               const flags = { ...message.header.flags };
@@ -229,16 +241,16 @@ export class FakeMailServer {
             }
           }),
         ),
-      move: (path, uids, destination) =>
-        Effect.all([this.folder(path), this.folder(destination)]).pipe(
+      move: (path, uids, destination, uidValidity) =>
+        Effect.all([this.folder(path, uidValidity), this.folder(destination)]).pipe(
           Effect.map(([source, target]) => {
             const moving = source.messages.filter((m) => uids.includes(m.uid));
             source.messages = source.messages.filter((m) => !uids.includes(m.uid));
             for (const message of moving) this.place(target, message);
           }),
         ),
-      expunge: (path, uids) =>
-        this.folder(path).pipe(
+      expunge: (path, uids, uidValidity) =>
+        this.folder(path, uidValidity).pipe(
           Effect.map((folder) => {
             folder.messages = folder.messages.filter((m) => !uids.includes(m.uid));
           }),
@@ -321,7 +333,9 @@ export class FakeMailServer {
         const rejected = this.rejectCredentials(target);
         if (rejected !== null) return Effect.fail(rejected);
         this.sent.push({ envelope, raw: new TextDecoder().decode(raw) });
-        return Effect.void;
+        return Effect.succeed({
+          rejected: envelope.to.filter((address) => this.refusedRecipients.has(address)),
+        });
       }),
   };
 }

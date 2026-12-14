@@ -35,15 +35,18 @@ const make = Effect.gen(function* () {
       yield* transport.post(target.url);
     } else {
       yield* composer
-        .send({
-          accountId: message.value.summary.accountId,
-          to: [{ name: "", address: target.address }],
-          cc: [],
-          bcc: [],
-          subject: target.subject,
-          text: target.body,
-          replyToMessageId: null,
-        })
+        .send(
+          {
+            accountId: message.value.summary.accountId,
+            to: [{ name: "", address: target.address }],
+            cc: [],
+            bcc: [],
+            subject: target.subject,
+            text: target.body,
+            replyToMessageId: null,
+          },
+          { recordContacts: false },
+        )
         .pipe(
           Effect.mapError(
             (error) =>
