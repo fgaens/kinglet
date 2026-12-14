@@ -29,9 +29,19 @@ export const NotificationSettings = Schema.Struct({
 });
 export type NotificationSettings = typeof NotificationSettings.Type;
 
+export const ASSISTANT_INSTRUCTIONS_MAX = 4000;
+
+const AssistantInstructions = Schema.String.check(Schema.isMaxLength(ASSISTANT_INSTRUCTIONS_MAX));
+
+export const AssistantSettings = Schema.Struct({
+  instructions: AssistantInstructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+});
+export type AssistantSettings = typeof AssistantSettings.Type;
+
 export const ServerSettings = Schema.Struct({
   screener: ScreenerSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   notifications: NotificationSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  assistant: AssistantSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -57,6 +67,11 @@ export const ServerSettingsPatch = Schema.Struct({
       ),
     }),
   ),
+  assistant: Schema.optionalKey(
+    Schema.Struct({
+      instructions: Schema.optionalKey(AssistantInstructions),
+    }),
+  ),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -70,6 +85,7 @@ export const applySettingsPatch = (
     newMail: patch.notifications?.newMail ?? settings.notifications.newMail,
     assistant: { ...settings.notifications.assistant, ...patch.notifications?.assistant },
   },
+  assistant: { ...settings.assistant, ...patch.assistant },
 });
 
 export class SettingsError extends Schema.TaggedError<SettingsError>()("SettingsError", {
