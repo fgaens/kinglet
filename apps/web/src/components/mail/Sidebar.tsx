@@ -41,6 +41,7 @@ import { destinationSummaryAtom } from "../../state/senders.ts";
 import { settingsAtom } from "../../state/settings.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { AddAccountDialog } from "./AddAccountDialog.tsx";
+import { ProviderIcon } from "./ProviderIcon.tsx";
 
 const roleIcons: Record<MailboxRole, LucideIcon> = {
   inbox: Inbox,
@@ -135,7 +136,8 @@ function AccountSection(props: {
   const status = props.account.syncStatus;
   return (
     <section className="mt-4">
-      <div className="group flex items-center gap-1 px-2 pb-1">
+      <div className="group flex items-center gap-1.5 px-2 pb-1">
+        <ProviderIcon preset={props.account.preset} size="sm" />
         <h2 className="min-w-0 flex-1 truncate text-xs font-semibold tracking-wide text-muted uppercase">
           {props.account.email}
         </h2>
