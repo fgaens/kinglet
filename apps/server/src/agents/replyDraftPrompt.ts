@@ -36,6 +36,7 @@ export const replyDraftPrompt = (input: {
   readonly user: Address;
   readonly target: MessageDetail;
   readonly earlier: ReadonlyArray<DraftContextMessage>;
+  readonly signature?: string;
 }) =>
   [
     `Draft a reply from ${person(input.user)} to the last email of this conversation.`,
@@ -51,6 +52,15 @@ export const replyDraftPrompt = (input: {
     clip(bodyAsText(input.target), BODY_LIMIT),
     "</email>",
     "</conversation>",
+    ...((input.signature ?? "").trim() === ""
+      ? []
+      : [
+          "",
+          "Kinglet adds this signature below your text. End with the sign-off at most; do not write a signature or repeat any of it:",
+          "<signature>",
+          (input.signature ?? "").trim(),
+          "</signature>",
+        ]),
   ].join("\n");
 
 export const cleanDraft = (text: string) => {

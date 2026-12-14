@@ -3,6 +3,7 @@ import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   formatAddressInput,
   replyDraft,
+  signedText,
   snoozeOptions,
   type Account,
   type IsoDateTime,
@@ -67,7 +68,7 @@ const failureText = (cause: Cause.Cause<{ readonly message: string }>) => {
 
 export const composeFor = (
   detail: MessageDetail,
-  account: Pick<Account, "id" | "email">,
+  account: Pick<Account, "id" | "email" | "signature">,
   mode: Exclude<ReplyMode, "forward">,
   draftText: string | null,
 ): ComposeState => {
@@ -78,7 +79,7 @@ export const composeFor = (
     cc: formatAddressInput(prepared.cc),
     bcc: "",
     subject: prepared.subject,
-    text: draftText === null ? prepared.text : `${draftText}${prepared.text}`,
+    text: signedText(draftText ?? "", account.signature, prepared.text),
     replyToMessageId: detail.summary.id,
   };
 };

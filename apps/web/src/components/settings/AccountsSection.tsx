@@ -1,5 +1,6 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
+  ACCOUNT_SIGNATURE_MAX,
   oauthProviderLabels,
   type Account,
   type AccountId,
@@ -7,7 +8,7 @@ import {
 } from "@kinglet/contracts";
 import { Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Plus, RefreshCw, Signature, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { failureMessage } from "../../hooks/useOAuthSignIn.ts";
 import {
@@ -29,12 +30,14 @@ import {
   scopeKey,
   selectedMessageIdAtom,
   selectedScopeAtom,
+  setSignatureAtom,
   syncNowAtom,
 } from "../../state/mail.ts";
 import { AddAccountDialog } from "../mail/AddAccountDialog.tsx";
 import { GoogleClientForm, GuideLink } from "../mail/OAuthSignIn.tsx";
 import { Button } from "../ui/Button.tsx";
 import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
+import { Dialog } from "../ui/Dialog.tsx";
 
 function SectionHeading(props: {
   readonly title: string;
@@ -56,8 +59,10 @@ export function AccountRow(props: {
   readonly account: Account;
   readonly onSyncNow: () => void;
   readonly onRemove: () => void;
+  readonly onSignature?: (() => void) | undefined;
 }) {
   const { account } = props;
+  const signed = account.signature.trim() !== "";
   const status = syncStatusView(account.syncStatus);
   const initial = (account.displayName.trim() || account.email).charAt(0).toUpperCase();
   return (
@@ -72,7 +77,8 @@ export function AccountRow(props: {
         <div className="truncate text-sm font-medium">{account.displayName || account.email}</div>
         <div className="truncate text-sm text-muted">{account.email}</div>
         <div className="mt-0.5 text-xs text-muted">
-          {providerLabel(account)} · {authLabel(account)}
+          {providerLabel(account)} · {authLabel(account)} ·{" "}
+          {signed ? "Signature set" : "No signature"}
         </div>
         <div
           className={`mt-0.5 text-xs ${status.tone === "error" ? "text-danger" : "text-muted"}`}
@@ -82,6 +88,15 @@ export function AccountRow(props: {
         </div>
       </div>
       <div className="flex shrink-0 gap-2">
+        {props.onSignature === undefined ? null : (
+          <Button
+            aria-label={`${signed ? "Edit" : "Add"} signature of ${account.email}`}
+            onClick={props.onSignature}
+          >
+            <Signature className="size-4" />
+            {signed ? "Signature" : "Add signature"}
+          </Button>
+        )}
         <Button
           aria-label={`Sync ${account.email} now`}
           disabled={account.syncStatus._tag === "syncing"}
@@ -105,7 +120,9 @@ export function AccountsList(props: {
   readonly accounts: ReadonlyArray<Account> | null;
   readonly onSyncNow: (account: Account) => void;
   readonly onRemove: (account: Account) => void;
+  readonly onSignature?: ((account: Account) => void) | undefined;
 }) {
+  const { onSignature } = props;
   if (props.accounts === null) return <p className="text-sm text-muted">Loading…</p>;
   if (props.accounts.length === 0) {
     return (
@@ -122,9 +139,94 @@ export function AccountsList(props: {
           account={account}
           onSyncNow={() => props.onSyncNow(account)}
           onRemove={() => props.onRemove(account)}
+          onSignature={onSignature === undefined ? undefined : () => onSignature(account)}
         />
       ))}
     </ul>
+  );
+}
+
+export function SignatureDialog(props: {
+  readonly account: Pick<Account, "email" | "signature"> | null;
+  readonly onClose: () => void;
+  readonly onSave: (signature: string) => Promise<string | null>;
+}) {
+  return (
+    <Dialog
+      open={props.account !== null}
+      onOpenChange={(open) => {
+        if (!open) props.onClose();
+      }}
+      title={props.account === null ? "Signature" : `Signature of ${props.account.email}`}
+      description="Added to mail you write from this account: at the end of a new message and above the quoted text of a reply. Markdown works, like in the message itself."
+      width="max-w-xl"
+    >
+      {props.account === null ? null : (
+        <SignatureForm
+          key={props.account.email}
+          saved={props.account.signature}
+          onClose={props.onClose}
+          onSave={props.onSave}
+        />
+      )}
+    </Dialog>
+  );
+}
+
+function SignatureForm(props: {
+  readonly saved: string;
+  readonly onClose: () => void;
+  readonly onSave: (signature: string) => Promise<string | null>;
+}) {
+  const [text, setText] = useState(props.saved);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    const failure = await props.onSave(text);
+    setBusy(false);
+    if (failure === null) props.onClose();
+    else setError(failure);
+  };
+
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy) void save();
+      }}
+    >
+      <textarea
+        aria-label="Signature"
+        className="min-h-32 rounded-md border border-border bg-surface px-2.5 py-2 text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
+        rows={5}
+        maxLength={ACCOUNT_SIGNATURE_MAX}
+        value={text}
+        placeholder={"Jane Doe\nExample BV · +32 2 555 01 23"}
+        disabled={busy}
+        autoFocus
+        onChange={(event) => setText(event.target.value)}
+      />
+      {error === null ? null : (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
+      <div className="flex items-center gap-2">
+        <span className="mr-auto text-xs text-muted">
+          {text.length} / {ACCOUNT_SIGNATURE_MAX}
+        </span>
+        <Button variant="ghost" disabled={busy} onClick={props.onClose}>
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" disabled={busy || text.trim() === props.saved}>
+          {busy ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -273,6 +375,9 @@ export function AccountsSection() {
   const removeAccount = useRemoveAccount();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Account | null>(null);
+  const [signing, setSigning] = useState<AccountId | null>(null);
+  const setSignature = useAtomSet(setSignatureAtom, { mode: "promiseExit" });
+  const signingAccount = accounts?.find((account) => account.id === signing) ?? null;
 
   return (
     <div className="flex flex-col gap-8">
@@ -291,6 +396,7 @@ export function AccountsSection() {
           accounts={accounts}
           onSyncNow={(account) => syncNow({ payload: { accountId: account.id } })}
           onRemove={setRemoving}
+          onSignature={(account) => setSigning(account.id)}
         />
       </section>
       <section>
@@ -301,6 +407,18 @@ export function AccountsSection() {
         <SignInClients providers={providers} />
       </section>
       <AddAccountDialog open={adding} onOpenChange={setAdding} />
+      <SignatureDialog
+        account={signingAccount}
+        onClose={() => setSigning(null)}
+        onSave={async (signature) => {
+          if (signing === null) return null;
+          const exit = await setSignature({
+            payload: { accountId: signing, signature },
+            reactivityKeys: ["accounts"],
+          });
+          return Exit.isSuccess(exit) ? null : failureMessage(exit, "Could not save the signature");
+        }}
+      />
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(open) => {

@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_SIGNATURE_MAX,
   AccountError,
   oauthProviderLabels,
   providerPresets,
@@ -183,6 +184,22 @@ const make = Effect.gen(function* () {
     yield* sync.trigger(accountId);
   });
 
+  const setSignature = Effect.fn("MailAccounts.setSignature")(function* (
+    accountId: AccountId,
+    signature: string,
+  ) {
+    yield* requireAccount(accountId);
+    const trimmed = signature.trim();
+    if (trimmed.length > ACCOUNT_SIGNATURE_MAX) {
+      return yield* new AccountError({
+        reason: "invalid",
+        message: `A signature can be at most ${ACCOUNT_SIGNATURE_MAX} characters`,
+      });
+    }
+    yield* store.setSignature(accountId, trimmed);
+    yield* events.publish({ _tag: "AccountsChanged" });
+  });
+
   return {
     addImap,
     addOAuth,
@@ -190,6 +207,7 @@ const make = Effect.gen(function* () {
     requireAccount,
     remove,
     syncNow,
+    setSignature,
     list: store.listAccounts,
   };
 });

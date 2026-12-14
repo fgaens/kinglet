@@ -404,6 +404,44 @@ describe("mail MCP tools", () => {
     ),
   );
 
+  it.live("signs mail the assistant sends and shows it in the approval", () =>
+    withMcp(({ client, fake, start }) =>
+      Effect.gen(function* () {
+        const [account] = yield* client["accounts.list"]();
+        yield* client["accounts.setSignature"]({
+          accountId: account!.id,
+          signature: "Jane Doe\nExample BV",
+        });
+        const { threadId, endpoint } = yield* start("approval-required");
+        const mcp = yield* connect(endpoint);
+        const sending = yield* Effect.forkChild(
+          call(mcp, "send_email", { to: "bob@example.com", subject: "Hello", text: "Hi Bob" }),
+        );
+        const approval = yield* pendingApproval(client, threadId);
+        expect(approval._tag === "Approval" && approval.detail).toContain(
+          "Hi Bob\n\n-- \nJane Doe\nExample BV",
+        );
+        yield* client["threads.respond"]({
+          threadId,
+          approvalId: approval.id,
+          decision: "approve",
+        });
+        expect((yield* Fiber.join(sending)).isError).toBe(false);
+        expect(fake.sent[0]?.raw).toContain("Hi Bob");
+        expect(fake.sent[0]?.raw).toMatch(/^-- \r?\nJane Doe\r?\nExample BV/m);
+
+        const full = yield* start("full-access");
+        const signed = yield* call(yield* connect(full.endpoint), "send_email", {
+          to: "bob@example.com",
+          subject: "Again",
+          text: "Hi Bob\n\nJane Doe\nExample BV",
+        });
+        expect(signed.isError).toBe(false);
+        expect(fake.sent[1]?.raw).not.toMatch(/^-- /m);
+      }),
+    ),
+  );
+
   it.live("sends mail without asking in full-access threads", () =>
     withMcp(({ client, fake, start }) =>
       Effect.gen(function* () {

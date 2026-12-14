@@ -11,7 +11,11 @@ import type {
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AccountsList, SignInClientRow } from "../src/components/settings/AccountsSection.tsx";
+import {
+  AccountsList,
+  SignatureDialog,
+  SignInClientRow,
+} from "../src/components/settings/AccountsSection.tsx";
 import { ConfirmDialog } from "../src/components/ui/ConfirmDialog.tsx";
 import {
   authLabel,
@@ -32,6 +36,7 @@ const account = (overrides: Partial<Account>): Account => ({
   preset: "icloud",
   email: "jane@example.com",
   displayName: "Jane Doe",
+  signature: "",
   config: { imap: endpoint, smtp: endpoint, username: "jane@example.com" },
   auth: { _tag: "password" },
   syncStatus: { _tag: "idle", lastSyncedAt: null },
@@ -196,6 +201,25 @@ describe("AccountsList", () => {
     expect(onRemove).toHaveBeenCalledWith(icloud);
   });
 
+  it("says whether a signature is set and opens the editor for that account", () => {
+    const onSignature = vi.fn();
+    const signed = account({ id: "acc-3" as AccountId, email: "j@example.org", signature: "Jane" });
+    render(
+      <AccountsList
+        accounts={[icloud, signed]}
+        onSyncNow={vi.fn()}
+        onRemove={vi.fn()}
+        onSignature={onSignature}
+      />,
+    );
+    const rows = [...container.querySelectorAll("li")];
+    expect(rows[0]?.textContent).toContain("No signature");
+    expect(rows[1]?.textContent).toContain("Signature set");
+    expect(button("Add signature of jane@example.com")?.textContent).toBe("Add signature");
+    act(() => button("Edit signature of j@example.org")?.click());
+    expect(onSignature).toHaveBeenCalledWith(signed);
+  });
+
   it("disables sync while syncing", () => {
     render(
       <AccountsList
@@ -320,5 +344,67 @@ describe("SignInClientRow", () => {
     expect(container.textContent).toContain("Microsoft");
     expect(container.textContent).toContain("Built into Kinglet.");
     expect(container.querySelectorAll("button")).toHaveLength(0);
+  });
+});
+
+describe("SignatureDialog", () => {
+  const editor = () =>
+    document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Signature"]')!;
+  const type = (text: string) =>
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(editor(), text);
+      editor().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+  it("edits the signature, counts characters and closes after saving", async () => {
+    const onSave = vi.fn(async () => null);
+    const onClose = vi.fn();
+    render(
+      <SignatureDialog
+        account={{ email: "jane@example.com", signature: "Jane Doe" }}
+        onClose={onClose}
+        onSave={onSave}
+      />,
+    );
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain("Signature of jane@example.com");
+    expect(editor().value).toBe("Jane Doe");
+    expect(dialog?.textContent).toContain("8 / 2000");
+    expect(button("Save")?.disabled).toBe(true);
+    type("Jane Doe\nExample BV");
+    expect(dialog?.textContent).toContain("19 / 2000");
+    await act(async () => {
+      button("Save")?.click();
+      await Promise.resolve();
+    });
+    expect(onSave).toHaveBeenCalledWith("Jane Doe\nExample BV");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("keeps the text and shows the error when saving fails", async () => {
+    const onClose = vi.fn();
+    render(
+      <SignatureDialog
+        account={{ email: "jane@example.com", signature: "" }}
+        onClose={onClose}
+        onSave={async () => "Could not save the signature"}
+      />,
+    );
+    type("Jane Doe");
+    await act(async () => {
+      button("Save")?.click();
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      "Could not save the signature",
+    );
+    expect(editor().value).toBe("Jane Doe");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("renders nothing without an account", () => {
+    render(<SignatureDialog account={null} onClose={vi.fn()} onSave={vi.fn()} />);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 });

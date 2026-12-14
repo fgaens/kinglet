@@ -148,7 +148,7 @@ const detail: MessageDetail = {
 };
 
 describe("composeFor", () => {
-  const account = { id: "a1" as AccountId, email: "jane@example.com" };
+  const account = { id: "a1" as AccountId, email: "jane@example.com", signature: "" };
 
   it("starts with the AI draft above the quote and switches recipients per mode", () => {
     const reply = composeFor(detail, account, "reply", "Noon works.");
@@ -163,6 +163,18 @@ describe("composeFor", () => {
     const all = composeFor(detail, account, "replyAll", null);
     expect(all.cc).toBe("carol@example.com");
     expect(all.text.startsWith("\n\nOn ")).toBe(true);
+  });
+
+  it("puts the signature below the draft and above the quote", () => {
+    const signed = { ...account, signature: "Jane Doe" };
+    expect(
+      composeFor(detail, signed, "reply", "Noon works.").text.startsWith(
+        "Noon works.\n\n-- \nJane Doe\n\nOn ",
+      ),
+    ).toBe(true);
+    expect(
+      composeFor(detail, signed, "reply", null).text.startsWith("\n\n-- \nJane Doe\n\nOn "),
+    ).toBe(true);
   });
 
   it("keeps typed text when a newer message arrives and refreshes an untouched reply", () => {

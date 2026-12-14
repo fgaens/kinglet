@@ -10,6 +10,7 @@ import {
   SenderDestination,
   SenderNotify,
   SENDER_NOTIFY_LABELS,
+  withSignature,
   ReplyLaterId,
   normalizeSender,
   type Account,
@@ -180,7 +181,7 @@ const DeleteMessages = Tool.make("delete_messages", {
 
 const SendEmail = Tool.make("send_email", {
   description:
-    "Send an email. The text is Markdown: it is sent as written for plain-text readers and rendered to HTML. Recipients are comma separated, e.g. `Jane Doe <jane@example.com>, bob@example.com`. Pass replyToMessageId to answer a message in its thread. Asks the user first.",
+    "Send an email. The text is Markdown: it is sent as written for plain-text readers and rendered to HTML. Recipients are comma separated, e.g. `Jane Doe <jane@example.com>, bob@example.com`. Pass replyToMessageId to answer a message in its thread. The account's signature is added for you; do not write one. Asks the user first.",
   parameters: Schema.Struct({
     to: Schema.String,
     cc: Schema.optional(Schema.String),
@@ -625,6 +626,10 @@ export const MailToolHandlers = MailToolkit.toLayer(
           const cc = yield* addresses("cc", input.cc);
           const bcc = yield* addresses("bcc", input.bcc);
           const account = yield* store.getAccount(accountId);
+          const text = withSignature(
+            input.text,
+            Option.match(account, { onNone: () => "", onSome: (a) => a.signature }),
+          );
           const lines = [
             `From: ${Option.match(account, { onNone: () => "", onSome: (a) => a.email })}`,
             `To: ${formatAddressInput(to)}`,
@@ -632,7 +637,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
             ...(bcc.length > 0 ? [`Bcc: ${formatAddressInput(bcc)}`] : []),
             `Subject: ${input.subject}`,
             "",
-            input.text,
+            text,
           ];
           yield* approved({ toolName: "send_email", detail: lines.join("\n") }, NO_SEND_REFUSAL);
           const result = yield* composer
@@ -642,7 +647,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
               cc,
               bcc,
               subject: input.subject,
-              text: input.text,
+              text,
               replyToMessageId: input.replyToMessageId ?? null,
             })
             .pipe(Effect.mapError(failure));
