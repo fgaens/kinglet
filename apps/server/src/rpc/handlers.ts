@@ -21,6 +21,7 @@ import { MailScreener } from "../mail/MailScreener.ts";
 import { MailSnooze } from "../mail/MailSnooze.ts";
 import { MailStore, sortMailboxes } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
+import { MailUnsubscribe } from "../mail/MailUnsubscribe.ts";
 import { ReplyLater } from "../mail/ReplyLater.ts";
 import { Notifier } from "../notifications/Notifier.ts";
 import { OAuthClients } from "../oauth/OAuthClients.ts";
@@ -54,6 +55,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const replyLater = yield* ReplyLater;
     const drafts = yield* ReplyDrafts;
     const writingStyle = yield* WritingStyle;
+    const unsubscriber = yield* MailUnsubscribe;
     const accessTokens = yield* AccessTokens;
 
     return KingletRpcs.of({
@@ -116,6 +118,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
         }),
       "messages.loadOlder": ({ scope }) => sync.loadOlder(scope),
       "messages.get": ({ messageId }) => sync.getDetail(messageId),
+      "messages.unsubscribe": ({ messageId }) => unsubscriber.unsubscribe(messageId),
       "messages.setFlags": ({ messageIds, flags }) => actions.setFlags(messageIds, flags),
       "messages.move": ({ messageIds, target }) => actions.move(messageIds, target),
       "messages.markAllRead": ({ scope }) => destinations.markAllRead(scope),

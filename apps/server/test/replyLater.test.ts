@@ -518,6 +518,7 @@ describe("reply draft prompt", () => {
         text: "Does noon work?",
         html: null,
         attachments: [],
+        unsubscribe: null,
       },
       earlier: [{ from: bob, date: "2026-12-01T10:00:00.000Z", text: "Lunch Friday?" }],
     });

@@ -4,6 +4,7 @@ import { SideDestination } from "./destinations.ts";
 import { AccountId, MailboxId, MessageId } from "./ids.ts";
 import { PresetId, ServerEndpoint } from "./mailPresets.ts";
 import { OAuthProvider } from "./oauth.ts";
+import { UnsubscribeInfo } from "./unsubscribe.ts";
 
 export const ProviderKind = Schema.Literals(["imap"]);
 export type ProviderKind = typeof ProviderKind.Type;
@@ -128,6 +129,7 @@ export const MessageDetail = Schema.Struct({
   text: Schema.NullOr(Schema.String),
   html: Schema.NullOr(Schema.String),
   attachments: Schema.Array(AttachmentInfo),
+  unsubscribe: Schema.NullOr(UnsubscribeInfo),
 });
 export type MessageDetail = typeof MessageDetail.Type;
 

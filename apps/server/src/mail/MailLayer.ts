@@ -17,9 +17,11 @@ import { MailScreener } from "./MailScreener.ts";
 import { MailSnooze } from "./MailSnooze.ts";
 import { MailStore } from "./MailStore.ts";
 import { MailSync } from "./MailSync.ts";
+import { MailUnsubscribe } from "./MailUnsubscribe.ts";
 import { ReplyLater } from "./ReplyLater.ts";
 import { ReplyLaterStore } from "./ReplyLaterStore.ts";
 import { SenderStore } from "./SenderStore.ts";
+import { UnsubscribeTransport } from "./UnsubscribeTransport.ts";
 
 export const MailCore = MailSync.layer.pipe(
   Layer.provideMerge(
@@ -41,6 +43,7 @@ export const MailFeatures = Layer.mergeAll(
   MailScreener.layer,
   MailDestinations.layer,
   ReplyLater.layer,
+  MailUnsubscribe.layer,
 ).pipe(
   Layer.provideMerge(Layer.mergeAll(MailAccounts.layer, MailComposer.layer, MailActions.layer)),
 );
@@ -50,6 +53,11 @@ export const MailLive = OAuthLogins.layer.pipe(
   Layer.provideMerge(MailCore),
   Layer.provideMerge(OAuthClients.layer),
   Layer.provideMerge(
-    Layer.mergeAll(SecretStore.layer, MailProviders.layer, ServerSettingsStore.layer),
+    Layer.mergeAll(
+      SecretStore.layer,
+      MailProviders.layer,
+      ServerSettingsStore.layer,
+      UnsubscribeTransport.layer,
+    ),
   ),
 );

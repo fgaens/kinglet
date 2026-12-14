@@ -24,6 +24,7 @@ const sender = (overrides: Partial<ScreenedSender>): ScreenedSender => ({
     { messageId: "m1" as MessageId, subject: "Grow your pipeline", date: at },
     { messageId: "m2" as MessageId, subject: "Quick question", date: at },
   ],
+  unsubscribeMessageId: null,
   ...overrides,
 });
 
@@ -97,6 +98,44 @@ describe("SenderList", () => {
     expect(onDecide).toHaveBeenLastCalledWith(["jane.doe@example.com"], "allowed", "imbox");
     act(() => button("Deny all cold outreach")?.click());
     expect(onDecide).toHaveBeenLastCalledWith(["sales@example.org"], "denied", undefined);
+  });
+
+  it("offers Deny & unsubscribe only for pending senders that can be unsubscribed", () => {
+    const onDenyAndUnsubscribe = vi.fn();
+    const onDecide = vi.fn();
+    const newsletter = sender({
+      address: "news@example.org",
+      name: "Weekly News",
+      unsubscribeMessageId: "m9" as MessageId,
+    });
+    render(
+      <SenderList
+        view="pending"
+        senders={[newsletter, sales]}
+        selected={null}
+        onSelect={vi.fn()}
+        onOpen={vi.fn()}
+        onDecide={onDecide}
+        onDenyAndUnsubscribe={onDenyAndUnsubscribe}
+      />,
+    );
+    expect(button("Deny and unsubscribe from sales@example.org")).toBeUndefined();
+    act(() => button("Deny and unsubscribe from news@example.org")?.click());
+    expect(onDenyAndUnsubscribe).toHaveBeenCalledWith(newsletter);
+    expect(onDecide).not.toHaveBeenCalled();
+
+    render(
+      <SenderList
+        view="denied"
+        senders={[{ ...newsletter, decision: "denied" }]}
+        selected={null}
+        onSelect={vi.fn()}
+        onOpen={vi.fn()}
+        onDecide={onDecide}
+        onDenyAndUnsubscribe={onDenyAndUnsubscribe}
+      />,
+    );
+    expect(button("Deny and unsubscribe from news@example.org")).toBeUndefined();
   });
 
   it("only offers Allow for screened-out senders and has empty states", () => {

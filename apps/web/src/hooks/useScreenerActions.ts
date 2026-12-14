@@ -7,7 +7,7 @@ import {
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { listViewAtom, noticeAtom } from "../state/mail.ts";
+import { listViewAtom, noticeAtom, unsubscribeAtom } from "../state/mail.ts";
 import {
   decideSendersAtom,
   deniedSendersAtom,
@@ -26,6 +26,7 @@ export interface ScreenerActions {
     decision: ScreeningDecision,
     destination?: SenderDestination,
   ) => void;
+  readonly denyAndUnsubscribe: (sender: ScreenedSender) => void;
   readonly allow: () => void;
   readonly deny: () => void;
 }
@@ -75,6 +76,7 @@ export function useScreenerActions(): ScreenerActions | null {
   const denied = useAtomValue(deniedSendersAtom);
   const [selectedRaw, setSelected] = useAtom(selectedSenderAtom);
   const decideMutation = useAtomSet(decideSendersAtom, { mode: "promiseExit" });
+  const unsubscribeMutation = useAtomSet(unsubscribeAtom, { mode: "promiseExit" });
   const setNotice = useAtomSet(noticeAtom);
   if (listView !== "screener" && listView !== "screenedOut") return null;
 
@@ -108,6 +110,25 @@ export function useScreenerActions(): ScreenerActions | null {
     });
   };
 
+  const denyAndUnsubscribe = (sender: ScreenedSender) => {
+    const messageId = sender.unsubscribeMessageId;
+    if (messageId === null) return decide([sender.address], "denied");
+    void unsubscribeMutation({
+      payload: { messageId },
+      reactivityKeys: [`message:${messageId}`],
+    }).then((exit) => {
+      const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : null;
+      decide([sender.address], "denied");
+      setNotice({
+        id: Date.now(),
+        text:
+          failure === null
+            ? `Asked ${sender.address} to unsubscribe you`
+            : `Denied, but could not unsubscribe: ${failure._tag === "Some" ? failure.value.message : "the request failed"}`,
+      });
+    });
+  };
+
   const decideSelected = (decision: ScreeningDecision) => {
     if (selected === null) return;
     if (view === "denied" && decision === "denied") return;
@@ -126,6 +147,7 @@ export function useScreenerActions(): ScreenerActions | null {
     next: () => setSelected(neighbour(addresses, selected, 1)),
     previous: () => setSelected(neighbour(addresses, selected, -1)),
     decide,
+    denyAndUnsubscribe,
     allow: () => decideSelected("allowed"),
     deny: () => decideSelected("denied"),
   };

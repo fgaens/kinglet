@@ -53,6 +53,7 @@ export const ScreenedSender = Schema.Struct({
   suggestion: Schema.NullOr(SenderSuggestion),
   messageCount: Schema.Int,
   samples: Schema.Array(SenderSample),
+  unsubscribeMessageId: Schema.NullOr(MessageId),
 });
 export type ScreenedSender = typeof ScreenedSender.Type;
 

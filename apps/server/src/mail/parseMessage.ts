@@ -1,6 +1,7 @@
 import { simpleParser, type AddressObject } from "mailparser";
 import type { AttachmentInfo } from "@kinglet/contracts";
 import type { StoredBody } from "./MailStore.ts";
+import { headerValue, parseUnsubscribe } from "./unsubscribe.ts";
 
 const maxInlineImageBytes = 2 * 1024 * 1024;
 
@@ -61,7 +62,16 @@ export const parseMessage = async (source: Uint8Array): Promise<ParsedMessage> =
       ? []
       : [parsed.references];
   return {
-    body: { text, html, references, attachments },
+    body: {
+      text,
+      html,
+      references,
+      attachments,
+      unsubscribe: parseUnsubscribe(
+        headerValue(parsed.headerLines, "list-unsubscribe"),
+        headerValue(parsed.headerLines, "list-unsubscribe-post"),
+      ),
+    },
     snippet: makeSnippet(text, html),
   };
 };

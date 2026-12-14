@@ -27,6 +27,7 @@ import {
 } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { decodeTarget, targetLabel, type UnsubscribeTarget } from "./unsubscribe.ts";
 import * as NodeCrypto from "node:crypto";
 import type { RemoteFlags, RemoteFolder, RemoteHeader } from "./MailProvider.ts";
 
@@ -98,6 +99,7 @@ interface BodyRow {
   readonly html: string | null;
   readonly references_json: string;
   readonly attachments_json: string;
+  readonly unsubscribe_json: string | null;
 }
 
 export interface StoredMailbox extends Mailbox {
@@ -132,6 +134,7 @@ export interface StoredBody {
   readonly html: string | null;
   readonly references: ReadonlyArray<string>;
   readonly attachments: ReadonlyArray<AttachmentInfo>;
+  readonly unsubscribe: UnsubscribeTarget | null;
 }
 
 export interface NewFollowUp {
@@ -631,13 +634,14 @@ const make = Effect.gen(function* () {
     );
 
   const getBody = (id: MessageId) =>
-    sql<BodyRow>`SELECT text, html, references_json, attachments_json FROM message_bodies WHERE message_id = ${id}`.pipe(
+    sql<BodyRow>`SELECT text, html, references_json, attachments_json, unsubscribe_json FROM message_bodies WHERE message_id = ${id}`.pipe(
       Effect.map((rows) =>
         Option.map(Option.fromNullishOr(rows[0]), (row): StoredBody => ({
           text: row.text,
           html: row.html,
           references: decodeStrings(row.references_json),
           attachments: decodeAttachments(row.attachments_json),
+          unsubscribe: decodeTarget(row.unsubscribe_json),
         })),
       ),
       orDie,
@@ -657,6 +661,7 @@ const make = Effect.gen(function* () {
             html: body.html,
             references_json: JSON.stringify(body.references),
             attachments_json: JSON.stringify(body.attachments),
+            unsubscribe_json: body.unsubscribe === null ? null : JSON.stringify(body.unsubscribe),
             fetched_at: new Date().toISOString(),
           })}`;
           yield* sql`UPDATE messages SET snippet = ${snippet} WHERE id = ${id}`;
@@ -1154,7 +1159,27 @@ const make = Effect.gen(function* () {
       orDie,
     );
 
-  const toDetail = (message: StoredMessage, body: StoredBody): MessageDetail => ({
+  const unsubscribeRequestedAt = (address: string) =>
+    sql<{
+      readonly requested_at: string;
+    }>`SELECT requested_at FROM unsubscribe_requests WHERE address = ${address}`.pipe(
+      Effect.map((rows) => (rows[0]?.requested_at ?? null) as IsoDateTime | null),
+      orDie,
+    );
+
+  const recordUnsubscribe = (address: string, method: "oneClick" | "mail", at: IsoDateTime) =>
+    sql`
+      INSERT INTO unsubscribe_requests (address, method, requested_at)
+      VALUES (${address}, ${method}, ${at})
+      ON CONFLICT (address) DO UPDATE SET method = excluded.method,
+        requested_at = excluded.requested_at
+    `.pipe(Effect.asVoid, orDie);
+
+  const toDetail = (
+    message: StoredMessage,
+    body: StoredBody,
+    unsubscribeRequested: IsoDateTime | null = null,
+  ): MessageDetail => ({
     summary: message.summary,
     messageIdHeader: message.messageIdHeader,
     inReplyTo: message.inReplyTo,
@@ -1163,6 +1188,14 @@ const make = Effect.gen(function* () {
     text: body.text,
     html: body.html,
     attachments: body.attachments,
+    unsubscribe:
+      body.unsubscribe === null
+        ? null
+        : {
+            method: body.unsubscribe.method,
+            target: targetLabel(body.unsubscribe),
+            requestedAt: unsubscribeRequested,
+          },
   });
 
   return {
@@ -1225,6 +1258,8 @@ const make = Effect.gen(function* () {
     saveBody,
     messagesWithoutBody,
     toDetail,
+    unsubscribeRequestedAt,
+    recordUnsubscribe,
   };
 });
 

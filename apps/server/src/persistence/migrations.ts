@@ -295,4 +295,15 @@ export const migrations = {
       )
     `;
   }),
+  "0016_unsubscribe": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE message_bodies ADD COLUMN unsubscribe_json TEXT`;
+    yield* sql`
+      CREATE TABLE unsubscribe_requests (
+        address TEXT PRIMARY KEY,
+        method TEXT NOT NULL,
+        requested_at TEXT NOT NULL
+      )
+    `;
+  }),
 };

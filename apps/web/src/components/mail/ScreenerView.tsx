@@ -10,7 +10,7 @@ import {
   type SenderDestination,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
-import { Check, ChevronDown, Menu, Sparkles, X } from "lucide-react";
+import { Check, ChevronDown, MailX, Menu, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
 import { preselectedDestination, type ScreenerActions } from "../../hooks/useScreenerActions.ts";
@@ -162,8 +162,10 @@ export function SenderCard(props: {
   readonly onSelect: () => void;
   readonly onOpen: (messageId: MessageId) => void;
   readonly onDecide: (decision: ScreeningDecision, destination?: SenderDestination) => void;
+  readonly onDenyAndUnsubscribe?: (() => void) | undefined;
 }) {
   const { sender } = props;
+  const { onDenyAndUnsubscribe } = props;
   const label = sender.name.trim() === "" ? sender.address : sender.name;
   const pending = sender.decision === "pending";
   return (
@@ -245,6 +247,20 @@ export function SenderCard(props: {
             Deny
           </Button>
         ) : null}
+        {pending && sender.unsubscribeMessageId !== null && onDenyAndUnsubscribe !== undefined ? (
+          <Button
+            className="h-7 px-2 text-xs"
+            aria-label={`Deny and unsubscribe from ${sender.address}`}
+            title="Denies the sender and asks them to stop: a one-click request, or an unsubscribe email from your account"
+            onClick={(event) => {
+              event.stopPropagation();
+              onDenyAndUnsubscribe();
+            }}
+          >
+            <MailX className="size-3.5 text-danger" />
+            Deny & unsubscribe
+          </Button>
+        ) : null}
       </div>
     </li>
   );
@@ -261,7 +277,9 @@ export function SenderList(props: {
     decision: ScreeningDecision,
     destination?: SenderDestination,
   ) => void;
+  readonly onDenyAndUnsubscribe?: ((sender: ScreenedSender) => void) | undefined;
 }) {
+  const { onDenyAndUnsubscribe } = props;
   if (props.senders === null) return <p className="p-6 text-center text-sm text-muted">Loading…</p>;
   if (props.senders.length === 0) {
     return (
@@ -300,6 +318,9 @@ export function SenderList(props: {
             onOpen={props.onOpen}
             onDecide={(decision, destination) =>
               props.onDecide([sender.address], decision, destination)
+            }
+            onDenyAndUnsubscribe={
+              onDenyAndUnsubscribe === undefined ? undefined : () => onDenyAndUnsubscribe(sender)
             }
           />
         ))}
@@ -387,6 +408,7 @@ export function ScreenerView(props: {
             props.onOpenMessage();
           }}
           onDecide={actions.decide}
+          onDenyAndUnsubscribe={actions.denyAndUnsubscribe}
         />
       </div>
     </>

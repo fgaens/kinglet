@@ -29,6 +29,7 @@ import { Button, IconButton } from "../ui/Button.tsx";
 import { HtmlBody, PlainTextBody } from "./EmailBody.tsx";
 import { MoveSenderMenu } from "./MoveSenderMenu.tsx";
 import { NotifyMenu } from "./NotifyMenu.tsx";
+import { MessageUnsubscribe } from "./UnsubscribeControl.tsx";
 import { SnoozeMenu } from "./SnoozeMenu.tsx";
 import { WorkItemLinks } from "./WorkItemLinks.tsx";
 
@@ -158,6 +159,9 @@ export function MessageBody(props: {
         {detail.summary.cc.length > 0 ? (
           <p className="text-xs text-muted">Cc: {formatAddressList(detail.summary.cc)}</p>
         ) : null}
+        {detail.unsubscribe === null ? null : (
+          <MessageUnsubscribe messageId={props.messageId} detail={detail} />
+        )}
       </div>
       <WorkItemLinks detail={detail} />
       <SuggestionChips messageId={props.messageId} />
