@@ -144,6 +144,7 @@ const detail: MessageDetail = {
   text: "Shall we meet at noon?",
   html: null,
   attachments: [],
+  unsubscribe: null,
 };
 
 describe("composeFor", () => {

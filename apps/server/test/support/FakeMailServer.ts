@@ -38,6 +38,7 @@ export const rawMessage = (
   body: string,
   from = "sender@example.com",
   references: ReadonlyArray<string> = [],
+  headers: ReadonlyArray<string> = [],
 ) =>
   [
     `From: Sender <${from}>`,
@@ -46,6 +47,7 @@ export const rawMessage = (
     "Date: Tue, 01 Dec 2026 10:00:00 +0000",
     `Message-ID: <${subject.replace(/\W/g, "")}@example.com>`,
     ...(references.length === 0 ? [] : [`References: ${references.join(" ")}`]),
+    ...headers,
     "Content-Type: text/plain; charset=utf-8",
     "",
     body,
@@ -89,6 +91,7 @@ export class FakeMailServer {
       readonly messageId?: string;
       readonly references?: ReadonlyArray<string>;
       readonly body?: string;
+      readonly headers?: ReadonlyArray<string>;
     } = {},
   ) {
     const folder = this.folders.get(path);
@@ -102,6 +105,7 @@ export class FakeMailServer {
         options.body ?? `Body of ${subject}`,
         from.address,
         options.references,
+        options.headers,
       ),
       header: {
         uid,

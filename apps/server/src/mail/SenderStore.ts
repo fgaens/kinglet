@@ -305,8 +305,11 @@ const make = Effect.gen(function* () {
         readonly subject: string;
         readonly date: string;
         readonly from_json: string;
+        readonly can_unsubscribe: number;
       }>`
-        SELECT m.id, m.sender, m.subject, m.date, m.from_json
+        SELECT m.id, m.sender, m.subject, m.date, m.from_json,
+          coalesce((SELECT json_extract(x.unsubscribe_json, '$.method') IN ('oneClick', 'mail')
+            FROM message_bodies x WHERE x.message_id = m.id), 0) AS can_unsubscribe
         FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id
         JOIN senders s ON s.address = m.sender AND s.decision = ${decision}
         WHERE ${screenedMailbox}
@@ -334,6 +337,8 @@ const make = Effect.gen(function* () {
             subject: message.subject,
             date: message.date as IsoDateTime,
           })),
+          unsubscribeMessageId: (list.find((message) => message.can_unsubscribe === 1)?.id ??
+            null) as MessageId | null,
           latest: list[0]?.date ?? row.decided_at ?? "",
         };
       });

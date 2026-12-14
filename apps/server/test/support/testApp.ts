@@ -11,6 +11,7 @@ import { ServerConfig, type OAuthEnv } from "../../src/config/ServerConfig.ts";
 import { MailAccounts } from "../../src/mail/MailAccounts.ts";
 import { MailCore, MailFeatures } from "../../src/mail/MailLayer.ts";
 import { MailProviders } from "../../src/mail/MailProviders.ts";
+import { UnsubscribeTransport } from "../../src/mail/UnsubscribeTransport.ts";
 import { Notifier } from "../../src/notifications/Notifier.ts";
 import { OAuthClients } from "../../src/oauth/OAuthClients.ts";
 import { OAuthLogins } from "../../src/oauth/OAuthLogins.ts";
@@ -48,6 +49,7 @@ export interface TestAppOptions {
   readonly agents?: ReadonlyArray<AgentProviderAdapter>;
   readonly smartTimeout?: Duration.Input;
   readonly oauthEnv?: OAuthEnv;
+  readonly unsubscribe?: Layer.Layer<UnsubscribeTransport>;
   readonly oauthClients?: Layer.Layer<OAuthClients, never, ServerConfig | SecretStore>;
   readonly oauthLogins?: Layer.Layer<OAuthLogins, never, OAuthClients | MailAccounts>;
 }
@@ -79,7 +81,14 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
     Layer.provideMerge(MailFeatures),
     Layer.provideMerge(MailCore),
     Layer.provideMerge(options.oauthClients ?? OAuthClients.layer),
-    Layer.provideMerge(Layer.mergeAll(SecretStore.layer, ServerSettingsStore.layer, providers)),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        SecretStore.layer,
+        ServerSettingsStore.layer,
+        providers,
+        options.unsubscribe ?? UnsubscribeTransport.layer,
+      ),
+    ),
     Layer.provideMerge(makeSqlLayer(NodePath.join(home, "userdata", "kinglet.sqlite"))),
     Layer.provideMerge(
       testConfig(home, Option.fromNullishOr(options.webDistDir), options.oauthEnv),

@@ -64,6 +64,7 @@ const screened = (overrides: Partial<ScreenedSender>): ScreenedSender => ({
   suggestion: null,
   messageCount: 1,
   samples: [],
+  unsubscribeMessageId: null,
   ...overrides,
 });
 

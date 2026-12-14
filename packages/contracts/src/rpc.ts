@@ -78,6 +78,7 @@ import {
   AgentAccess,
   AgentAccessError,
 } from "./agentAccess.ts";
+import { UnsubscribeError, UnsubscribeResult } from "./unsubscribe.ts";
 import { WritingStyleError, WritingStyleInput, WritingStyleResult } from "./writingStyle.ts";
 
 export class KingletRpcs extends RpcGroup.make(
@@ -119,6 +120,11 @@ export class KingletRpcs extends RpcGroup.make(
     payload: { messageId: MessageId },
     success: MessageDetail,
     error: MailError,
+  }),
+  Rpc.make("messages.unsubscribe", {
+    payload: { messageId: MessageId },
+    success: UnsubscribeResult,
+    error: UnsubscribeError,
   }),
   Rpc.make("messages.setFlags", {
     payload: { messageIds: MessageIds, flags: FlagUpdate },

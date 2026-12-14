@@ -1,5 +1,6 @@
 import {
   MailError,
+  normalizeSender,
   type Account,
   type AccountId,
   type IsoDateTime,
@@ -402,7 +403,13 @@ const make = Effect.gen(function* () {
       );
     }
     const refreshed = Option.getOrElse(yield* store.getMessage(messageId), () => message);
-    const detail: MessageDetail = store.toDetail(refreshed, body.value);
+    const requestedAt =
+      body.value.unsubscribe === null
+        ? null
+        : yield* store.unsubscribeRequestedAt(
+            normalizeSender(refreshed.summary.from[0]?.address ?? ""),
+          );
+    const detail: MessageDetail = store.toDetail(refreshed, body.value, requestedAt);
     return detail;
   });
 

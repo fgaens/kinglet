@@ -57,6 +57,8 @@ export const messageListAtom = Atom.family((key: string) => {
   );
 });
 
+export const unsubscribeAtom = KingletClient.mutation("messages.unsubscribe");
+
 export const messageListKey = (scope: MessageListScope, limit: number) =>
   `${JSON.stringify(scope)}|${limit}`;
 
