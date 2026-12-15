@@ -491,6 +491,27 @@ describe("SignInClientRow", () => {
     expect(container.textContent).toContain("Built into Kinglet.");
     expect(container.querySelectorAll("button")).toHaveLength(0);
   });
+
+  it("lets the user replace a built-in Google client with their own", () => {
+    const onChange = vi.fn();
+    render(
+      <SignInClientRow
+        status={status({
+          configured: true,
+          source: "builtin",
+          clientId: "builtin-client.apps.googleusercontent.com",
+          missing: null,
+        })}
+        onChange={onChange}
+        onClear={vi.fn()}
+      />,
+    );
+    expect(container.textContent).toContain("Built into Kinglet.");
+    expect(button("Change")).toBeUndefined();
+    expect(button("Clear")).toBeUndefined();
+    act(() => button("Use your own")?.click());
+    expect(onChange).toHaveBeenCalledOnce();
+  });
 });
 
 describe("SignatureDialog", () => {

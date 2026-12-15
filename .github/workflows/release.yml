@@ -49,6 +49,9 @@ jobs:
           fi
       - run: pnpm --filter @kinglet/web build
       - run: pnpm --filter @kinglet/desktop build
+        env:
+          KINGLET_BUILTIN_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          KINGLET_BUILTIN_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
       - name: Package, sign, notarize and upload to a draft release
         working-directory: apps/desktop
         env:

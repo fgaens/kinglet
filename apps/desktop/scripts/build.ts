@@ -2,6 +2,7 @@ import { build } from "esbuild";
 import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
 import packageJson from "../package.json" with { type: "json" };
+import { googleClient } from "./googleClient.ts";
 
 const root = NodePath.resolve(import.meta.dirname, "..");
 const distDir = NodePath.join(root, "dist");
@@ -9,6 +10,7 @@ const appDir = NodePath.join(distDir, "app");
 const webSource = NodePath.resolve(root, "../web/dist");
 const webTarget = NodePath.join(distDir, "web");
 const target = "node24";
+const google = googleClient(process.env);
 
 if (!NodeFs.existsSync(NodePath.join(webSource, "index.html"))) {
   throw new Error(`Missing web build at ${webSource}; run pnpm --filter @kinglet/web build first`);
@@ -35,6 +37,7 @@ await build({
   platform: "node",
   format: "esm",
   target,
+  define: google.define,
   banner: {
     js: 'import { createRequire as __kingletCreateRequire } from "node:module"; const require = __kingletCreateRequire(import.meta.url);',
   },
@@ -59,5 +62,5 @@ NodeFs.writeFileSync(
 
 NodeFs.cpSync(webSource, webTarget, { recursive: true });
 console.log(
-  `Built ${NodePath.relative(process.cwd(), appDir)} and ${NodePath.relative(process.cwd(), webTarget)}`,
+  `Built ${NodePath.relative(process.cwd(), appDir)} and ${NodePath.relative(process.cwd(), webTarget)}, ${google.builtIn ? "with" : "without"} a built-in Google client`,
 );
