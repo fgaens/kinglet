@@ -89,7 +89,7 @@ describe("SenderList", () => {
 
     act(() => button("Deny sales@example.org")?.click());
     expect(onDecide).toHaveBeenLastCalledWith(["sales@example.org"], "denied", undefined);
-    act(() => button("Allow jane.doe@example.com to Imbox")?.click());
+    act(() => button("Allow jane.doe@example.com to Inbox")?.click());
     expect(onDecide).toHaveBeenLastCalledWith(["jane.doe@example.com"], "allowed", "imbox");
     act(() => button("Dinner plans")?.click());
     expect(onOpen).toHaveBeenCalledWith("m3");
@@ -149,7 +149,7 @@ describe("SenderList", () => {
         onDecide={vi.fn()}
       />,
     );
-    expect(button("Allow sales@example.org to Imbox")).toBeDefined();
+    expect(button("Allow sales@example.org to Inbox")).toBeDefined();
     expect(button("Deny sales@example.org")).toBeUndefined();
     expect(button("Deny all cold outreach")).toBeUndefined();
 

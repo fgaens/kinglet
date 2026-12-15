@@ -229,7 +229,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
     <nav className="px-2 pb-4">
       <NavItem
         icon={Inbox}
-        label="Imbox"
+        label="Inbox"
         count={destinations?.imbox.unread}
         active={showingMessages && scope._tag === "allInboxes"}
         onClick={() => select({ _tag: "allInboxes" })}

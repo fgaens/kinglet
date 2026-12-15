@@ -9,7 +9,7 @@ export const SENDER_DESTINATIONS: ReadonlyArray<SenderDestination> = SenderDesti
 export const DEFAULT_DESTINATION: SenderDestination = "imbox";
 
 export const DESTINATION_LABELS: Record<SenderDestination, string> = {
-  imbox: "Imbox",
+  imbox: "Inbox",
   feed: "The Feed",
   paperTrail: "Paper Trail",
 };

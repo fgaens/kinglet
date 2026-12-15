@@ -7,7 +7,7 @@ them.
 ## Requirements
 
 ### Requirement: Triage run
-The system SHALL triage the newest untriaged Imbox messages (at most 40 per run) with one turn of
+The system SHALL triage the newest untriaged Inbox messages (at most 40 per run) with one turn of
 the chosen agent, giving it only each message's id, sender, subject, date and snippet and no
 tools. Mail from senders in The Feed or Paper Trail SHALL NOT be triaged. It SHALL store for each
 message one category out of `reply`, `action`, `read`, `updates` and `promotions`, a reason of at
@@ -40,7 +40,7 @@ unknown, and SHALL truncate longer reasons.
 - **THEN** that label is ignored and the valid ones are stored
 
 ### Requirement: Triage in the message list
-The message list SHALL show the label of each triaged message, and in the Imbox offer filter chips
+The message list SHALL show the label of each triaged message, and in the Inbox offer filter chips
 per category with a count and a Triage button that runs triage with the first available agent.
 Messages labelled `reply` that are not in Reply later SHALL offer a one-click "Add to Reply later",
 and while the "Needs reply" chip is active the bar SHALL offer "Add all to Reply later" for the

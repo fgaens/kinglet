@@ -143,7 +143,7 @@ never deleted, and, while the Screener is on, how many senders were allowed when
 
 ### Requirement: Notifications section
 Settings SHALL have a Notifications section with the desktop notification switch for this device,
-a choice of the new-mail policy (All Imbox mail, Only people and conversations I pick, Smart) that
+a choice of the new-mail policy (All Inbox mail, Only people and conversations I pick, Smart) that
 says smart mode uses the assistant's tokens, switches for the assistant notification types
 (finished, approval needed, question, failed), the senders with preference `always` or `never` and
 the watched conversations, each with a way to remove it.

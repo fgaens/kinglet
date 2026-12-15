@@ -92,7 +92,7 @@ the user approves it. Both SHALL fail with a message while the Screener is off.
 ### Requirement: Sender tools
 The MCP server SHALL offer `list_senders`, which lists senders with address, name, destination,
 screening decision and message count, filtered by destination or a search text, and
-`set_sender_destination`, which moves one sender to the Imbox, The Feed or Paper Trail after the user
+`set_sender_destination`, which moves one sender to the Inbox, The Feed or Paper Trail after the user
 approves it. Both SHALL work whether the Screener is on or off.
 
 #### Scenario: Move with approval

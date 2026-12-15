@@ -9,13 +9,13 @@ it covers and when it pauses to protect the user's agent subscription.
 ### Requirement: Automatic triage of new mail
 While `assistant.autoTriage` is on, the server SHALL triage unread mail that newly arrived in an
 inbox, in one turn of the first available agent per check, storing the labels like a triage run.
-It SHALL only triage mail from senders with destination Imbox that is not hidden by the Screener
+It SHALL only triage mail from senders with destination Inbox that is not hidden by the Screener
 and not in a muted conversation, at most the 40 newest arrivals per check, and SHALL NOT triage
 mail that was already in the inbox when the switch was turned on or when the server started.
 Without an available agent it SHALL do nothing.
 
 #### Scenario: New mail is labelled
-- **WHEN** automatic triage is on and "Lunch on Friday?" arrives unread from an Imbox sender
+- **WHEN** automatic triage is on and "Lunch on Friday?" arrives unread from an Inbox sender
 - **THEN** one agent turn runs and the message gets the label the agent answered
 
 #### Scenario: Off by default

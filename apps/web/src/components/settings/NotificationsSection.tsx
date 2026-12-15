@@ -26,8 +26,8 @@ import { SettingRow } from "./ScreenerSection.tsx";
 export const policyText: Record<NewMailPolicy, { readonly title: string; readonly body: string }> =
   {
     imbox: {
-      title: "All Imbox mail",
-      body: "Every new message from an Imbox sender. The Feed and Paper Trail stay quiet.",
+      title: "All Inbox mail",
+      body: "Every new message from an Inbox sender. The Feed and Paper Trail stay quiet.",
     },
     selected: {
       title: "Only senders and conversations I pick",
@@ -35,7 +35,7 @@ export const policyText: Record<NewMailPolicy, { readonly title: string; readonl
     },
     smart: {
       title: "Smart",
-      body: "Imbox mail the assistant says needs a reply or an action, plus the senders and conversations you pick.",
+      body: "Inbox mail the assistant says needs a reply or an action, plus the senders and conversations you pick.",
     },
   };
 
@@ -129,7 +129,7 @@ export function NotificationsForm(props: {
                     <span className="text-sm text-muted">{policyText[policy].body}</span>
                     {policy === "smart" ? (
                       <span className="mt-1 text-xs text-muted" id="notify-smart-cost">
-                        Uses your agent's tokens: when new Imbox mail arrives, the assistant triages
+                        Uses your agent's tokens: when new Inbox mail arrives, the assistant triages
                         it in one short turn. If it has not answered within a minute, Kinglet
                         notifies anyway.
                       </span>
@@ -140,7 +140,7 @@ export function NotificationsForm(props: {
             </div>
             {settings.newMail === "smart" && !props.agentAvailable ? (
               <p className="text-sm text-warning" role="status">
-                No agent is signed in, so all Imbox mail notifies for now.
+                No agent is signed in, so all Inbox mail notifies for now.
               </p>
             ) : null}
             <p className="text-xs text-muted">

@@ -242,7 +242,7 @@ describe("Reply later in the message list", () => {
     expect(remove?.getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("shows the Imbox strip only while something is waiting", () => {
+  it("shows the Inbox strip only while something is waiting", () => {
     const onFocus = vi.fn();
     render(<ReplyLaterStrip count={0} onFocus={onFocus} />);
     expect(container.textContent).toBe("");

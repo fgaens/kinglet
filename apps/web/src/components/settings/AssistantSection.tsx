@@ -40,7 +40,7 @@ export function AutomationForm(props: {
       </h3>
       <p className="text-sm text-muted">
         Let the assistant work when mail arrives. Both switches use your agent's tokens for every
-        batch of new Imbox mail. Drafts only wait in Reply Later; Kinglet never sends them.
+        batch of new Inbox mail. Drafts only wait in Reply Later; Kinglet never sends them.
         Automation pauses while a usage limit of your agent is 90% used or more than 10% ahead of
         its pace, and mail that arrives meanwhile stays untriaged.
       </p>
@@ -48,7 +48,7 @@ export function AutomationForm(props: {
         <SettingRow
           id="assistant-auto-triage"
           title="Triage new mail automatically"
-          description="Labels new Imbox mail as Needs reply, To do, FYI, Updates or Promotions in one short turn."
+          description="Labels new Inbox mail as Needs reply, To do, FYI, Updates or Promotions in one short turn."
           checked={autoTriage}
           disabled={props.saving}
           onChange={(checked) => props.onChange({ autoTriage: checked })}

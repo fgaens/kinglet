@@ -73,11 +73,11 @@ conversation arrives. `replyLater.list` SHALL report its snooze time.
 ### Requirement: Reply later view and counts
 The web app SHALL show a "Reply later" sidebar entry with the number of listed entries, and a view
 listing their targets oldest added first, with each entry's draft state and buttons to start Focus
-& Reply and to draft all. The Imbox SHALL show a compact strip with the number waiting and a button
+& Reply and to draft all. The Inbox SHALL show a compact strip with the number waiting and a button
 that starts Focus & Reply while the pile has listed entries.
 
-#### Scenario: Strip in the Imbox
-- **WHEN** three conversations are in the pile and the user opens the Imbox
+#### Scenario: Strip in the Inbox
+- **WHEN** three conversations are in the pile and the user opens the Inbox
 - **THEN** a strip says "3 waiting in Reply later" with a "Focus & Reply" button
 
 ### Requirement: Add from anywhere
