@@ -3,6 +3,7 @@ import {
   ACCOUNT_SIGNATURE_MAX,
   oauthProviderLabels,
   type Account,
+  type AccountColor,
   type AccountId,
   type OAuthProviderStatus,
 } from "@kinglet/contracts";
@@ -25,11 +26,13 @@ import {
   mailboxesAtom,
   messageListAtom,
   messageListKey,
+  noticeAtom,
   oauthProvidersAtom,
   removeAccountAtom,
   scopeKey,
   selectedMessageIdAtom,
   selectedScopeAtom,
+  setColorAtom,
   setSignatureAtom,
   syncNowAtom,
 } from "../../state/mail.ts";
@@ -39,6 +42,7 @@ import { ProviderIcon } from "../mail/ProviderIcon.tsx";
 import { Button } from "../ui/Button.tsx";
 import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
+import { AccountColorPicker } from "./AccountColorPicker.tsx";
 
 function SectionHeading(props: {
   readonly title: string;
@@ -61,6 +65,7 @@ export function AccountRow(props: {
   readonly onSyncNow: () => void;
   readonly onRemove: () => void;
   readonly onSignature?: (() => void) | undefined;
+  readonly onColor?: ((color: AccountColor | null) => void) | undefined;
 }) {
   const { account } = props;
   const signed = account.signature.trim() !== "";
@@ -107,6 +112,9 @@ export function AccountRow(props: {
           Remove
         </Button>
       </div>
+      {props.onColor === undefined ? null : (
+        <AccountColorPicker account={account} onSelect={props.onColor} />
+      )}
     </li>
   );
 }
@@ -116,8 +124,9 @@ export function AccountsList(props: {
   readonly onSyncNow: (account: Account) => void;
   readonly onRemove: (account: Account) => void;
   readonly onSignature?: ((account: Account) => void) | undefined;
+  readonly onColor?: ((account: Account, color: AccountColor | null) => void) | undefined;
 }) {
-  const { onSignature } = props;
+  const { onSignature, onColor } = props;
   if (props.accounts === null) return <p className="text-sm text-muted">Loading…</p>;
   if (props.accounts.length === 0) {
     return (
@@ -135,6 +144,7 @@ export function AccountsList(props: {
           onSyncNow={() => props.onSyncNow(account)}
           onRemove={() => props.onRemove(account)}
           onSignature={onSignature === undefined ? undefined : () => onSignature(account)}
+          onColor={onColor === undefined ? undefined : (color) => onColor(account, color)}
         />
       ))}
     </ul>
@@ -375,6 +385,17 @@ export function AccountsSection() {
   const [removing, setRemoving] = useState<Account | null>(null);
   const [signing, setSigning] = useState<AccountId | null>(null);
   const setSignature = useAtomSet(setSignatureAtom, { mode: "promiseExit" });
+  const setColor = useAtomSet(setColorAtom, { mode: "promiseExit" });
+  const setNotice = useAtomSet(noticeAtom);
+  const changeColor = async (account: Account, color: AccountColor | null) => {
+    const exit = await setColor({
+      payload: { accountId: account.id, color },
+      reactivityKeys: ["accounts"],
+    });
+    if (Exit.isFailure(exit)) {
+      setNotice({ id: Date.now(), text: failureMessage(exit, "Could not save the color") });
+    }
+  };
   const signingAccount = accounts?.find((account) => account.id === signing) ?? null;
 
   return (
@@ -395,6 +416,7 @@ export function AccountsSection() {
           onSyncNow={(account) => syncNow({ payload: { accountId: account.id } })}
           onRemove={setRemoving}
           onSignature={(account) => setSigning(account.id)}
+          onColor={(account, color) => void changeColor(account, color)}
         />
       </section>
       <section>

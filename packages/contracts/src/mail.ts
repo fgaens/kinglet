@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { AccountColor } from "./accountColors.ts";
 import { IsoDateTime } from "./baseSchemas.ts";
 import { SideDestination } from "./destinations.ts";
 import { AccountId, MailboxId, MessageId } from "./ids.ts";
@@ -40,6 +41,7 @@ export const Account = Schema.Struct({
   email: Schema.String,
   displayName: Schema.String,
   signature: Schema.String,
+  color: Schema.NullOr(AccountColor),
   config: ImapAccountConfig,
   auth: AccountAuth,
   syncStatus: SyncStatus,

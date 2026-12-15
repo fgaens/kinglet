@@ -12,6 +12,7 @@ import {
   QuestionAnswers,
   ThreadDetail,
 } from "./agents.ts";
+import { AccountColor } from "./accountColors.ts";
 import { ComposeError, Draft, FlagUpdate, MessageIds, MoveTarget, SendResult } from "./compose.ts";
 import { AccountId, MailboxId, MessageId, ThreadId, ThreadItemId } from "./ids.ts";
 import { AppNotification } from "./notifications.ts";
@@ -102,6 +103,10 @@ export class KingletRpcs extends RpcGroup.make(
   Rpc.make("accounts.syncNow", { payload: { accountId: AccountId }, error: AccountError }),
   Rpc.make("accounts.setSignature", {
     payload: { accountId: AccountId, signature: Schema.String },
+    error: AccountError,
+  }),
+  Rpc.make("accounts.setColor", {
+    payload: { accountId: AccountId, color: Schema.NullOr(AccountColor) },
     error: AccountError,
   }),
   Rpc.make("oauth.providers", { success: Schema.Array(OAuthProviderStatus) }),

@@ -77,6 +77,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "accounts.syncNow": ({ accountId }) => accounts.syncNow(accountId),
       "accounts.setSignature": ({ accountId, signature }) =>
         accounts.setSignature(accountId, signature),
+      "accounts.setColor": ({ accountId, color }) => accounts.setColor(accountId, color),
       "oauth.providers": () => oauthClients.status,
       "oauth.setGoogleClient": (input) => oauthClients.setGoogleClient(input),
       "oauth.clearGoogleClient": () => oauthClients.clearGoogleClient,

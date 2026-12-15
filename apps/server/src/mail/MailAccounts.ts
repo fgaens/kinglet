@@ -200,6 +200,15 @@ const make = Effect.gen(function* () {
     yield* events.publish({ _tag: "AccountsChanged" });
   });
 
+  const setColor = Effect.fn("MailAccounts.setColor")(function* (
+    accountId: AccountId,
+    color: Account["color"],
+  ) {
+    yield* requireAccount(accountId);
+    yield* store.setColor(accountId, color);
+    yield* events.publish({ _tag: "AccountsChanged" });
+  });
+
   return {
     addImap,
     addOAuth,
@@ -208,6 +217,7 @@ const make = Effect.gen(function* () {
     remove,
     syncNow,
     setSignature,
+    setColor,
     list: store.listAccounts,
   };
 });
