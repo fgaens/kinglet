@@ -2,6 +2,20 @@ import type { OAuthProvider, PresetId } from "@kinglet/contracts";
 
 export const MICROSOFT_CLIENT_ID = "";
 
+declare const __KINGLET_GOOGLE_CLIENT_ID__: string | undefined;
+declare const __KINGLET_GOOGLE_CLIENT_SECRET__: string | undefined;
+
+export interface BuiltinGoogleClient {
+  readonly clientId: string;
+  readonly clientSecret: string;
+}
+
+export const GOOGLE_CLIENT: BuiltinGoogleClient = {
+  clientId: typeof __KINGLET_GOOGLE_CLIENT_ID__ === "string" ? __KINGLET_GOOGLE_CLIENT_ID__ : "",
+  clientSecret:
+    typeof __KINGLET_GOOGLE_CLIENT_SECRET__ === "string" ? __KINGLET_GOOGLE_CLIENT_SECRET__ : "",
+};
+
 export const CALLBACK_PATH = "/oauth/callback";
 
 export interface OAuthProviderDefinition {

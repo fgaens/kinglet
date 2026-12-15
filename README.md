@@ -42,9 +42,14 @@ passwords keep working for both providers.
 | `KINGLET_GOOGLE_CLIENT_SECRET` | Google OAuth client secret                            |
 | `KINGLET_MICROSOFT_CLIENT_ID`  | Microsoft application id (overrides the built-in one) |
 
-### Google: create your own OAuth client
+### Google: the built-in client or your own
 
-Google sign-in uses your own Google Cloud OAuth client of type Desktop app.
+The Mac app from GitHub Releases has a Google OAuth client built in, so "Sign in with Google" works
+without setup. That client is unverified: Google shows "Google hasn't verified this app" and allows
+at most 100 Google accounts across all Kinglet users. A build from source has no Google client.
+
+To use your own Google Cloud OAuth client of type Desktop app, in a build from source or instead of
+the built-in one:
 
 1. Open [console.cloud.google.com](https://console.cloud.google.com/) and create a project, for
    example `kinglet-mail`.
@@ -58,10 +63,14 @@ Google sign-in uses your own Google Cloud OAuth client of type Desktop app.
 6. Under **Audience**, click **Publish app** so the publishing status is **In production**. In
    "Testing" Google expires refresh tokens after 7 days and you would have to sign in again weekly.
 7. In Kinglet, open **Add account → Gmail**, enter the client id and secret and click
-   **Save client**, then **Sign in with Google**. Or set the two environment variables above.
+   **Save client**, then **Sign in with Google**. With a built-in client, open **Settings →
+   Accounts → Sign-in clients → Use your own** instead. Or set the two environment variables above.
 
-The app stays unverified: Google shows "Google hasn't verified this app" (continue with
+Your own app stays unverified too: Google shows "Google hasn't verified this app" (continue with
 **Advanced → Go to Kinglet**) and allows at most 100 users, which is fine for personal use.
+
+A saved client takes precedence over the built-in one. Gmail accounts keep the client they signed
+in with, so after switching clients they ask you to sign in again.
 
 ### Microsoft: register the application
 
@@ -150,6 +159,12 @@ Repository secrets (unsigned builds still work without them, but cannot auto-upd
 | `APPLE_ID`                    | Alternative to the API key: Apple ID                  |
 | `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for that Apple ID               |
 | `APPLE_TEAM_ID`               | Team ID for that Apple ID                             |
+| `GOOGLE_CLIENT_ID`            | Google OAuth client id built into the app (optional)  |
+| `GOOGLE_CLIENT_SECRET`        | Client secret of that Google OAuth client             |
+
+The Google client is built into the app at build time and is not part of the source. For a local
+build, set `KINGLET_BUILTIN_GOOGLE_CLIENT_ID` and `KINGLET_BUILTIN_GOOGLE_CLIENT_SECRET` when
+running `pnpm desktop:dist`.
 
 ## License
 

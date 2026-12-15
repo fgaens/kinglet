@@ -9,8 +9,10 @@ import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
 import { ServerConfig } from "../config/ServerConfig.ts";
 import { SecretStore } from "../secrets/SecretStore.ts";
 import {
+  GOOGLE_CLIENT,
   MICROSOFT_CLIENT_ID,
   providerDefinitions,
+  type BuiltinGoogleClient,
   type OAuthProviderDefinition,
 } from "./providers.ts";
 
@@ -20,6 +22,8 @@ export interface OAuthClient {
   readonly clientId: string;
   readonly clientSecret: Option.Option<Redacted.Redacted<string>>;
 }
+
+const nonEmpty = (value: string) => Option.filter(Option.some(value.trim()), (text) => text !== "");
 
 const StoredGoogleClient = Schema.fromJsonString(
   Schema.Struct({ clientId: Schema.String, clientSecret: Schema.String }),
@@ -33,6 +37,7 @@ interface ClientEntry {
 }
 
 export interface OAuthClientsOptions {
+  readonly builtinGoogleClient: BuiltinGoogleClient;
   readonly builtinMicrosoftClientId: string;
   readonly definitions: Record<OAuthProvider, OAuthProviderDefinition>;
 }
@@ -63,6 +68,12 @@ export class OAuthClients extends Context.Service<
           ),
         );
 
+      const builtinGoogle: Option.Option<OAuthClient> = Option.zipWith(
+        nonEmpty(options.builtinGoogleClient.clientId),
+        nonEmpty(options.builtinGoogleClient.clientSecret),
+        (clientId, secret) => ({ clientId, clientSecret: Option.some(Redacted.make(secret)) }),
+      );
+
       const google: Effect.Effect<ClientEntry> = Effect.gen(function* () {
         if (Option.isSome(env.googleClientId) || Option.isSome(env.googleClientSecret)) {
           const missing = Option.isNone(env.googleClientId)
@@ -79,17 +90,26 @@ export class OAuthClients extends Context.Service<
           return entry;
         }
         const stored = yield* storedGoogle;
-        const entry: ClientEntry = {
-          source: Option.isSome(stored) ? "settings" : "none",
-          client: Option.map(stored, (value): OAuthClient => ({
-            clientId: value.clientId,
-            clientSecret: Option.some(Redacted.make(value.clientSecret)),
-          })),
-          missing: Option.isSome(stored)
-            ? null
-            : "Google sign-in needs your own Google Cloud OAuth client (Desktop app).",
-          editable: true,
-        };
+        if (Option.isSome(stored)) {
+          const entry: ClientEntry = {
+            source: "settings",
+            client: Option.some<OAuthClient>({
+              clientId: stored.value.clientId,
+              clientSecret: Option.some(Redacted.make(stored.value.clientSecret)),
+            }),
+            missing: null,
+            editable: true,
+          };
+          return entry;
+        }
+        const entry: ClientEntry = Option.isSome(builtinGoogle)
+          ? { source: "builtin", client: builtinGoogle, missing: null, editable: true }
+          : {
+              source: "none",
+              client: Option.none(),
+              missing: "Google sign-in needs your own Google Cloud OAuth client (Desktop app).",
+              editable: true,
+            };
         return entry;
       });
 
@@ -182,6 +202,7 @@ export class OAuthClients extends Context.Service<
   static readonly layer = Layer.effect(
     OAuthClients,
     OAuthClients.make({
+      builtinGoogleClient: GOOGLE_CLIENT,
       builtinMicrosoftClientId: MICROSOFT_CLIENT_ID,
       definitions: providerDefinitions,
     }),

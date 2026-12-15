@@ -9,7 +9,12 @@ import { transportOptions } from "../src/mail/smtp/SmtpSender.ts";
 import { GOOGLE_CLIENT_KEY, OAuthClients } from "../src/oauth/OAuthClients.ts";
 import { OAuthLogins, PENDING_TTL } from "../src/oauth/OAuthLogins.ts";
 import { challengeFor, createPkce } from "../src/oauth/pkce.ts";
-import { buildAuthorizeUrl, providerDefinitions, redirectUriFor } from "../src/oauth/providers.ts";
+import {
+  buildAuthorizeUrl,
+  providerDefinitions,
+  redirectUriFor,
+  type BuiltinGoogleClient,
+} from "../src/oauth/providers.ts";
 import { readIdToken } from "../src/oauth/tokenEndpoint.ts";
 import { SecretStore } from "../src/secrets/SecretStore.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
@@ -32,6 +37,7 @@ const jane = { email: "jane@example.com", name: "Jane Doe" };
 interface Setup {
   readonly env?: OAuthEnv;
   readonly microsoftClientId?: string;
+  readonly googleClient?: BuiltinGoogleClient;
   readonly ttl?: Duration.Duration;
   readonly configure?: (tokens: FakeTokenServer) => void;
 }
@@ -61,6 +67,7 @@ const withOAuthApp = <A, E>(
       oauthClients: Layer.effect(
         OAuthClients,
         OAuthClients.make({
+          builtinGoogleClient: setup.googleClient ?? { clientId: "", clientSecret: "" },
           builtinMicrosoftClientId: setup.microsoftClientId ?? "",
           definitions,
         }),
@@ -297,6 +304,69 @@ describe("OAuth clients", () => {
           const refused = yield* client["oauth.clearGoogleClient"]().pipe(Effect.flip);
           expect(refused.reason).toBe("notConfigured");
           expect((yield* client["oauth.providers"]())[0]?.source).toBe("env");
+        }),
+    ),
+  );
+
+  it.live("uses the built-in Google client until the user saves their own", () =>
+    withOAuthApp(
+      {
+        env: noOAuthEnv,
+        googleClient: {
+          clientId: "builtin-client.apps.googleusercontent.com",
+          clientSecret: "builtin-secret",
+        },
+      },
+      (context) =>
+        Effect.gen(function* () {
+          const { client } = context;
+          const builtin = {
+            provider: "google",
+            configured: true,
+            source: "builtin",
+            clientId: "builtin-client.apps.googleusercontent.com",
+            editable: true,
+            missing: null,
+          };
+          const before = yield* client["oauth.providers"]();
+          expect(before[0]).toEqual(builtin);
+          expect(JSON.stringify(before)).not.toContain("builtin-secret");
+
+          const { url, result } = yield* signIn(context);
+          expect(result._tag).toBe("Success");
+          expect(url.searchParams.get("client_id")).toBe(
+            "builtin-client.apps.googleusercontent.com",
+          );
+          const [exchange] = context.tokens.grants("authorization_code");
+          expect(exchange?.params["client_secret"]).toBe("builtin-secret");
+
+          yield* client["oauth.setGoogleClient"]({
+            clientId: "test-client.apps.googleusercontent.com",
+            clientSecret: "test-secret",
+          });
+          expect((yield* client["oauth.providers"]())[0]).toMatchObject({
+            source: "settings",
+            clientId: "test-client.apps.googleusercontent.com",
+          });
+
+          yield* client["oauth.clearGoogleClient"]();
+          expect((yield* client["oauth.providers"]())[0]).toEqual(builtin);
+        }),
+    ),
+  );
+
+  it.live("ignores a built-in Google client without a secret", () =>
+    withOAuthApp(
+      {
+        env: noOAuthEnv,
+        googleClient: { clientId: "builtin-client.apps.googleusercontent.com", clientSecret: " " },
+      },
+      ({ client }) =>
+        Effect.gen(function* () {
+          expect((yield* client["oauth.providers"]())[0]).toMatchObject({
+            configured: false,
+            source: "none",
+          });
         }),
     ),
   );

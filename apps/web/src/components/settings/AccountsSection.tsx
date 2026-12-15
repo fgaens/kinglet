@@ -229,7 +229,7 @@ export const removeDescription =
   "Kinglet forgets this account, its downloaded mail and its saved password or sign-in. Mail on the server is not touched.";
 
 export const clearGoogleDescription =
-  "Google sign-in stops working until you save a client again. Gmail accounts that sign in with Google cannot sync meanwhile.";
+  "Kinglet forgets this client. Gmail accounts that signed in with it cannot sync until you save it again or sign in again with another client.";
 
 export function SignInClientRow(props: {
   readonly status: OAuthProviderStatus;
@@ -263,6 +263,9 @@ export function SignInClientRow(props: {
         ) : null}
         {status.editable && status.source === "none" && props.onChange !== undefined ? (
           <Button onClick={props.onChange}>Set up</Button>
+        ) : null}
+        {status.editable && status.source === "builtin" && props.onChange !== undefined ? (
+          <Button onClick={props.onChange}>Use your own</Button>
         ) : null}
       </div>
       {status.clientId === null ? null : (
@@ -311,7 +314,7 @@ function SignInClients(props: { readonly providers: ReadonlyArray<OAuthProviderS
             >
               {editing && status.editable ? (
                 <GoogleClientForm
-                  initialClientId={status.clientId ?? ""}
+                  initialClientId={status.source === "settings" ? (status.clientId ?? "") : ""}
                   onSaved={() => setEditing(false)}
                   onCancel={() => setEditing(false)}
                 />
