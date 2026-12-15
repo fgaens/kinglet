@@ -319,7 +319,7 @@ describe("mail MCP tools", () => {
         const first = yield* pendingApproval(client, threadId);
         expect(first._tag === "Approval" && first.toolName).toBe("set_sender_destination");
         expect(first._tag === "Approval" && first.detail).toContain(
-          "Move Weekly News <news@example.org> from Imbox to The Feed",
+          "Move Weekly News <news@example.org> from Inbox to The Feed",
         );
         yield* client["threads.respond"]({ threadId, approvalId: first.id, decision: "decline" });
         const declined = yield* Fiber.join(declining);

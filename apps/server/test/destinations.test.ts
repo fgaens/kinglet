@@ -71,7 +71,7 @@ describe("destinationForCategory", () => {
 });
 
 describe("sender destinations", () => {
-  it.live("puts every sender in the Imbox until moved, for past and future mail", () => {
+  it.live("puts every sender in the Inbox until moved, for past and future mail", () => {
     const fake = new FakeMailServer();
     fake.deliver("INBOX", "Dinner plans", { from: jane });
     fake.deliver("INBOX", "This week", { from: news });
@@ -165,7 +165,7 @@ describe("sender destinations", () => {
     );
   });
 
-  it.live("marks all Feed mail read without touching the Imbox", () => {
+  it.live("marks all Feed mail read without touching the Inbox", () => {
     const fake = new FakeMailServer();
     fake.deliver("INBOX", "Dinner plans", { from: jane });
     fake.deliver("INBOX", "This week", { from: news });
@@ -267,7 +267,7 @@ describe("sender destinations", () => {
     );
   });
 
-  it.live("notifies only about Imbox senders and triages only Imbox mail", () => {
+  it.live("notifies only about Inbox senders and triages only Inbox mail", () => {
     const fake = new FakeMailServer();
     fake.deliver("INBOX", "Dinner plans", { from: jane, flags: { seen: true } });
     const agent = new FakeAgent("claude", (turn) => {

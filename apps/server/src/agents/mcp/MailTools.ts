@@ -261,7 +261,7 @@ const ListSenders = Tool.make("list_senders", {
 
 const SetSenderDestination = Tool.make("set_sender_destination", {
   description:
-    "Move a sender to the Imbox, The Feed or Paper Trail. Applies to all their past and future mail; nothing is moved on the mail server. Asks the user first.",
+    "Move a sender to the Inbox, The Feed or Paper Trail. Applies to all their past and future mail; nothing is moved on the mail server. Asks the user first.",
   parameters: Schema.Struct({
     address: Schema.String.check(Schema.isMinLength(3)),
     destination: SenderDestination,

@@ -12,7 +12,7 @@ order: messages of a muted conversation SHALL NOT be notified; while the Screene
 from pending or denied senders SHALL NOT be notified; messages of a watched conversation SHALL be
 notified; messages from a sender whose preference is `never` SHALL NOT be notified; messages from
 a sender whose preference is `always` SHALL be notified whatever their destination; messages from
-senders outside the Imbox SHALL NOT be notified; other messages SHALL follow the new-mail policy:
+senders outside the Inbox SHALL NOT be notified; other messages SHALL follow the new-mail policy:
 `imbox` notifies, `selected` does not, `smart` asks triage. Messages loaded as older history and
 messages present before an account was added SHALL NOT be notified.
 
@@ -39,11 +39,11 @@ messages present before an account was added SHALL NOT be notified.
 - **THEN** a notification is streamed
 
 #### Scenario: Never
-- **WHEN** `jane@example.com` is in the Imbox with preference `never` and sends a message
+- **WHEN** `jane@example.com` is in the Inbox with preference `never` and sends a message
 - **THEN** no notification is streamed
 
 #### Scenario: Selected
-- **WHEN** the policy is `selected` and an Imbox sender with preference `default` sends a message
+- **WHEN** the policy is `selected` and an Inbox sender with preference `default` sends a message
 - **THEN** no notification is streamed
 
 #### Scenario: Several messages at once
@@ -126,7 +126,7 @@ conversation. Accounts that are removed SHALL lose their watched conversations.
 - **THEN** no notification is streamed
 
 ### Requirement: Smart new-mail notifications
-Under policy `smart` the system SHALL label new Imbox messages that would otherwise follow the
+Under policy `smart` the system SHALL label new Inbox messages that would otherwise follow the
 policy with triage, reusing stored labels and triaging the rest in one turn of the first available
 agent, storing those labels like a triage run. It SHALL notify messages labelled `reply` or
 `action` with the label's reason, SHALL NOT notify messages with another label, and SHALL notify

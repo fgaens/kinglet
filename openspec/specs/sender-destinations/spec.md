@@ -1,7 +1,7 @@
 # sender-destinations Specification
 
 ## Purpose
-Defines sender destinations: how Kinglet routes each sender's mail to the Imbox, The Feed or Paper
+Defines sender destinations: how Kinglet routes each sender's mail to the Inbox, The Feed or Paper
 Trail as a local layer over IMAP, and how the user and the assistant change a sender's destination.
 
 ## Requirements
@@ -9,31 +9,33 @@ Trail as a local layer over IMAP, and how the user and the assistant change a se
 ### Requirement: Sender destinations
 The system SHALL keep at most one destination per normalized sender address across all accounts:
 `imbox`, `feed` or `paperTrail`. A sender without a destination, and mail without a sender address,
-SHALL belong to the Imbox. Destinations SHALL work whether the Screener is on or off, SHALL never
+SHALL belong to the Inbox. Destinations SHALL work whether the Screener is on or off, SHALL never
 move, change or delete mail on the server, and a change SHALL apply to the sender's past and future
 mail.
 
 #### Scenario: Default
 - **WHEN** mail arrives from `jane@example.com`, who has no destination
-- **THEN** it is listed in the Imbox
+- **THEN** it is listed in the Inbox
 
 #### Scenario: Move sender to The Feed
-- **WHEN** the Imbox holds two messages from `news@example.org` and the user moves that sender to The
+- **WHEN** the Inbox holds two messages from `news@example.org` and the user moves that sender to The
   Feed
-- **THEN** both messages leave the Imbox and are listed in The Feed, and a third message from
+- **THEN** both messages leave the Inbox and are listed in The Feed, and a third message from
   `News@Example.org` that arrives later is listed in The Feed too
 
 #### Scenario: Screener off
 - **WHEN** the Screener is off and the user moves `receipts@example.com` to Paper Trail
 - **THEN** that sender's mail is listed in Paper Trail and the sender has no screening decision
 
-### Requirement: Imbox and account inboxes
-"Imbox" SHALL list the inbox mail of all accounts whose sender's destination is `imbox`. Each
-account's Inbox folder SHALL keep listing all mail in the folder regardless of destination.
+### Requirement: Inbox and account inboxes
+The "Inbox" entry at the top of the sidebar SHALL list the inbox mail of all accounts whose sender's
+destination is the Inbox (stored as `imbox`). Each account's own Inbox folder SHALL keep listing all
+mail in the folder regardless of destination.
 
 #### Scenario: Raw folder
 - **WHEN** `news@example.org` is in The Feed
-- **THEN** its mail is not in the Imbox but is still listed in the account's Inbox
+- **THEN** its mail is not in the Inbox at the top of the sidebar but is still listed in the account's own
+  Inbox folder
 
 ### Requirement: The Feed
 The sidebar SHALL show "The Feed" with the unread count of Feed mail. The Feed SHALL list inbox mail
@@ -62,13 +64,13 @@ open in the reader.
 
 ### Requirement: Move sender to
 From the reader toolbar and with the `d` key the user SHALL be able to move the current message's
-sender to the Imbox, The Feed or Paper Trail. When the message no longer belongs to the shown view,
+sender to the Inbox, The Feed or Paper Trail. When the message no longer belongs to the shown view,
 the next message SHALL be selected.
 
 #### Scenario: Shortcut
-- **WHEN** a message from `news@example.org` is open in the Imbox and the user presses `d` and picks
+- **WHEN** a message from `news@example.org` is open in the Inbox and the user presses `d` and picks
   The Feed
-- **THEN** the sender's mail moves to The Feed and the next Imbox message is selected
+- **THEN** the sender's mail moves to The Feed and the next Inbox message is selected
 
 ### Requirement: Destination suggestions
 The user SHALL be able to ask the selected assistant to suggest a category for existing senders
@@ -81,7 +83,7 @@ by themselves.
 - **WHEN** the assistant answers that `news@example.org` is a newsletter and `jane@example.com` a
   person
 - **THEN** `news@example.org` shows the proposal The Feed, `jane@example.com` shows none, both stay
-  in the Imbox, and applying the proposal moves `news@example.org` to The Feed
+  in the Inbox, and applying the proposal moves `news@example.org` to The Feed
 
 ### Requirement: Destinations settings
 Settings SHALL have a Destinations section with the number of senders per destination and a sender

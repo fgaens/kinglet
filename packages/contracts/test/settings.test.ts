@@ -9,7 +9,7 @@ import {
 } from "../src/settings.ts";
 
 describe("notification settings", () => {
-  it("defaults to all Imbox mail and every assistant notification", () => {
+  it("defaults to all Inbox mail and every assistant notification", () => {
     expect(DEFAULT_SERVER_SETTINGS.notifications).toEqual({
       newMail: "imbox",
       assistant: { finished: true, approval: true, question: true, failed: true },

@@ -118,7 +118,7 @@ describe("AllowButton", () => {
     act(() => button("Allow news@example.org to…")?.click());
     const items = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
     expect(items.map((item) => item.textContent)).toEqual([
-      "Allow to Imbox",
+      "Allow to Inbox",
       "Allow to The Feed",
       "Allow to Paper Trail",
     ]);
@@ -215,7 +215,7 @@ describe("BundleList", () => {
 });
 
 describe("proposalOf", () => {
-  it("proposes only untouched, wanted senders whose category leaves the Imbox", () => {
+  it("proposes only untouched, wanted senders whose category leaves the Inbox", () => {
     expect(proposalOf(info({ suggestion: suggestion("newsletter") }))).toBe("feed");
     expect(proposalOf(info({ suggestion: suggestion("notification") }))).toBe("paperTrail");
     expect(proposalOf(info({ suggestion: suggestion("person") }))).toBeNull();
@@ -275,7 +275,7 @@ describe("DestinationsForm", () => {
       />,
     );
     const counts = container.querySelector('[aria-label="Senders per destination"]');
-    expect(counts?.textContent).toContain("Imbox12 senders");
+    expect(counts?.textContent).toContain("Inbox12 senders");
     expect(counts?.textContent).toContain("The Feed1 sender");
     expect(counts?.textContent).toContain("Paper Trail4 senders");
     expect(container.textContent).toContain("The assistant suggests moving 1 sender");
@@ -293,7 +293,7 @@ describe("DestinationsForm", () => {
     const jane = container.querySelector('[aria-label="jane@example.com"]');
     expect(jane?.textContent).not.toContain("Allowed");
     const paperTrail = jane?.querySelector<HTMLButtonElement>('[aria-label="Paper Trail"]');
-    expect(jane?.querySelector('[aria-label="Imbox"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(jane?.querySelector('[aria-label="Inbox"]')?.getAttribute("aria-checked")).toBe("true");
     act(() => paperTrail?.click());
     expect(on.onSetDestination).toHaveBeenLastCalledWith("jane@example.com", "paperTrail");
     expect(button("Screen out")).toBeUndefined();
@@ -346,7 +346,7 @@ describe("DestinationsForm", () => {
 describe("destination scopes", () => {
   it("names, compares and keys the new scopes", () => {
     const feed = { _tag: "destination", destination: "feed" } as const;
-    expect(scopeTitle({ _tag: "allInboxes" })).toBe("Imbox");
+    expect(scopeTitle({ _tag: "allInboxes" })).toBe("Inbox");
     expect(scopeTitle(feed)).toBe("The Feed");
     expect(sameScope(feed, { _tag: "destination", destination: "feed" })).toBe(true);
     expect(sameScope(feed, { _tag: "destination", destination: "paperTrail" })).toBe(false);

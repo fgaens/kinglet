@@ -110,7 +110,7 @@ describe("automatic triage", () => {
     );
   });
 
-  it.live("labels new Imbox mail and leaves older, read and Feed mail alone", () => {
+  it.live("labels new Inbox mail and leaves older, read and Feed mail alone", () => {
     const claude = new FakeAgent("claude", labelling({ "Lunch on Friday?": "reply" }));
     return withAutomation(claude, (client, fake) =>
       Effect.gen(function* () {

@@ -210,10 +210,10 @@ export function DestinationsForm(props: {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted">
-        Every sender has a destination. The Imbox is for people and mail that needs you, The Feed
+        Every sender has a destination. The Inbox is for people and mail that needs you, The Feed
         for newsletters to read when you have time, Paper Trail for receipts and notifications. Only
-        Imbox mail gets triaged and, unless you choose otherwise per sender, notifies you. Each
-        account's Inbox still shows everything, and nothing moves on your mail server.
+        Inbox mail gets triaged and, unless you choose otherwise per sender, notifies you. The Inbox
+        folder under each account still shows everything, and nothing moves on your mail server.
       </p>
       <ul className="grid grid-cols-3 gap-2" aria-label="Senders per destination">
         {SENDER_DESTINATIONS.map((destination) => {

@@ -394,7 +394,7 @@ export function ScreenerView(props: {
       </header>
       <p className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted">
         {props.view === "pending"
-          ? "First-time senders wait here. Allow them into the Imbox, The Feed or Paper Trail, or deny to keep their mail out. Nothing is deleted."
+          ? "First-time senders wait here. Allow them into the Inbox, The Feed or Paper Trail, or deny to keep their mail out. Nothing is deleted."
           : "Mail from these senders stays out of your inbox. Allow a sender to bring it back."}
       </p>
       <div className="min-h-0 flex-1 overflow-y-auto">
