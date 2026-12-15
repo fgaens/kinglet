@@ -310,4 +310,8 @@ export const migrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE accounts ADD COLUMN signature TEXT NOT NULL DEFAULT ''`;
   }),
+  "0018_account_color": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE accounts ADD COLUMN color TEXT`;
+  }),
 };

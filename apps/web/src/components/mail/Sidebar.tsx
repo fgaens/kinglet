@@ -1,5 +1,11 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { Account, Mailbox, MailboxRole, MessageListScope } from "@kinglet/contracts";
+import type {
+  Account,
+  AccountColor,
+  Mailbox,
+  MailboxRole,
+  MessageListScope,
+} from "@kinglet/contracts";
 import { AsyncResult } from "effect/reactivity";
 import {
   Archive,
@@ -24,6 +30,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useOAuthSignIn } from "../../hooks/useOAuthSignIn.ts";
+import { accountColorClass, visibleAccountColors } from "../../lib/accountColors.ts";
 import {
   accountsAtom,
   mailboxesAtom,
@@ -127,6 +134,7 @@ function SignInAgain(props: { readonly account: Account }) {
 
 function AccountSection(props: {
   readonly account: Account;
+  readonly color: AccountColor | null;
   readonly mailboxes: ReadonlyArray<Mailbox>;
   readonly onSelect: (scope: MessageListScope) => void;
 }) {
@@ -137,6 +145,9 @@ function AccountSection(props: {
   return (
     <section className="mt-4">
       <div className="group flex items-center gap-1.5 px-2 pb-1">
+        {props.color === null ? null : (
+          <span className={`h-3.5 w-1 shrink-0 rounded-full ${accountColorClass[props.color]}`} />
+        )}
         <ProviderIcon preset={props.account.preset} size="sm" />
         <h2 className="min-w-0 flex-1 truncate text-xs font-semibold tracking-wide text-muted uppercase">
           {props.account.email}
@@ -199,6 +210,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
   }, [screenerOn, listView, setListView]);
 
   const accountList = AsyncResult.getOrElse(accounts, () => []);
+  const colors = visibleAccountColors(accountList);
   const mailboxList = AsyncResult.getOrElse(mailboxes, () => []);
   const destinations = AsyncResult.getOrElse(useAtomValue(destinationSummaryAtom), () => null);
   const replyLater = waitingEntries(
@@ -292,6 +304,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
         <AccountSection
           key={account.id}
           account={account}
+          color={colors.get(account.id) ?? null}
           mailboxes={mailboxList.filter((mailbox) => mailbox.accountId === account.id)}
           onSelect={select}
         />

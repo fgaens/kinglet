@@ -2,6 +2,7 @@ import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   DESTINATION_LABELS,
   type Account,
+  type AccountColor,
   type MessageListScope,
   type MessageSummary,
   type MessageTriage,
@@ -18,6 +19,7 @@ import {
   SquarePen,
 } from "lucide-react";
 import { useState } from "react";
+import { accountColorClass, visibleAccountColors } from "../../lib/accountColors.ts";
 import { displayName, formatListDate } from "../../lib/format.ts";
 import { visibleMessages } from "../../lib/visibleMessages.ts";
 import {
@@ -40,15 +42,6 @@ import { rowReplyLater, waitingEntries, type RowReplyLater } from "../../state/r
 import { Button, IconButton } from "../ui/Button.tsx";
 import { ReplyLaterBar } from "./ReplyLaterBar.tsx";
 import { TriageBadge, TriageBar } from "./TriageBar.tsx";
-
-const accountColors = [
-  "bg-accent",
-  "bg-sky-500",
-  "bg-emerald-500",
-  "bg-amber-500",
-  "bg-rose-500",
-  "bg-violet-500",
-];
 
 export function ReplyLaterToggle(props: {
   readonly state: RowReplyLater;
@@ -112,7 +105,7 @@ export function DraftBadge(props: { readonly draft: ReplyLaterDraft | null }) {
 export function MessageRow(props: {
   readonly message: MessageSummary;
   readonly selected: boolean;
-  readonly accountColor: string | null;
+  readonly accountColor: AccountColor | null;
   readonly triage: MessageTriage | undefined;
   readonly snoozedUntil: string | undefined;
   readonly replyLater?: RowReplyLater | undefined;
@@ -137,7 +130,9 @@ export function MessageRow(props: {
             <span className="size-2 shrink-0 rounded-full bg-accent" aria-label="Unread" />
           ) : null}
           {props.accountColor === null ? null : (
-            <span className={`h-3 w-1 shrink-0 rounded-full ${props.accountColor}`} />
+            <span
+              className={`h-3 w-1 shrink-0 rounded-full ${accountColorClass[props.accountColor]}`}
+            />
           )}
           <span className={`min-w-0 flex-1 truncate text-sm ${unread ? "font-semibold" : ""}`}>
             {displayName(message.from[0])}
@@ -242,11 +237,9 @@ export function MessageList(props: {
     scope._tag === "mailbox"
       ? (mailboxes.find((m) => m.id === scope.mailboxId)?.name ?? "Folder")
       : scopeTitle(scope);
+  const colors = visibleAccountColors(accounts);
   const colorFor = (accountId: Account["id"]) =>
-    scope._tag !== "mailbox" && accounts.length > 1
-      ? (accountColors[accounts.findIndex((a) => a.id === accountId) % accountColors.length] ??
-        null)
-      : null;
+    scope._tag === "mailbox" ? null : (colors.get(accountId) ?? null);
 
   const list = AsyncResult.getOrElse(result, () => null);
   const inboxView = scope._tag === "allInboxes";

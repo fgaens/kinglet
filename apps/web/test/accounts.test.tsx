@@ -43,6 +43,7 @@ const account = (overrides: Partial<Account>): Account => ({
   email: "jane@example.com",
   displayName: "Jane Doe",
   signature: "",
+  color: null,
   config: { imap: endpoint, smtp: endpoint, username: "jane@example.com" },
   auth: { _tag: "password" },
   syncStatus: { _tag: "idle", lastSyncedAt: null },

@@ -1,3 +1,4 @@
+export * from "./accountColors.ts";
 export * from "./addresses.ts";
 export * from "./agentAccess.ts";
 export * from "./agents.ts";
