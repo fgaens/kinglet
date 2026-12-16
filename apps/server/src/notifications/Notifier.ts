@@ -1,11 +1,12 @@
-import type {
-  AccountId,
-  AppNotification,
-  AssistantThread,
-  AttentionReason,
-  NewMailItem,
-  ThreadId,
-  ThreadStatus,
+import {
+  isNewMailRun,
+  type AccountId,
+  type AppNotification,
+  type AssistantThread,
+  type AttentionReason,
+  type NewMailItem,
+  type ThreadId,
+  type ThreadStatus,
 } from "@kinglet/contracts";
 import { Context, Duration, Effect, Layer, Option, PubSub, Semaphore, Stream } from "effect";
 import { AgentEvents } from "../agents/AgentEvents.ts";
@@ -161,15 +162,28 @@ const make = (options: NotifierOptions) =>
       };
     };
 
+    const finishedRunOnNewMail = (thread: AssistantThread) =>
+      thread.ruleId === null
+        ? Effect.succeed(false)
+        : agentStore.listItems(thread.id).pipe(
+            Effect.map((items) => {
+              const last = items.findLast((item) => item._tag === "UserMessage");
+              return last?._tag === "UserMessage" && isNewMailRun(last.run);
+            }),
+          );
+
     const checkThreads = threadLock.withPermits(1)(
       Effect.gen(function* () {
         const threads = yield* agentStore.listThreads;
         const enabled = (yield* settings.get).notifications.assistant;
-        const notifications = threads.flatMap((thread) => {
+        const notifications: Array<AppNotification> = [];
+        for (const thread of threads) {
           const notification = attentionFor(thread);
-          if (notification === null || notification._tag !== "ThreadAttention") return [];
-          return enabled[notification.reason] ? [notification] : [];
-        });
+          if (notification === null || notification._tag !== "ThreadAttention") continue;
+          if (!enabled[notification.reason]) continue;
+          if (notification.reason === "finished" && (yield* finishedRunOnNewMail(thread))) continue;
+          notifications.push(notification);
+        }
         const next = threads.map(
           (thread) => [thread.id, snapshot(thread, snapshots.get(thread.id))] as const,
         );

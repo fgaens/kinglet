@@ -283,6 +283,13 @@ const make = Effect.gen(function* () {
       return yield* senders.hiddenAmong(ids);
     });
 
+  const deniedAmong = (ids: ReadonlyArray<MessageId>) =>
+    Effect.gen(function* () {
+      const current = yield* settings.get;
+      if (!current.screener.enabled) return new Set<MessageId>();
+      return yield* senders.deniedAmong(ids);
+    });
+
   const hiddenUnreadByInbox = Effect.gen(function* () {
     const current = yield* settings.get;
     if (!current.screener.enabled) return new Map<MailboxId, number>();
@@ -301,6 +308,7 @@ const make = Effect.gen(function* () {
     decide,
     requireEnabled,
     hiddenAmong,
+    deniedAmong,
     hiddenUnreadByInbox,
     listSenders,
     summary: senders.summary,

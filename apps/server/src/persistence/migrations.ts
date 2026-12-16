@@ -323,4 +323,9 @@ export const migrations = {
     yield* sql`ALTER TABLE threads ADD COLUMN rule_id TEXT`;
     yield* sql`CREATE INDEX threads_rule ON threads (rule_id)`;
   }),
+  "0022_rule_automation": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE mailboxes ADD COLUMN automation_uid INTEGER`;
+    yield* sql`ALTER TABLE message_triage ADD COLUMN rule_id TEXT`;
+  }),
 };

@@ -15,6 +15,7 @@ import {
   SENDER_NOTIFY_LABELS,
   withSignature,
   ReplyLaterId,
+  isMessageScope,
   normalizeSender,
   ruleCovers,
   type AccessLevel,
@@ -82,6 +83,8 @@ export const RULE_NO_ASK_REFUSAL =
   "Nobody is there to answer during a rule run. Skip mail the rule does not clearly apply to and mention it in your report.";
 export const OUT_OF_RUN_REFUSAL =
   "Some of these messages are not part of this run: a run only changes mail in its folders dated on or after its start date. Nothing was changed.";
+export const OUT_OF_NEW_MAIL_RUN_REFUSAL =
+  "Some of these messages are not part of this run: a run on new mail only changes the messages it was started for. Nothing was changed.";
 export const OUT_OF_RUN_SENDER_REFUSAL =
   "This run holds no mail from this sender, so it cannot change how Kinglet handles them. Nothing was changed.";
 export const OUT_OF_RUN_REPLY_LATER_REFUSAL =
@@ -123,9 +126,14 @@ export const accessRefusal = (
   return needs === "cleanup" ? LEVEL_REFUSALS[holder].cleanup : LEVEL_REFUSALS[holder].triage;
 };
 
-export const inRun = (scope: RuleScope, summary: Pick<MessageSummary, "mailboxId" | "date">) =>
-  scope.mailboxIds.includes(summary.mailboxId) &&
-  Date.parse(summary.date) >= Date.parse(scope.since);
+export const inRun = (
+  scope: RuleScope,
+  summary: Pick<MessageSummary, "id" | "mailboxId" | "date">,
+) =>
+  isMessageScope(scope)
+    ? scope.messageIds.includes(summary.id)
+    : scope.mailboxIds.includes(summary.mailboxId) &&
+      Date.parse(summary.date) >= Date.parse(scope.since);
 
 const ToolFailure = Schema.Struct({ error: Schema.String });
 
@@ -707,16 +715,24 @@ export const MailToolHandlers = MailToolkit.toLayer(
         const caller = yield* McpCaller;
         if (caller._tag !== "rule") return;
         if (!messages.every((message) => inRun(caller.scope, message.summary)))
-          return yield* fail(OUT_OF_RUN_REFUSAL);
+          return yield* fail(
+            isMessageScope(caller.scope) ? OUT_OF_NEW_MAIL_RUN_REFUSAL : OUT_OF_RUN_REFUSAL,
+          );
       });
 
     const senderWithinRun = (address: string) =>
       Effect.gen(function* () {
         const caller = yield* McpCaller;
         if (caller._tag !== "rule" || caller.senders.has(address)) return;
-        const since = new Date(caller.scope.since).toISOString();
-        if (!(yield* store.senderHasMailIn(address, caller.scope.mailboxIds, since)))
-          return yield* fail(OUT_OF_RUN_SENDER_REFUSAL);
+        const { scope } = caller;
+        const holds =
+          !isMessageScope(scope) &&
+          (yield* store.senderHasMailIn(
+            address,
+            scope.mailboxIds,
+            new Date(scope.since).toISOString(),
+          ));
+        if (!holds) return yield* fail(OUT_OF_RUN_SENDER_REFUSAL);
       });
 
     const replyLaterWithinRun = (messageId: MessageId) =>

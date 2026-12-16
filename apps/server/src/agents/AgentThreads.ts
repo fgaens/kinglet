@@ -1,5 +1,8 @@
 import {
   AgentError,
+  automationPause,
+  isMessageScope,
+  isNewMailRun,
   ruleCovers,
   toolLabel,
   type AgentProviderKind,
@@ -7,6 +10,7 @@ import {
   type ApprovalDecision,
   type CreateThreadInput,
   type MailRule,
+  type MessageId,
   type RuleRun,
   type ThreadDetail,
   type ThreadId,
@@ -40,7 +44,14 @@ import { AgentProviders } from "./AgentProviders.ts";
 import { AgentUsage } from "./AgentUsage.ts";
 import { AgentStore, newItemId, now, type StoredThread } from "./AgentStore.ts";
 import { accumulateUsage } from "./threadUsage.ts";
-import { ruleRunPrompt, withRuleRun, type RunFolder } from "./rulePrompt.ts";
+import {
+  ruleNewMailText,
+  runMailPrompt,
+  withRuleRun,
+  type RunFolder,
+  type RunMail,
+  type RunMessage,
+} from "./rulePrompt.ts";
 import {
   conversationHistory,
   messageContext,
@@ -65,7 +76,7 @@ interface PendingQuestion {
 interface ReadyRun {
   readonly run: RuleRun;
   readonly rule: MailRule;
-  readonly folders: ReadonlyArray<RunFolder>;
+  readonly mail: RunMail;
 }
 
 interface Turn {
@@ -101,6 +112,12 @@ export const clipToolOutput = (output: string) =>
     : `${output.slice(0, TOOL_OUTPUT_MAX)}\n… ${(output.length - TOOL_OUTPUT_MAX).toLocaleString("en-US")} more characters not shown`;
 
 const notFound = () => new AgentError({ reason: "notFound", message: "Thread not found" });
+
+const senderLabel = (from: ReadonlyArray<{ readonly name: string; readonly address: string }>) => {
+  const first = from[0];
+  if (first === undefined) return "(unknown)";
+  return first.name.trim() === "" ? first.address : `${first.name} <${first.address}>`;
+};
 
 const make = Effect.gen(function* () {
   const store = yield* AgentStore;
@@ -241,10 +258,54 @@ const make = Effect.gen(function* () {
   const usable = (status: { readonly installed: boolean; readonly authenticated: boolean }) =>
     status.installed && status.authenticated;
 
+  const pausedFor = (provider: AgentProviderKind) =>
+    usage.snapshot.pipe(
+      Effect.map((snapshot) =>
+        automationPause(
+          snapshot.find((entry) => entry.provider === provider)?.windows ?? [],
+          new Date(),
+        ),
+      ),
+    );
+
+  const runMessages = (rule: MailRule, messageIds: ReadonlyArray<MessageId>) =>
+    Effect.gen(function* () {
+      const order = new Map(messageIds.map((id, index) => [id, index] as const));
+      const found = (yield* mail.getMessages(messageIds)).toSorted(
+        (a, b) => (order.get(a.summary.id) ?? 0) - (order.get(b.summary.id) ?? 0),
+      );
+      if (found.length === 0) return skipped("its messages are gone");
+      const messages: Array<RunMessage> = [];
+      for (const message of found) {
+        const account = yield* mail.getAccount(message.summary.accountId);
+        if (Option.isNone(account)) return skipped("its messages are gone");
+        if (!ruleCovers(rule, account.value.id))
+          return skipped(`${rule.name} no longer covers ${account.value.email}`);
+        messages.push({
+          id: message.summary.id,
+          from: senderLabel(message.summary.from),
+          subject: message.summary.subject,
+          date: message.summary.date,
+          accountEmail: account.value.email,
+        });
+      }
+      return messages;
+    });
+
+  const runSenders = (scope: RuleRun["scope"]) =>
+    isMessageScope(scope)
+      ? mail.sendersAmong(scope.messageIds)
+      : mail.sendersIn(scope.mailboxIds, new Date(scope.since).toISOString());
+
   const checkRun = (run: RuleRun) =>
     Effect.gen(function* () {
       const rule = (yield* settings.get).assistant.rules.find((entry) => entry.id === run.ruleId);
       if (rule === undefined) return skipped("the rule was deleted", true);
+      if (isMessageScope(run.scope)) {
+        const messages = yield* runMessages(rule, run.scope.messageIds);
+        if (!Array.isArray(messages)) return messages;
+        return readyRun({ run, rule, mail: { _tag: "messages", messages } });
+      }
       const folders: Array<RunFolder> = [];
       for (const mailboxId of run.scope.mailboxIds) {
         const mailbox = yield* mail.getMailbox(mailboxId);
@@ -262,7 +323,11 @@ const make = Effect.gen(function* () {
           accountEmail: account.value.email,
         });
       }
-      return readyRun({ run, rule, folders });
+      return readyRun({
+        run,
+        rule,
+        mail: { _tag: "folders", folders, since: run.scope.since },
+      });
     });
 
   const prepare = (message: { readonly text: string; readonly run?: RuleRun | undefined }) =>
@@ -310,6 +375,15 @@ const make = Effect.gen(function* () {
       return Option.isSome(yield* withUsableProvider(current.value));
     });
 
+  const heldBack = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const head = yield* store.peekQueued(threadId);
+      if (Option.isNone(head) || !isNewMailRun(head.value.run)) return false;
+      const current = yield* store.getThread(threadId);
+      if (Option.isNone(current)) return false;
+      return (yield* pausedFor(current.value.thread.provider)) !== null;
+    });
+
   const takeNextUnlocked = (threadId: ThreadId, ended: ThreadStatus) =>
     Effect.gen(function* () {
       while (true) {
@@ -322,7 +396,7 @@ const make = Effect.gen(function* () {
         if (
           prepared._tag === "ready" &&
           prepared.turn.run !== null &&
-          !(yield* agentForRun(threadId))
+          (!(yield* agentForRun(threadId)) || (yield* heldBack(threadId)))
         ) {
           yield* store.setStatus(threadId, ended);
           return Option.none<Turn>();
@@ -538,12 +612,7 @@ const make = Effect.gen(function* () {
                 level: run.rule.level,
                 scope: run.run.scope,
                 accountIds: run.rule.accountIds,
-                senders: new Set(
-                  yield* mail.sendersIn(
-                    run.run.scope.mailboxIds,
-                    new Date(run.run.scope.since).toISOString(),
-                  ),
-                ),
+                senders: new Set(yield* runSenders(run.run.scope)),
               },
         );
         const { instructions, writingStyle } = (yield* settings.get).assistant;
@@ -554,7 +623,7 @@ const make = Effect.gen(function* () {
             text: prompt,
             cwd: workspace,
             mode: stored.thread.mode,
-            systemPrompt: run === null ? usual : withRuleRun(usual),
+            systemPrompt: run === null ? usual : withRuleRun(usual, run.mail._tag),
             resumeSessionId: stored.providerSessionId,
             mcp: mcpEndpoint,
             requestApproval: run === null ? requestApproval(threadId) : declineInRun(threadId),
@@ -635,8 +704,7 @@ const make = Effect.gen(function* () {
   const promptFor = (stored: StoredThread, turn: Turn, previous: ReadonlyArray<ThreadItem>) =>
     Effect.gen(function* () {
       if (turn.run !== null) {
-        const { rule, folders, run } = turn.run;
-        return `${conversationHistory(previous)}${ruleRunPrompt(rule, folders, run.scope.since)}`;
+        return `${conversationHistory(previous)}${runMailPrompt(turn.run.rule, turn.run.mail)}`;
       }
       if (stored.providerSessionId !== null) return turn.text;
       return `${yield* contextFor(stored)}${conversationHistory(previous)}${turn.text}`;
@@ -803,10 +871,13 @@ const make = Effect.gen(function* () {
   const retry = (threadId: ThreadId, provider: AgentProviderKind) =>
     turnLock.withPermits(1)(retryLocked(threadId, provider));
 
-  const startQueuedUnlocked = (threadId: ThreadId) =>
+  const startQueuedUnlocked = (threadId: ThreadId, options: { readonly newMailOnly: boolean }) =>
     Effect.gen(function* () {
       const found = yield* store.getThread(threadId);
       if (Option.isNone(found) || busy(found.value)) return;
+      const head = yield* store.peekQueued(threadId);
+      if (Option.isNone(head)) return;
+      if (options.newMailOnly && !isNewMailRun(head.value.run)) return;
       const next = yield* takeNextUnlocked(threadId, found.value.thread.status);
       if (Option.isNone(next)) return yield* queueChanged(threadId);
       const items = yield* store.listItems(threadId);
@@ -815,8 +886,32 @@ const make = Effect.gen(function* () {
       });
     });
 
-  const startQueued = (threadId: ThreadId) =>
-    turnLock.withPermits(1)(startQueuedUnlocked(threadId));
+  const startQueued = (threadId: ThreadId, options: { readonly newMailOnly: boolean }) =>
+    turnLock.withPermits(1)(startQueuedUnlocked(threadId, options));
+
+  const resumeHeld = Effect.fn("AgentThreads.resumeHeld")(function* () {
+    for (const stored of yield* store.ruleThreads) {
+      yield* startQueued(stored.thread.id, { newMailOnly: true });
+    }
+  });
+
+  const repeatable = (run: RuleRun, text: string) =>
+    Effect.gen(function* () {
+      if (!isMessageScope(run.scope)) return Option.some({ run, text });
+      const kept: Array<{ readonly id: MessageId; readonly subject: string }> = [];
+      for (const message of yield* mail.getMessages(run.scope.messageIds)) {
+        const mailbox = yield* mail.getMailbox(message.summary.mailboxId);
+        if (Option.isNone(mailbox) || mailbox.value.role === "trash") continue;
+        kept.push({ id: message.summary.id, subject: message.summary.subject });
+      }
+      const order = new Map(run.scope.messageIds.map((id, index) => [id, index] as const));
+      const sorted = kept.toSorted((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+      if (sorted.length === 0) return Option.none();
+      return Option.some({
+        run: { ruleId: run.ruleId, scope: { messageIds: sorted.map((message) => message.id) } },
+        text: ruleNewMailText(sorted),
+      });
+    });
 
   const resumeInterrupted = Effect.fn("AgentThreads.resumeInterrupted")(function* () {
     const resumed: Array<ThreadId> = [];
@@ -827,13 +922,18 @@ const make = Effect.gen(function* () {
         (item) => item._tag === "UserMessage",
       );
       if (last !== undefined && last._tag === "UserMessage" && last.run !== undefined) {
+        const again = yield* repeatable(last.run, last.text);
         yield* store.putItem(threadId, {
           _tag: "Notice",
           id: newItemId(),
           level: "info",
-          text: "Kinglet was closed during this run.",
+          text: Option.isSome(again)
+            ? "Kinglet was closed during this run, so it starts again."
+            : `"${last.text}" did not start again: its messages are gone.`,
           createdAt: now(),
         });
+        if (Option.isSome(again))
+          yield* store.enqueueFirst(threadId, again.value.text, again.value.run);
         yield* changed(threadId);
       }
       resumed.push(threadId);
@@ -882,8 +982,9 @@ const make = Effect.gen(function* () {
         const found = yield* ruleThreadFor(checked.run.rule);
         if (Option.isNone(found)) return yield* noAgentForRules();
         const threadId = found.value.thread.id;
-        if (busy(found.value)) {
+        if (busy(found.value) || isNewMailRun(run)) {
           yield* store.enqueue(threadId, text, run);
+          if (isNewMailRun(run)) yield* startQueuedUnlocked(threadId, { newMailOnly: true });
           yield* queueChanged(threadId);
           return threadId;
         }
@@ -997,6 +1098,7 @@ const make = Effect.gen(function* () {
     answer,
     startRun,
     startQueued,
+    resumeHeld,
     resumeInterrupted,
     syncRules,
     delete: remove,

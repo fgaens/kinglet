@@ -186,6 +186,8 @@ describe("Automation block", () => {
     );
     expect(container.textContent).toContain("Kinglet never sends them");
     expect(container.textContent).toContain("90% used");
+    expect(container.textContent).toContain("is handled afterwards, up to 7 days back");
+    expect(container.textContent).not.toContain("untriaged");
     expect(switchFor("assistant-auto-triage").getAttribute("aria-checked")).toBe("false");
     expect(switchFor("assistant-auto-draft").getAttribute("aria-disabled")).toBe("true");
     act(() => switchFor("assistant-auto-triage").click());

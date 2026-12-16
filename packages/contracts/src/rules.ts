@@ -1,12 +1,14 @@
+import { Effect } from "effect";
 import * as Schema from "effect/Schema";
 import { AccessLevel } from "./agentAccess.ts";
 import { IsoDateTime } from "./baseSchemas.ts";
-import { AccountId, MailboxId, ThreadId } from "./ids.ts";
+import { AccountId, MailboxId, MessageId, ThreadId } from "./ids.ts";
 
 export const MAIL_RULE_LIMIT = 20;
 export const MAIL_RULE_NAME_MAX = 80;
 export const MAIL_RULE_PROMPT_MAX = 2000;
 export const RULE_RUN_FOLDER_MAX = 20;
+export const RULE_RUN_MESSAGE_MAX = 40;
 
 export const MailRuleId = Schema.String.pipe(Schema.brand("MailRuleId"));
 export type MailRuleId = typeof MailRuleId.Type;
@@ -25,6 +27,7 @@ export const MailRule = Schema.Struct({
   ),
   accountIds: Schema.Array(AccountId),
   level: AccessLevel,
+  onNewMail: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type MailRule = typeof MailRule.Type;
 
@@ -86,7 +89,7 @@ export const RULE_LEVEL_HINTS: Record<AccessLevel, string> = {
 export const RULE_NEVER_SENDS =
   "A rule never sends mail or asks you anything: it leaves mail to answer in Reply Later or Waiting, and you send it.";
 
-export const RuleScope = Schema.Struct({
+export const RuleFolderScope = Schema.Struct({
   mailboxIds: Schema.Array(MailboxId).check(
     Schema.isMinLength(1),
     Schema.isMaxLength(RULE_RUN_FOLDER_MAX),
@@ -96,13 +99,31 @@ export const RuleScope = Schema.Struct({
     Schema.makeFilter((value) => !Number.isNaN(Date.parse(value)) || "Expected a date"),
   ),
 });
+export type RuleFolderScope = typeof RuleFolderScope.Type;
+
+export const RuleMessageScope = Schema.Struct({
+  messageIds: Schema.Array(MessageId).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(RULE_RUN_MESSAGE_MAX),
+    Schema.isUnique(),
+  ),
+});
+export type RuleMessageScope = typeof RuleMessageScope.Type;
+
+export const RuleScope = Schema.Union([RuleFolderScope, RuleMessageScope]);
 export type RuleScope = typeof RuleScope.Type;
+
+export const isMessageScope = (scope: RuleScope): scope is RuleMessageScope =>
+  "messageIds" in scope;
 
 export const RuleRun = Schema.Struct({
   ruleId: MailRuleId,
   scope: RuleScope,
 });
 export type RuleRun = typeof RuleRun.Type;
+
+export const isNewMailRun = (run: RuleRun | undefined) =>
+  run !== undefined && isMessageScope(run.scope);
 
 export const RuleRunResult = Schema.Struct({ threadId: ThreadId });
 export type RuleRunResult = typeof RuleRunResult.Type;

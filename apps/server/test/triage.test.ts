@@ -14,8 +14,8 @@ describe("parseTriage", () => {
   it("reads labels from an answer with prose around the JSON", () => {
     const text = `Sure:\n[{"id":"a","category":"Reply","reason":"Asks when you are free"},{"id":"b","category":"promotions"}]\nDone.`;
     expect(parseTriage(text, ids)).toEqual([
-      { messageId: "a", category: "reply", reason: "Asks when you are free" },
-      { messageId: "b", category: "promotions", reason: "" },
+      { messageId: "a", category: "reply", reason: "Asks when you are free", ruleId: null },
+      { messageId: "b", category: "promotions", reason: "", ruleId: null },
     ]);
   });
 
@@ -28,7 +28,7 @@ describe("parseTriage", () => {
       { id: "c" },
     ]);
     expect(parseTriage(text, ids)).toEqual([
-      { messageId: "b", category: "updates", reason: "Receipt" },
+      { messageId: "b", category: "updates", reason: "Receipt", ruleId: null },
     ]);
   });
 
@@ -44,7 +44,7 @@ describe("parseTriage", () => {
   it("finds the labels between other bracketed text", () => {
     const text = `See [1] for the rules.\n[{"id":"a","category":"read","reason":"Weekly [digest]"}]\nThanks [bot]`;
     expect(parseTriage(text, ids)).toEqual([
-      { messageId: "a", category: "read", reason: "Weekly [digest]" },
+      { messageId: "a", category: "read", reason: "Weekly [digest]", ruleId: null },
     ]);
     expect(parseTriage(`${"[".repeat(5000)}${"]".repeat(5000)} [x`, ids)).toEqual([]);
   });

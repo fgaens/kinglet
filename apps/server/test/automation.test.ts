@@ -6,7 +6,7 @@ import type { RuntimeEvent } from "../src/agents/AgentProvider.ts";
 import { FakeAgent, reply, type Script } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
-import { makeTestApp } from "./support/testApp.ts";
+import { makeTempHome, makeTestApp, type TestAppOptions } from "./support/testApp.ts";
 
 const jane = { name: "Jane Doe", address: "jane@example.org" };
 const news = { name: "Weekly News", address: "news@example.org" };
@@ -33,12 +33,24 @@ const labelling =
   };
 
 const triageTurns = (agent: FakeAgent) => agent.turns.filter((turn) => isTriage(turn.text));
+
+const subjectsOf = (turn: { readonly text: string } | undefined) =>
+  turn === undefined
+    ? []
+    : (
+        JSON.parse(
+          turn.text.slice(turn.text.indexOf("<emails>") + 8, turn.text.indexOf("</emails>")),
+        ) as ReadonlyArray<{ readonly subject: string }>
+      ).map((email) => email.subject);
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
 const draftTurns = (agent: FakeAgent) => agent.turns.filter((turn) => !isTriage(turn.text));
 
 const withAutomation = <A, E>(
   agent: FakeAgent,
   body: (client: Client, fake: FakeMailServer) => Effect.Effect<A, E, Scope.Scope>,
   seed: (fake: FakeMailServer) => void = () => undefined,
+  options: Pick<TestAppOptions, "automationRecheck"> = {},
 ) => {
   const fake = new FakeMailServer();
   fake.deliver("INBOX", "Already there", { from: jane });
@@ -53,8 +65,30 @@ const withAutomation = <A, E>(
       ),
     );
     return yield* body(client, fake);
-  }).pipe(Effect.scoped, Effect.provide(makeTestApp({ fake, agents: [agent.adapter] })));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(makeTestApp({ fake, agents: [agent.adapter], ...options })),
+  );
 };
+
+const inboxReady = (client: Client) =>
+  Effect.gen(function* () {
+    const scope = yield* inboxScope(client);
+    yield* eventually(
+      client["messages.list"]({ scope, limit: 50 }).pipe(
+        Effect.map((result) => (result.messages.length > 0 ? true : undefined)),
+      ),
+    );
+  });
+
+const session = <A, E>(
+  options: TestAppOptions,
+  body: (client: Client) => Effect.Effect<A, E, Scope.Scope>,
+) =>
+  Effect.gen(function* () {
+    const client = yield* makeClient;
+    return yield* body(client);
+  }).pipe(Effect.scoped, Effect.provide(makeTestApp(options)));
 
 const arrive = (
   client: Client,
@@ -63,7 +97,7 @@ const arrive = (
   options: Parameters<FakeMailServer["deliver"]>[2] = { from: jane },
 ) =>
   Effect.gen(function* () {
-    fake.deliver("INBOX", subject, options);
+    fake.deliver("INBOX", subject, { date: new Date(), ...options });
     fake.signal();
     const scope = yield* inboxScope(client);
     yield* eventually(
@@ -185,36 +219,41 @@ describe("automatic reply drafts", () => {
 });
 
 describe("automation usage guard", () => {
-  it.live("skips new mail while a usage window is almost full", () => {
-    const claude = new FakeAgent("claude", labelling({}));
-    claude.usageProbe = Effect.succeed({
-      plan: "max",
-      windows: [window("seven_day", "Weekly", 92)],
-      unavailable: null,
-    });
-    return withAutomation(claude, (client, fake) =>
-      Effect.gen(function* () {
-        yield* client["usage.refresh"]();
-        yield* client["settings.update"](on({ autoTriage: true, autoDraft: true }));
-        yield* arrive(client, fake, "Lunch on Friday?");
-        yield* settle;
-        expect(claude.turns).toHaveLength(0);
-        expect(yield* labelOf(client, "Lunch on Friday?")).toBeUndefined();
+  it.live(
+    "holds new mail back while a usage window is almost full and handles it afterwards",
+    () => {
+      const claude = new FakeAgent("claude", labelling({}));
+      claude.usageProbe = Effect.succeed({
+        plan: "max",
+        windows: [window("seven_day", "Weekly", 92)],
+        unavailable: null,
+      });
+      return withAutomation(claude, (client, fake) =>
+        Effect.gen(function* () {
+          yield* client["usage.refresh"]();
+          yield* client["settings.update"](on({ autoTriage: true, autoDraft: true }));
+          yield* arrive(client, fake, "Lunch on Friday?");
+          yield* settle;
+          expect(claude.turns).toHaveLength(0);
+          expect(yield* labelOf(client, "Lunch on Friday?")).toBeUndefined();
 
-        claude.usageProbe = Effect.succeed({
-          plan: "max",
-          windows: [window("seven_day", "Weekly", 40)],
-          unavailable: null,
-        });
-        yield* client["usage.refresh"]();
-        yield* arrive(client, fake, "Dinner on Saturday?");
-        yield* eventually(
-          labelOf(client, "Dinner on Saturday?").pipe(Effect.map((label) => label ?? undefined)),
-        );
-        expect(claude.turns[0]?.text).not.toContain("Lunch on Friday?");
-      }),
-    );
-  });
+          claude.usageProbe = Effect.succeed({
+            plan: "max",
+            windows: [window("seven_day", "Weekly", 40)],
+            unavailable: null,
+          });
+          yield* client["usage.refresh"]();
+          yield* arrive(client, fake, "Dinner on Saturday?");
+          yield* eventually(
+            labelOf(client, "Dinner on Saturday?").pipe(Effect.map((label) => label ?? undefined)),
+          );
+          expect(yield* labelOf(client, "Lunch on Friday?")).toBe("read");
+          expect(triageTurns(claude)).toHaveLength(1);
+          expect(claude.turns[0]?.text).toContain("Lunch on Friday?");
+        }),
+      );
+    },
+  );
 
   it.live("stops drafting once a draft pushes a usage window over the limit", () => {
     const label = labelling({ "Lunch on Friday?": "reply", "Dinner on Saturday?": "reply" });
@@ -232,8 +271,8 @@ describe("automation usage guard", () => {
     return withAutomation(claude, (client, fake) =>
       Effect.gen(function* () {
         yield* client["settings.update"](on({ autoTriage: true, autoDraft: true }));
-        fake.deliver("INBOX", "Lunch on Friday?", { from: jane });
-        fake.deliver("INBOX", "Dinner on Saturday?", { from: jane });
+        fake.deliver("INBOX", "Lunch on Friday?", { from: jane, date: new Date() });
+        fake.deliver("INBOX", "Dinner on Saturday?", { from: jane, date: new Date() });
         fake.signal();
         yield* eventually(
           client["replyLater.list"]().pipe(
@@ -289,6 +328,233 @@ describe("automation with smart notifications", () => {
         yield* settle;
         expect(triageTurns(claude)).toHaveLength(1);
       }),
+    );
+  });
+});
+
+describe("where automatic triage picks up", () => {
+  it.live("starts at the newest message when triage is switched on", () => {
+    const claude = new FakeAgent("claude", labelling({}));
+    return withAutomation(claude, (client, fake) =>
+      Effect.gen(function* () {
+        yield* arrive(client, fake, "While it was off");
+        yield* settle;
+        yield* client["settings.update"](on({ autoTriage: true }));
+        yield* settle;
+        expect(claude.turns).toHaveLength(0);
+
+        yield* arrive(client, fake, "Lunch on Friday?");
+        yield* eventually(
+          labelOf(client, "Lunch on Friday?").pipe(Effect.map((label) => label ?? undefined)),
+        );
+        expect(triageTurns(claude).map(subjectsOf)).toEqual([["Lunch on Friday?"]]);
+      }),
+    );
+  });
+
+  it.live("starts again at the newest message after the server renumbered the inbox", () => {
+    const claude = new FakeAgent("claude", labelling({}));
+    return withAutomation(claude, (client, fake) =>
+      Effect.gen(function* () {
+        yield* client["settings.update"](on({ autoTriage: true }));
+        const [account] = yield* client["accounts.list"]();
+        fake.folders.set("INBOX", {
+          path: "INBOX",
+          role: "inbox",
+          uidValidity: "2",
+          nextUid: 1,
+          messages: [],
+        });
+        fake.deliver("INBOX", "Restored", { from: jane, date: new Date() });
+        yield* client["accounts.syncNow"]({ accountId: account!.id });
+        const scope = yield* inboxScope(client);
+        yield* eventually(
+          client["messages.list"]({ scope, limit: 50 }).pipe(
+            Effect.map((result) =>
+              result.messages.map((message) => message.subject).join() === "Restored"
+                ? true
+                : undefined,
+            ),
+          ),
+        );
+        yield* settle;
+        expect(claude.turns).toHaveLength(0);
+
+        yield* arrive(client, fake, "After the rebuild");
+        yield* eventually(
+          labelOf(client, "After the rebuild").pipe(Effect.map((label) => label ?? undefined)),
+        );
+        expect(triageTurns(claude).map(subjectsOf)).toEqual([["After the rebuild"]]);
+      }),
+    );
+  });
+
+  it.live("leaves the unread mail of a newly added account alone", () => {
+    const claude = new FakeAgent("claude", labelling({}));
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Waiting in the new account", { from: jane, date: new Date() });
+    return session({ fake, agents: [claude.adapter] }, (client) =>
+      Effect.gen(function* () {
+        yield* client["settings.update"](on({ autoTriage: true }));
+        yield* client["accounts.addImap"](input);
+        yield* inboxReady(client);
+        yield* settle;
+        expect(claude.turns).toHaveLength(0);
+
+        yield* arrive(client, fake, "Lunch on Friday?");
+        yield* eventually(
+          labelOf(client, "Lunch on Friday?").pipe(Effect.map((label) => label ?? undefined)),
+        );
+        expect(triageTurns(claude).map(subjectsOf)).toEqual([["Lunch on Friday?"]]);
+      }),
+    );
+  });
+});
+
+describe("catching up on new mail", () => {
+  it.live(
+    "handles mail that arrived while Kinglet was closed, 40 at a time and oldest first",
+    () => {
+      const home = makeTempHome();
+      const fake = new FakeMailServer();
+      fake.deliver("INBOX", "Already there", { from: jane });
+      const claude = new FakeAgent("claude", labelling({}));
+      const options = { fake, home, agents: [claude.adapter] };
+      const mail = Array.from({ length: 50 }, (_, index) => `Mail ${index + 1}`);
+      return Effect.gen(function* () {
+        yield* session(options, (client) =>
+          Effect.gen(function* () {
+            yield* client["accounts.addImap"](input);
+            yield* client["settings.update"](on({ autoTriage: true }));
+            yield* inboxReady(client);
+            yield* settle;
+          }),
+        );
+        fake.deliver("INBOX", "Too old", { from: jane, date: minutesAgo(10 * 24 * 60) });
+        fake.deliver("INBOX", "Read on the phone", {
+          from: jane,
+          date: minutesAgo(90),
+          flags: { seen: true },
+        });
+        mail.forEach((subject, index) =>
+          fake.deliver("INBOX", subject, { from: jane, date: minutesAgo(80 - index) }),
+        );
+        yield* session(options, (client) =>
+          Effect.gen(function* () {
+            yield* eventually(
+              Effect.sync(() => (triageTurns(claude).length >= 2 ? true : undefined)),
+            );
+            yield* settle;
+            expect(triageTurns(claude).map(subjectsOf)).toEqual([
+              mail.slice(0, 40),
+              mail.slice(40),
+            ]);
+            expect(
+              yield* eventually(
+                labelOf(client, "Mail 50").pipe(Effect.map((label) => label ?? undefined)),
+              ),
+            ).toBe("read");
+          }),
+        );
+      });
+    },
+  );
+
+  it.live("handles mail that was held back when Kinglet closed after it opens again", () => {
+    const home = makeTempHome();
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Already there", { from: jane });
+    const claude = new FakeAgent("claude", labelling({}));
+    claude.usageProbe = Effect.succeed({
+      plan: "max",
+      windows: [window("seven_day", "Weekly", 92)],
+      unavailable: null,
+    });
+    const options = { fake, home, agents: [claude.adapter] };
+    return Effect.gen(function* () {
+      yield* session(options, (client) =>
+        Effect.gen(function* () {
+          yield* client["accounts.addImap"](input);
+          yield* client["settings.update"](on({ autoTriage: true }));
+          yield* inboxReady(client);
+          yield* client["usage.refresh"]();
+          yield* arrive(client, fake, "Lunch on Friday?");
+          yield* settle;
+          expect(claude.turns).toHaveLength(0);
+        }),
+      );
+      claude.usageProbe = Effect.succeed({
+        plan: "max",
+        windows: [window("seven_day", "Weekly", 40)],
+        unavailable: null,
+      });
+      yield* session(options, (client) =>
+        Effect.gen(function* () {
+          expect(
+            yield* eventually(
+              labelOf(client, "Lunch on Friday?").pipe(Effect.map((label) => label ?? undefined)),
+            ),
+          ).toBe("read");
+          expect(triageTurns(claude).map(subjectsOf)).toEqual([["Lunch on Friday?"]]);
+        }),
+      );
+    });
+  });
+
+  it.live("handles held-back mail once an agent signs in", () => {
+    const claude = new FakeAgent("claude", labelling({}));
+    claude.authenticated = false;
+    return withAutomation(
+      claude,
+      (client, fake) =>
+        Effect.gen(function* () {
+          yield* client["settings.update"](on({ autoTriage: true }));
+          yield* arrive(client, fake, "Lunch on Friday?");
+          yield* settle;
+          expect(claude.turns).toHaveLength(0);
+
+          claude.authenticated = true;
+          expect(
+            yield* eventually(
+              labelOf(client, "Lunch on Friday?").pipe(Effect.map((label) => label ?? undefined)),
+            ),
+          ).toBe("read");
+        }),
+      undefined,
+      { automationRecheck: "100 millis" },
+    );
+  });
+
+  it.live("handles held-back mail at the next check after the usage window resets", () => {
+    const claude = new FakeAgent("claude", labelling({}));
+    claude.usageProbe = Effect.sync(() => ({
+      plan: "max",
+      windows: [
+        {
+          ...window("seven_day", "Weekly", 92),
+          resetsAt: new Date(Date.now() + 3_000).toISOString() as IsoDateTime,
+        },
+      ],
+      unavailable: null,
+    }));
+    return withAutomation(
+      claude,
+      (client, fake) =>
+        Effect.gen(function* () {
+          yield* client["usage.refresh"]();
+          yield* client["settings.update"](on({ autoTriage: true }));
+          yield* arrive(client, fake, "Lunch on Friday?");
+          yield* settle;
+          expect(claude.turns).toHaveLength(0);
+
+          expect(
+            yield* eventually(
+              labelOf(client, "Lunch on Friday?").pipe(Effect.map((label) => label ?? undefined)),
+            ),
+          ).toBe("read");
+        }),
+      undefined,
+      { automationRecheck: "100 millis" },
     );
   });
 });

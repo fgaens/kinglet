@@ -3,14 +3,15 @@ import {
   ruleCovers,
   type IsoDateTime,
   type MailRuleId,
-  type RuleScope,
+  type MessageId,
+  type RuleFolderScope,
 } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Stream } from "effect";
 import { MailStore } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 import { AgentThreads } from "./AgentThreads.ts";
-import { ruleRunText, type RunFolder } from "./rulePrompt.ts";
+import { ruleNewMailText, ruleRunText, type RunFolder } from "./rulePrompt.ts";
 
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsStore;
@@ -29,7 +30,7 @@ const make = Effect.gen(function* () {
     resumed,
     (threadId) =>
       threads
-        .startQueued(threadId)
+        .startQueued(threadId, { newMailOnly: false })
         .pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Could not start a queued rule run", cause),
@@ -39,7 +40,7 @@ const make = Effect.gen(function* () {
   ).pipe(Effect.forkScoped);
 
   const folderOf = Effect.fn("MailRules.folderOf")(function* (
-    mailboxId: RuleScope["mailboxIds"][number],
+    mailboxId: RuleFolderScope["mailboxIds"][number],
   ) {
     const mailbox = yield* store.getMailbox(mailboxId);
     if (Option.isNone(mailbox))
@@ -62,11 +63,11 @@ const make = Effect.gen(function* () {
     return { folder, accountId: account.value.id };
   });
 
-  const run = Effect.fn("MailRules.run")(function* (ruleId: MailRuleId, input: RuleScope) {
+  const run = Effect.fn("MailRules.run")(function* (ruleId: MailRuleId, input: RuleFolderScope) {
     const rule = (yield* settings.get).assistant.rules.find((entry) => entry.id === ruleId);
     if (rule === undefined)
       return yield* new RuleError({ reason: "notFound", message: "This rule no longer exists" });
-    const scope: RuleScope = {
+    const scope: RuleFolderScope = {
       mailboxIds: input.mailboxIds,
       since: new Date(input.since).toISOString() as IsoDateTime,
     };
@@ -113,7 +114,24 @@ const make = Effect.gen(function* () {
     return { threadId };
   });
 
-  return { run };
+  const runOnNewMail = Effect.fn("MailRules.runOnNewMail")(function* (
+    ruleId: MailRuleId,
+    messageIds: ReadonlyArray<MessageId>,
+  ) {
+    const rule = (yield* settings.get).assistant.rules.find((entry) => entry.id === ruleId);
+    if (rule === undefined || !rule.onNewMail || messageIds.length === 0) return;
+    const order = new Map(messageIds.map((id, index) => [id, index] as const));
+    const messages = (yield* store.getMessages(messageIds))
+      .map((message) => message.summary)
+      .toSorted((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+    if (messages.length === 0) return;
+    yield* threads.startRun({
+      run: { ruleId, scope: { messageIds: messages.map((message) => message.id) } },
+      text: ruleNewMailText(messages),
+    });
+  });
+
+  return { run, runOnNewMail, resumeHeld: threads.resumeHeld() };
 });
 
 export class MailRules extends Context.Service<MailRules, Effect.Success<typeof make>>()(

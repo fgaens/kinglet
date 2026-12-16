@@ -6,7 +6,7 @@ import {
   type AssistantSettings,
   type MailRule,
   type MailRuleId,
-  type RuleScope,
+  type RuleFolderScope,
   type ServerSettingsPatch,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
@@ -54,7 +54,8 @@ export function AutomationForm(props: {
         Let the assistant work when mail arrives. Both switches use your agent's tokens for every
         batch of new Inbox mail. Drafts only wait in Reply Later; Kinglet never sends them.
         Automation pauses while a usage limit of your agent is 90% used or more than 10% ahead of
-        its pace, and mail that arrives meanwhile stays untriaged.
+        its pace. Unread mail that arrives meanwhile, or while Kinglet is closed, is handled
+        afterwards, up to 7 days back.
       </p>
       <ul className="divide-y divide-border rounded-lg border border-border bg-surface-raised">
         <SettingRow
@@ -319,7 +320,7 @@ export function AssistantSection() {
 
   const saveRules = (rules: ReadonlyArray<MailRule>) => save({ rules }, "Could not save the rules");
 
-  const startRun = async (ruleId: MailRuleId, scope: RuleScope) => {
+  const startRun = async (ruleId: MailRuleId, scope: RuleFolderScope) => {
     const exit = await runRule({ payload: { ruleId, scope }, reactivityKeys: ["threads"] });
     if (Exit.isFailure(exit)) return messageOf(exit.cause, "Could not start the rule");
     setSelectedThread(exit.value.threadId);
@@ -361,6 +362,7 @@ export function AssistantSection() {
           accounts={accounts}
           mailboxes={mailboxes}
           agentAvailable={provider !== null}
+          autoTriage={settings?.assistant.autoTriage ?? false}
           today={now}
           newId={() => crypto.randomUUID() as MailRuleId}
           onSave={saveRules}

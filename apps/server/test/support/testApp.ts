@@ -49,6 +49,7 @@ export interface TestAppOptions {
   readonly webDistDir?: string;
   readonly agents?: ReadonlyArray<AgentProviderAdapter>;
   readonly smartTimeout?: Duration.Input;
+  readonly automationRecheck?: Duration.Input;
   readonly oauthEnv?: OAuthEnv;
   readonly unsubscribe?: Layer.Layer<UnsubscribeTransport>;
   readonly discovery?: Layer.Layer<DiscoveryTransport>;
@@ -78,7 +79,15 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
         ? Notifier.layer
         : Notifier.layerWith({ smartTimeout: options.smartTimeout }),
     ),
-    Layer.provideMerge(agentLayer(AgentProviders.fromAdapters(options.agents ?? []), mcp)),
+    Layer.provideMerge(
+      agentLayer(
+        AgentProviders.fromAdapters(options.agents ?? []),
+        mcp,
+        options.automationRecheck === undefined
+          ? {}
+          : { automationRecheck: options.automationRecheck },
+      ),
+    ),
     Layer.provideMerge(options.oauthLogins ?? OAuthLogins.layer),
     Layer.provideMerge(MailFeatures),
     Layer.provideMerge(MailCore),
