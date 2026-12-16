@@ -1,0 +1,97 @@
+## Context
+
+`MailStore.searchMessages` serves the assistant with a `LIKE` query over stored mail. The web client
+lists mail through `messages.list` with a `MessageListScope`; `MessageList` and `useMessageActions`
+(next, previous, archive and open the neighbour) both work on the selected scope.
+
+`syncMailbox` and `loadOlder` take the lowest and highest stored UID of a folder as its loaded range.
+One old message stored by a search would make `loadOlder` skip everything in between, and would keep
+a folder that was never opened from ever loading its newest 500 messages.
+
+## Goals / Non-Goals
+
+**Goals:** one list, one set of actions and one matching rule for stored mail; a search never changes
+anything but its own results.
+
+**Non-Goals:** a full-text index, and making mail servers match words the same way.
+
+## Decisions
+
+### Search is a message list scope
+
+`{ _tag: "search", query, accountId, mailboxId, unread, attachments }`. `messages.list` returns the
+results and `messages.loadOlder` runs the server search, so rows, paging, shortcuts and reader actions
+work unchanged. A separate RPC and result list would need its own copy of all of these.
+`MessageListResult` gets an optional `search` with the server search's state (`none`, `running`,
+`done`), whether there is more, and the failed accounts.
+
+All search scopes share one reactivity key, `messages:search`, invalidated with the other message
+lists. `messageListAtom` splits its key on `|`, which a search text can contain; it has to split on
+the last one.
+
+### Keep `LIKE`
+
+The current query took about 100 ms on 20 000 made-up messages with 800 words each (in-memory SQLite,
+M-series Mac). FTS5 needs triggers and a backfill, and only matches from the start of a word. SQLite's
+`LIKE` ignores case for ASCII only, so a word with other letters is matched as typed, in lower case,
+in upper case and capitalized.
+
+### `messages.found` marks mail outside the loaded range
+
+A found message has to be a normal row, because opening, moving and replying take a message id. The
+column is 0 for synced mail. Sync clears it when it stores the same UID; a search never sets it on a
+row that is already loaded. Rows with `found = 1` are left out of:
+
+| Where | Why |
+|---|---|
+| `uidBounds`, `inboxWatermarks`, `inboxMessagesAbove` | the loaded range and what counts as new mail |
+| `inboxFilter`, the `mailbox` scope | lists, counts, bundles, triage |
+| `messagesWithoutBody` | fetching inbox texts ahead |
+| `mutedInboxMessages` | a search must not archive mail |
+| `undecidedInboxMessages`, `grandfather` in `SenderStore` | a search must not decide on senders |
+
+Alternative: load the folder back to the oldest match. That could mean tens of thousands of headers
+for one result.
+
+A folder that was never synced has no stored UIDVALIDITY, so the search stores it, and discards the
+folder's messages when it differs, as a sync does.
+
+### What the server search does
+
+`MailConnection.search(path, words, unread)` returns matching UIDs. imapflow compiles
+`{ text: ["a", "b"] }` to `TEXT a b`, which is not valid IMAP, so the adapter searches per word and
+keeps the UIDs found for all. A refused search returns `false`, which becomes an error instead of "no
+results".
+
+- Folders: the selected one, or all but Trash, Junk and Flagged. An account with an `all` folder
+  (Gmail) only searches its inbox and that folder.
+- Per folder: the newest 100 matches that are not in this search's results yet. Headers are fetched
+  for matches that are not loaded and for found rows that match locally; those the server no longer
+  has are deleted.
+- "Attachments" has no IMAP equivalent and is applied to the stored rows. Fewer than 100 results can
+  so be added per step.
+- `MailSearch` remembers the found ids of the last 20 searches in memory, because the server can match
+  text that Kinglet has not stored. After a restart the user presses Enter again.
+
+### A connection of its own
+
+IMAP runs one command at a time, and searching the text of a large folder can take long. The search
+opens its own connection per account through `MailSync.withTarget` and closes it when done, instead
+of using the one that opens and syncs mail.
+
+## Risks / Trade-offs
+
+- [A server matches whole words only, such as Gmail] → "invoi" finds less on the server than in
+  Kinglet; the local results stay listed.
+- [A new query on `messages` forgets `found`] → `inboxFilter` covers the inbox queries, and a store
+  test checks every row of the table above.
+- [A provider limits the number of connections] → one extra per account, only during a search.
+- [A found message is snoozed and wakes up] → it is unread on the server, but only listed in the inbox
+  once that is loaded far enough back. Today an old message also returns at its own date.
+
+## Migration Plan
+
+One column, `messages.found INTEGER NOT NULL DEFAULT 0`. Existing rows are synced mail, so 0 is right.
+
+`add-mail-rules` loads folders back to a date and `add-waiting-tools` waits for a folder's first sync.
+Both use the loaded range and work in either order with this change.
