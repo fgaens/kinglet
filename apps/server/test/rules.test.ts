@@ -5,8 +5,10 @@ import type {
   AccountId,
   IsoDateTime,
   MailboxId,
+  MailboxRole,
   MailRule,
   MailRuleId,
+  MessageId,
   ThreadDetail,
   ThreadId,
 } from "@kinglet/contracts";
@@ -21,7 +23,9 @@ import {
 } from "../src/agents/AgentProvider.ts";
 import {
   OUT_OF_RUN_REFUSAL,
+  OUT_OF_RUN_REPLY_LATER_REFUSAL,
   OUT_OF_RUN_SENDER_REFUSAL,
+  OUT_OF_RUN_WAITING_REFUSAL,
   RULE_NEEDS_EMAIL_REFUSAL,
   RULE_NO_ASK_REFUSAL,
   RULE_NO_PERMANENT_DELETE_REFUSAL,
@@ -31,12 +35,12 @@ import {
 import { McpRoute } from "../src/agents/mcp/McpRoute.ts";
 import { ruleRunPrompt, ruleRunText } from "../src/agents/rulePrompt.ts";
 import { MailStore } from "../src/mail/MailStore.ts";
-import { MailSync, OLDER_PAGE } from "../src/mail/MailSync.ts";
-import { FakeAgent } from "./support/FakeAgent.ts";
+import { LOAD_BATCH, MailSync } from "../src/mail/MailSync.ts";
+import { FakeAgent, reply } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
 import { call, connect, messageIdOf } from "./support/mcpClient.ts";
-import { buildTestApp, makeTestApp } from "./support/testApp.ts";
+import { buildTestApp, makeTempHome, makeTestApp } from "./support/testApp.ts";
 
 const SINCE = "2026-01-01T00:00:00.000Z" as IsoDateTime;
 const news = { name: "Weekly News", address: "news@example.org" };
@@ -86,8 +90,15 @@ const gatedAgent = () => {
       released++;
       yield* Deferred.succeed(yield* gate(released), step);
     });
-  return { agent, finish: release("complete"), crash: release("fail") };
+  const finishTurn = (turn: number) =>
+    Effect.gen(function* () {
+      released = Math.max(released, turn);
+      yield* Deferred.succeed(yield* gate(turn), "complete");
+    });
+  return { agent, finish: release("complete"), crash: release("fail"), finishTurn };
 };
+
+type Gated = ReturnType<typeof gatedAgent>;
 
 const seed = (fake: FakeMailServer) => {
   fake.addFolder("Trash", "trash");
@@ -148,22 +159,41 @@ interface Harness {
   readonly detail: (threadId: ThreadId) => Effect.Effect<ThreadDetail>;
 }
 
-const withRules = <A, E>(
-  body: (harness: Harness) => Effect.Effect<A, E, Scope.Scope | MailStore>,
-  options: { readonly agentReady?: boolean } = {},
-) => {
+const seeded = () => {
   const fake = new FakeMailServer();
   seed(fake);
-  const { agent, finish, crash } = gatedAgent();
+  return fake;
+};
+
+const withRules = <A, E>(
+  body: (harness: Harness) => Effect.Effect<A, E, Scope.Scope | MailStore>,
+  options: {
+    readonly agentReady?: boolean;
+    readonly others?: ReadonlyArray<FakeAgent>;
+    readonly gated?: Gated;
+    readonly fake?: FakeMailServer;
+    readonly home?: string;
+    readonly setup?: boolean;
+  } = {},
+) => {
+  const fake = options.fake ?? seeded();
+  const { agent, finish, crash } = options.gated ?? gatedAgent();
   if (options.agentReady === false) agent.authenticated = false;
-  const app = buildTestApp({ fake, agents: [agent.adapter] }, AgentMcp.layer);
+  const app = buildTestApp(
+    {
+      fake,
+      agents: [agent.adapter, ...(options.others ?? []).map((other) => other.adapter)],
+      ...(options.home === undefined ? {} : { home: options.home }),
+    },
+    AgentMcp.layer,
+  );
   const server = HttpRouter.serve(McpRoute).pipe(
     Layer.provideMerge(app),
     Layer.provideMerge(NodeHttpServer.layerTest),
   );
   return Effect.gen(function* () {
     const client = yield* makeClient;
-    yield* client["accounts.addImap"](input);
+    if (options.setup !== false) yield* client["accounts.addImap"](input);
     const scope = yield* inboxScope(client);
     yield* eventually(
       client["messages.list"]({ scope, limit: 10 }).pipe(
@@ -272,10 +302,10 @@ describe("MailSync.loadBackTo", () => {
     );
   });
 
-  it.live("loads older pages until one holds no mail from the start date", () => {
+  it.live("asks the server once for the mail from the start date and loads what is missing", () => {
     const fake = new FakeMailServer();
     const dates: Array<Date> = [];
-    for (let index = 1; index <= 700; index++) {
+    for (let index = 1; index <= 1200; index++) {
       const date = new Date(Date.UTC(2025, 0, 1) + index * 60 * 60 * 1000);
       dates.push(date);
       fake.deliver("Archive", `Message ${index}`, { date });
@@ -285,17 +315,23 @@ describe("MailSync.loadBackTo", () => {
       Effect.gen(function* () {
         const sync = yield* MailSync;
         const store = yield* MailStore;
-        yield* sync.loadBackTo(archive, dateOf(350));
+        yield* sync.loadBackTo(archive, dateOf(900));
         expect(yield* stored(archive)).toBe(500);
-        yield* sync.loadBackTo(archive, dateOf(150));
-        expect(yield* stored(archive)).toBe(700);
+        expect(fake.olderRequests.splice(0)).toEqual(["search since"]);
+        yield* sync.loadBackTo(archive, dateOf(100));
+        expect(yield* stored(archive)).toBe(1101);
+        expect(fake.olderRequests.splice(0)).toEqual([
+          "search since",
+          "headers 500",
+          "headers 101",
+        ]);
         const fromStart = yield* store.searchMessages({
           mailboxId: archive,
-          since: dateOf(150),
-          limit: 1000,
+          since: dateOf(100),
+          limit: 2000,
         });
-        expect(fromStart).toHaveLength(551);
-        expect(OLDER_PAGE).toBe(100);
+        expect(fromStart).toHaveLength(1101);
+        expect(LOAD_BATCH).toBe(500);
       }),
     );
   });
@@ -521,6 +557,91 @@ describe("what a run may change", () => {
     ),
   );
 
+  it.live(
+    "takes entries out of Reply Later only for its mail and out of Waiting only for its accounts",
+    () =>
+      withRules((harness) =>
+        Effect.gen(function* () {
+          const [first] = yield* harness.client["accounts.list"]();
+          const second = yield* harness.client["accounts.addImap"]({
+            ...input,
+            email: "jane.doe@example.com",
+            displayName: "Work",
+          });
+          const folderOf = (accountId: AccountId, role: MailboxRole) =>
+            eventually(
+              harness.client["mailboxes.list"]().pipe(
+                Effect.map(
+                  (mailboxes) =>
+                    mailboxes.find(
+                      (mailbox) => mailbox.accountId === accountId && mailbox.role === role,
+                    )?.id,
+                ),
+              ),
+            );
+          const archive = yield* folderOf(first!.id, "archive");
+          const inbox = yield* folderOf(first!.id, "inbox");
+          const rule = newsletters({ level: "triage", accountIds: [first!.id] });
+          yield* harness.saveRules([rule]);
+          yield* harness.client["rules.run"]({
+            ruleId: rule.id,
+            scope: { mailboxIds: [archive], since: SINCE },
+          });
+          const mcp = yield* harness.mcpOf(yield* harness.turn(1));
+          const inFolder = (folderId: MailboxId, subject: string) =>
+            tool(mcp, "search_messages", { folderId }).pipe(
+              Effect.map(
+                (result) =>
+                  (
+                    result.data["messages"] as ReadonlyArray<{ id: MessageId; subject: string }>
+                  ).find((message) => message.subject === subject)!.id,
+              ),
+            );
+
+          const lunch = yield* inFolder(inbox, "Lunch on Thursday?");
+          const weekly = yield* inFolder(archive, "Weekly news 1");
+          yield* harness.client["replyLater.add"]({ messageIds: [lunch, weekly] }).pipe(
+            Effect.orDie,
+          );
+          const later = yield* harness.client["replyLater.list"]();
+          const entryOf = (messageId: MessageId) =>
+            later.find((entry) => entry.messageId === messageId)!.id;
+          const kept = yield* tool(mcp, "remove_from_reply_later", { id: entryOf(lunch) });
+          expect(kept.isError).toBe(true);
+          expect(kept.text).toContain(OUT_OF_RUN_REPLY_LATER_REFUSAL);
+          const removed = yield* tool(mcp, "remove_from_reply_later", { id: entryOf(weekly) });
+          expect(removed.isError).toBe(false);
+          expect(
+            (yield* harness.client["replyLater.list"]()).map((entry) => entry.subject),
+          ).toEqual(["Lunch on Thursday?"]);
+
+          for (const accountId of [first!.id, second.id]) {
+            const request = yield* inFolder(
+              yield* folderOf(accountId, "sent"),
+              "Data access request",
+            );
+            expect(
+              (yield* tool(mcp, "add_to_waiting", { messageId: request, days: 14 })).isError,
+            ).toBe(false);
+          }
+          const waiting = yield* harness.client["followUps.list"]();
+          const waitingOf = (accountId: AccountId) =>
+            waiting.find((entry) => entry.accountId === accountId)!.id;
+          const otherAccount = yield* tool(mcp, "remove_from_waiting", {
+            id: waitingOf(second.id),
+          });
+          expect(otherAccount.isError).toBe(true);
+          expect(otherAccount.text).toContain(OUT_OF_RUN_WAITING_REFUSAL);
+          const ownAccount = yield* tool(mcp, "remove_from_waiting", { id: waitingOf(first!.id) });
+          expect(ownAccount.isError).toBe(false);
+          expect(
+            (yield* harness.client["followUps.list"]()).map((entry) => entry.accountId),
+          ).toEqual([second.id]);
+          yield* harness.finish;
+        }),
+      ),
+  );
+
   it.live("changes Reply Later and Waiting outside its folders", () =>
     withRules((harness) =>
       Effect.gen(function* () {
@@ -623,6 +744,66 @@ describe("one conversation per rule", () => {
       }),
     ),
   );
+
+  it.live("starts the next queued run after a run fails and keeps the queue after Stop", () =>
+    withRules((harness) =>
+      Effect.gen(function* () {
+        const rule = newsletters();
+        yield* harness.saveRules([rule]);
+        const inbox = yield* harness.folder("INBOX");
+        const threadId = yield* harness.run(rule, ["Archive"]);
+        yield* harness.turn(1);
+        yield* harness.run(rule, ["INBOX"]);
+        yield* harness.run(rule, ["Archive"]);
+        yield* harness.crash;
+        const second = yield* harness.turn(2);
+        expect(second.text).toContain(`folderId ${inbox}`);
+        const during = yield* harness.detail(threadId);
+        expect(during.thread.status._tag).toBe("running");
+        expect(during.thread.queued).toHaveLength(1);
+        expect(
+          during.items.flatMap((item) =>
+            item._tag === "Notice" && item.level === "error" ? [item.text] : [],
+          ),
+        ).toEqual(["Agent crashed"]);
+
+        yield* harness.client["threads.interrupt"]({ threadId });
+        const stopped = yield* idle(harness, threadId);
+        expect(stopped.thread.queued).toHaveLength(1);
+        yield* Effect.sleep("200 millis");
+        expect(harness.agent.turns).toHaveLength(2);
+      }),
+    ),
+  );
+
+  it.live("continues a queued run with a signed-in agent when its own signed out", () => {
+    const codex = new FakeAgent("codex", reply("c1", "Report from Codex"));
+    return withRules(
+      (harness) =>
+        Effect.gen(function* () {
+          const rule = newsletters();
+          yield* harness.saveRules([rule]);
+          const inbox = yield* harness.folder("INBOX");
+          const threadId = yield* harness.run(rule, ["Archive"]);
+          yield* harness.turn(1);
+          yield* harness.run(rule, ["INBOX"]);
+          harness.agent.authenticated = false;
+          yield* harness.finish;
+          const continued = yield* eventually(Effect.sync(() => codex.turns[0]));
+          expect(continued.text).toContain(`folderId ${inbox}`);
+          const done = yield* idle(harness, threadId);
+          expect(done.thread.provider).toBe("codex");
+          expect(done.items.slice(-3).map((item) => item._tag)).toEqual([
+            "Notice",
+            "UserMessage",
+            "AssistantMessage",
+          ]);
+          expect(done.items.at(-3)).toMatchObject({ _tag: "Notice", text: "Continued with Codex" });
+          expect(harness.agent.turns).toHaveLength(1);
+        }),
+      { others: [codex] },
+    );
+  });
 
   it.live("answers a typed message like any approval-required conversation", () =>
     withRules((harness) =>
@@ -774,7 +955,109 @@ describe("rules that change while a run waits", () => {
   );
 });
 
+describe("after a restart", () => {
+  it.live(
+    "starts the queue of a rule whose run was cut off by closing Kinglet",
+    () => {
+      const home = makeTempHome();
+      const fake = seeded();
+      const gated = gatedAgent();
+      const rule = newsletters();
+      return Effect.gen(function* () {
+        const threadId = yield* withRules(
+          (harness) =>
+            Effect.gen(function* () {
+              yield* harness.saveRules([rule]);
+              const threadId = yield* harness.run(rule, ["Archive"]);
+              yield* harness.turn(1);
+              yield* harness.run(rule, ["INBOX"]);
+              return threadId;
+            }),
+          { home, fake, gated },
+        );
+        yield* withRules(
+          (harness) =>
+            Effect.gen(function* () {
+              const inbox = yield* harness.folder("INBOX");
+              const next = yield* harness.turn(2);
+              expect(next.text).toContain(`folderId ${inbox}`);
+              const detail = yield* harness.detail(threadId);
+              expect(
+                detail.items.flatMap((item) => (item._tag === "Notice" ? [item.text] : [])),
+              ).toEqual(["Kinglet was closed during this run."]);
+              expect(detail.thread.queued).toEqual([]);
+              yield* gated.finishTurn(2);
+              yield* idle(harness, threadId);
+              expect(harness.agent.turns).toHaveLength(2);
+            }),
+          { home, fake, gated, setup: false },
+        );
+      });
+    },
+    20_000,
+  );
+});
+
 describe("starting a run", () => {
+  const whileLoading = (harness: Harness) =>
+    Effect.gen(function* () {
+      const loading = yield* Deferred.make<void>();
+      const loaded = yield* Deferred.make<void>();
+      harness.fake.beforeSearchReturned = Deferred.succeed(loading, undefined).pipe(
+        Effect.andThen(Deferred.await(loaded)),
+      );
+      return { loading: Deferred.await(loading), done: Deferred.succeed(loaded, undefined) };
+    });
+
+  it.live("starts with the rule as it is once its folders are loaded", () =>
+    withRules((harness) =>
+      Effect.gen(function* () {
+        const rule = newsletters();
+        yield* harness.saveRules([rule]);
+        const threadId = yield* harness.run(rule, ["Archive"]);
+        yield* harness.turn(1);
+        yield* harness.finish;
+        yield* idle(harness, threadId);
+        const gate = yield* whileLoading(harness);
+        const starting = yield* Effect.forkChild(harness.run(rule, ["Archive"]));
+        yield* gate.loading;
+        yield* harness.saveRules([newsletters({ name: "Mailing lists" })]);
+        yield* eventually(
+          harness
+            .detail(threadId)
+            .pipe(
+              Effect.map((detail) => (detail.thread.title === "Mailing lists" ? true : undefined)),
+            ),
+        );
+        yield* gate.done;
+        expect(yield* Fiber.join(starting)).toBe(threadId);
+        yield* harness.turn(2);
+        expect((yield* harness.detail(threadId)).thread.title).toBe("Mailing lists");
+        yield* harness.finish;
+        yield* idle(harness, threadId);
+      }),
+    ),
+  );
+
+  it.live("creates no conversation when the rule is deleted while its folders load", () =>
+    withRules((harness) =>
+      Effect.gen(function* () {
+        const rule = newsletters();
+        yield* harness.saveRules([rule]);
+        const gate = yield* whileLoading(harness);
+        const starting = yield* Effect.forkChild(harness.run(rule, ["Archive"]).pipe(Effect.flip));
+        yield* gate.loading;
+        yield* harness.saveRules([]);
+        yield* gate.done;
+        const error = yield* Fiber.join(starting);
+        expect(error.reason).toBe("notFound");
+        expect(error.message).toBe("This run cannot start: the rule was deleted");
+        expect(yield* harness.client["threads.list"]()).toEqual([]);
+        expect(harness.agent.turns).toEqual([]);
+      }),
+    ),
+  );
+
   it.live("refuses folders of an account the rule does not cover", () =>
     withRules((harness) =>
       Effect.gen(function* () {

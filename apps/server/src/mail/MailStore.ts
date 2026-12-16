@@ -124,6 +124,12 @@ export interface StoredMessage {
   readonly replyTo: ReadonlyArray<Address>;
 }
 
+export interface SearchPosition {
+  readonly date: IsoDateTime;
+  readonly uid: number;
+  readonly id: MessageId;
+}
+
 export interface MessageSearch {
   readonly query?: string | undefined;
   readonly accountId?: AccountId | undefined;
@@ -131,6 +137,7 @@ export interface MessageSearch {
   readonly unreadOnly?: boolean | undefined;
   readonly since?: IsoDateTime | undefined;
   readonly until?: IsoDateTime | undefined;
+  readonly after?: SearchPosition | undefined;
   readonly limit: number;
 }
 
@@ -389,16 +396,6 @@ const make = Effect.gen(function* () {
           orDie,
         );
 
-  const oldestPageReaches = (mailboxId: MailboxId, since: IsoDateTime, size: number) =>
-    sql<{ readonly n: number }>`
-      SELECT count(*) AS n FROM (
-        SELECT date FROM messages WHERE mailbox_id = ${mailboxId} ORDER BY uid ASC LIMIT ${size}
-      ) WHERE date >= ${since}
-    `.pipe(
-      Effect.map((rows) => (rows[0]?.n ?? 0) > 0),
-      orDie,
-    );
-
   const clearMessages = (mailboxId: MailboxId) =>
     sql
       .withTransaction(
@@ -647,6 +644,10 @@ const make = Effect.gen(function* () {
     if (filter.unreadOnly) conditions.push(sql`m.seen = 0`);
     if (filter.since !== undefined) conditions.push(sql`m.date >= ${filter.since}`);
     if (filter.until !== undefined) conditions.push(sql`m.date <= ${filter.until}`);
+    if (filter.after !== undefined)
+      conditions.push(
+        sql`(m.date, m.uid, m.id) < (${filter.after.date}, ${filter.after.uid}, ${filter.after.id})`,
+      );
     const terms = (filter.query ?? "")
       .trim()
       .split(/\s+/)
@@ -670,7 +671,7 @@ const make = Effect.gen(function* () {
     }
     return sql<MessageRow>`
       SELECT m.* FROM messages m LEFT JOIN message_bodies b ON b.message_id = m.id
-      WHERE ${sql.and(conditions)} ORDER BY m.date DESC, m.uid DESC LIMIT ${filter.limit}
+      WHERE ${sql.and(conditions)} ORDER BY m.date DESC, m.uid DESC, m.id DESC LIMIT ${filter.limit}
     `.pipe(
       Effect.map((rows) => rows.map(toMessage)),
       orDie,
@@ -1367,7 +1368,6 @@ const make = Effect.gen(function* () {
     markSynced,
     clearMessages,
     uidBounds,
-    oldestPageReaches,
     senderHasMailIn,
     upsertHeaders,
     reconcileFlags,

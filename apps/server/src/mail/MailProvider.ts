@@ -90,6 +90,16 @@ export interface MailConnection {
     count: number,
     uidValidity?: ExpectedUidValidity,
   ) => Effect.Effect<ReadonlyArray<RemoteHeader>, MailProviderError>;
+  readonly searchSince: (
+    path: string,
+    since: Date,
+    uidValidity?: ExpectedUidValidity,
+  ) => Effect.Effect<ReadonlyArray<number>, MailProviderError>;
+  readonly fetchHeaders: (
+    path: string,
+    uids: ReadonlyArray<number>,
+    uidValidity?: ExpectedUidValidity,
+  ) => Effect.Effect<ReadonlyArray<RemoteHeader>, MailProviderError>;
   readonly fetchFlags: (
     path: string,
     fromUid: number,

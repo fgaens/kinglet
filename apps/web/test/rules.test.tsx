@@ -245,6 +245,11 @@ describe("Run dialog", () => {
     await submit("Run");
     expect(document.querySelector('[role="status"]')?.textContent).toBe("Loading folders…");
     expect(buttonIn(dialog()!, "Cancel")?.disabled).toBe(true);
+    click(buttonIn(dialog()!, "Close"));
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(dialog()).not.toBeNull();
     await act(async () => finish("Could not load Inbox of jane@example.com: connection refused"));
     expect(document.querySelector('[role="status"]')).toBeNull();
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(

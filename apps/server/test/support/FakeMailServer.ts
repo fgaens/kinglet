@@ -65,11 +65,13 @@ export class FakeMailServer {
   failSource = false;
   connects = 0;
   readonly seenFlagsSet: Array<number> = [];
+  readonly olderRequests: Array<string> = [];
   readonly sent: Array<SentMessage> = [];
   readonly createdFolders: Array<string> = [];
   smtpError: MailProviderError | null = null;
   readonly refusedRecipients = new Set<string>();
   beforeSourceReturned: Effect.Effect<void> = Effect.void;
+  beforeSearchReturned: Effect.Effect<void> = Effect.void;
   private readonly signals = Effect.runSync(PubSub.unbounded<void>({ replay: 1 }));
 
   constructor() {
@@ -202,9 +204,25 @@ export class FakeMailServer {
         ),
       fetchOlder: (path, beforeUid, count, uidValidity) =>
         this.folder(path, uidValidity).pipe(
-          Effect.map((folder) =>
-            headers(folder.messages.filter((m) => m.uid < beforeUid).slice(-count)),
-          ),
+          Effect.map((folder) => {
+            this.olderRequests.push(`older ${count}`);
+            return headers(folder.messages.filter((m) => m.uid < beforeUid).slice(-count));
+          }),
+        ),
+      searchSince: (path, since, uidValidity) =>
+        this.folder(path, uidValidity).pipe(
+          Effect.map((folder) => {
+            this.olderRequests.push("search since");
+            return folder.messages.filter((m) => m.header.date >= since).map((m) => m.uid);
+          }),
+          Effect.tap(() => this.beforeSearchReturned),
+        ),
+      fetchHeaders: (path, uids, uidValidity) =>
+        this.folder(path, uidValidity).pipe(
+          Effect.map((folder) => {
+            this.olderRequests.push(`headers ${uids.length}`);
+            return headers(folder.messages.filter((m) => uids.includes(m.uid)));
+          }),
         ),
       fetchFlags: (path, fromUid) =>
         this.folder(path).pipe(

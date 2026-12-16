@@ -25,13 +25,20 @@ the rule.
 
 ### Requirement: Search a date range
 `search_messages` SHALL accept an optional `since` and `until`, each a date with a time, and SHALL
-then only return messages dated from `since` up to and including `until`, newest first. An agent can
-so page through a folder by passing the date of the oldest message it received as `until`.
+then only return messages dated from `since` up to and including `until`, newest first: by date,
+then by position in the folder, then by id. When more messages match than the limit, the result
+SHALL hold a cursor `next`, and `next` SHALL be null otherwise. A search with the same values and
+`cursor` set to `next` SHALL return the messages that follow, none of them twice, also when many
+messages share one date or messages of the earlier page were moved meanwhile.
 
 #### Scenario: Next page
-- **WHEN** the agent got the 50 newest messages of a folder and searches again with `until` set to
-  the date of the oldest of them
-- **THEN** it gets that message again, followed by the next older ones
+- **WHEN** the agent got the 50 newest messages of a folder with `next` and searches again with
+  `cursor` set to it
+- **THEN** it gets the messages that follow, and `next` is null when no more follow
+
+#### Scenario: One date
+- **WHEN** 60 messages of a folder share one date
+- **THEN** two searches with limit 50, the second with the cursor, return each of them once
 
 #### Scenario: Start date
 - **WHEN** the agent searches with `since` 1 January 2026, 00:00

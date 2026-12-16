@@ -347,6 +347,7 @@ export function RulesForm(props: {
   const [editing, setEditing] = useState<Editing | null>(null);
   const [deleting, setDeleting] = useState<MailRule | null>(null);
   const [running, setRunning] = useState<MailRule | null>(null);
+  const [starting, setStarting] = useState(false);
 
   const { rules } = props;
   if (rules === null) return <p className="text-sm text-muted">Loading…</p>;
@@ -446,7 +447,7 @@ export function RulesForm(props: {
       <Dialog
         open={running !== null}
         onOpenChange={(open) => {
-          if (!open) setRunning(null);
+          if (!open && !starting) setRunning(null);
         }}
         title={running === null ? "Run rule" : `Run ${running.name}`}
         description="Choose the folders and how far back the rule looks."
@@ -460,7 +461,9 @@ export function RulesForm(props: {
             today={props.today}
             onClose={() => setRunning(null)}
             onRun={async (scope) => {
+              setStarting(true);
               const failure = await props.onRun(running.id, scope);
+              setStarting(false);
               if (failure === null) setRunning(null);
               return failure;
             }}

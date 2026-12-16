@@ -1,4 +1,4 @@
-import type { AccessLevel, RuleScope, ThreadId } from "@kinglet/contracts";
+import type { AccessLevel, AccountId, RuleScope, ThreadId } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, type Scope } from "effect";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
@@ -11,6 +11,7 @@ export const MCP_PATH = "/mcp";
 export interface RunGrant {
   readonly level: AccessLevel;
   readonly scope: RuleScope;
+  readonly accountIds: ReadonlyArray<AccountId>;
 }
 
 export interface TurnGrant {

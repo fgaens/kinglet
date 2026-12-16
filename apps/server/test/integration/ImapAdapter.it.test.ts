@@ -89,6 +89,44 @@ describe.skipIf(!integrationEnabled)("ImapAdapter against GreenMail", () => {
     expect(parsed.body.text?.trim()).toBe("Body of Alpha");
   });
 
+  it("finds the mail since a date with one search and fetches its headers", async () => {
+    const dated = (subject: string, date: Date) =>
+      rawMessage(subject, `Body of ${subject}`).replace(
+        "Date: Tue, 01 Dec 2026 10:00:00 +0000",
+        `Date: ${date.toUTCString()}`,
+      );
+    await withClient("jane", async (client) => {
+      await client.mailboxCreate("Dated");
+      for (const [subject, date] of [
+        ["Last year", new Date(Date.UTC(2025, 5, 1, 9))],
+        ["This March", new Date(Date.UTC(2026, 2, 3, 9))],
+        ["This April", new Date(Date.UTC(2026, 3, 3, 9))],
+      ] as const) {
+        await client.append("Dated", dated(subject, date), [], date);
+      }
+    });
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const connection = yield* ImapAdapter.connect(target());
+          const all = yield* connection.fetchNewest("Dated", 10);
+          const since = yield* connection.searchSince("Dated", new Date(Date.UTC(2026, 0, 1)));
+          const headers = yield* connection.fetchHeaders("Dated", since);
+          return { all, since, headers };
+        }),
+      ),
+    );
+    const uidOf = (subject: string) => result.all.find((header) => header.subject === subject)?.uid;
+    expect([...result.since].toSorted((a, b) => a - b)).toEqual([
+      uidOf("This March"),
+      uidOf("This April"),
+    ]);
+    expect(result.headers.map((header) => header.subject).toSorted()).toEqual([
+      "This April",
+      "This March",
+    ]);
+  });
+
   it("signals new inbox mail over IDLE", async () => {
     const fiber = Effect.runFork(
       ImapAdapter.watchInbox(target()).pipe(Stream.take(1), Stream.runDrain),

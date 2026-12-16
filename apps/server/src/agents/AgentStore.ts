@@ -215,8 +215,11 @@ const make = Effect.gen(function* () {
       ] as const;
     });
 
-  const popQueued = (id: ThreadId) =>
-    updateQueue(id, (queue) => [Option.fromNullishOr(queue[0]), queue.slice(1)] as const);
+  const peekQueued = (id: ThreadId) =>
+    readQueue(id).pipe(
+      Effect.map((queue) => Option.fromNullishOr(queue[0])),
+      orDie,
+    );
 
   const deleteThread = (id: ThreadId) =>
     sql`DELETE FROM threads WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
@@ -257,10 +260,12 @@ const make = Effect.gen(function* () {
 
   const recoverInterrupted = Effect.gen(function* () {
     const rows = yield* sql<ThreadRow>`SELECT * FROM threads`;
+    const interrupted: Array<ThreadId> = [];
     for (const row of rows) {
       const status = decodeStatus(row.status_json);
       if (status._tag !== "idle" && status._tag !== "error") {
         yield* setStatus(row.id as ThreadId, { _tag: "idle" });
+        interrupted.push(row.id as ThreadId);
       }
     }
     const items = yield* sql<{
@@ -282,6 +287,7 @@ const make = Effect.gen(function* () {
         yield* putItem(row.thread_id as ThreadId, { ...item, status: "failed" });
       }
     }
+    return interrupted;
   }).pipe(orDie);
 
   return {
@@ -298,8 +304,8 @@ const make = Effect.gen(function* () {
     getUsageState,
     setUsageState,
     enqueue,
+    peekQueued,
     unqueue,
-    popQueued,
     deleteThread,
     listItems,
     putItem,

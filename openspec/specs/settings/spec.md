@@ -273,7 +273,8 @@ characters used out of 2,000, the accounts (all or a choice) and the level, with
 what each level allows and one saying that a rule never sends mail. Deleting SHALL ask for
 confirmation. Each rule SHALL offer "Run…", which asks for the folders and a start date, 30 days ago
 by default, and opens the rule's conversation once the run has started. While folders are loading
-the dialog SHALL say so. Without an available agent, Run SHALL be disabled and say why.
+the dialog SHALL say so and SHALL stay open, so it can show why a run did not start. Without an
+available agent, Run SHALL be disabled and say why.
 
 #### Scenario: Add a rule
 - **WHEN** the user adds "Newsletters" with a prompt, all accounts and Clean up
@@ -282,6 +283,10 @@ the dialog SHALL say so. Without an available agent, Run SHALL be disabled and s
 #### Scenario: Run on chosen folders
 - **WHEN** the user presses Run… on a rule that covers only iCloud
 - **THEN** the dialog offers only iCloud folders, and starting it opens the conversation "Newsletters"
+
+#### Scenario: Closing while loading
+- **WHEN** the user presses Esc while the folders of a run load and loading then fails
+- **THEN** the dialog is still open and says why the run did not start
 
 #### Scenario: Save fails
 - **WHEN** the server refuses the rule

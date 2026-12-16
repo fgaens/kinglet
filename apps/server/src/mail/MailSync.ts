@@ -37,6 +37,7 @@ import { parseMessage } from "./parseMessage.ts";
 
 export const INITIAL_WINDOW = 500;
 export const OLDER_PAGE = 100;
+export const LOAD_BATCH = 500;
 export const BODY_PREFETCH = 50;
 export const BODY_BATCH_COUNT = 10;
 export const BODY_BATCH_BYTES = 20 * 1024 * 1024;
@@ -479,8 +480,25 @@ const make = Effect.gen(function* () {
   ) {
     yield* syncNow(yield* requireMailbox(mailboxId));
     const mailbox = yield* requireMailbox(mailboxId);
-    while (yield* store.oldestPageReaches(mailboxId, since, OLDER_PAGE)) {
-      if ((yield* loadOlderIn(mailbox)) === 0) return;
+    const loadedFrom = (yield* store.uidBounds(mailboxId)).min;
+    if (loadedFrom === null) return;
+    const dated = yield* withConnection(mailbox.accountId, (connection) =>
+      connection.searchSince(mailbox.path, new Date(since), mailbox.uidValidity),
+    ).pipe(Effect.mapError(toMailError));
+    const missing = dated.filter((uid) => uid < loadedFrom).toSorted((a, b) => b - a);
+    for (let index = 0; index < missing.length; index += LOAD_BATCH) {
+      const batch = missing.slice(index, index + LOAD_BATCH);
+      const headers = yield* withConnection(mailbox.accountId, (connection) =>
+        connection.fetchHeaders(mailbox.path, batch, mailbox.uidValidity),
+      ).pipe(Effect.mapError(toMailError));
+      yield* store.upsertHeaders(mailbox.accountId, mailbox.id, headers);
+      if (headers.length > 0) {
+        yield* events.publish({
+          _tag: "MessagesChanged",
+          accountId: mailbox.accountId,
+          mailboxIds: [mailbox.id],
+        });
+      }
     }
   });
 

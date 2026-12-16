@@ -37,8 +37,8 @@ export const withRuleRun = (prompt: string) =>
     "  (add_to_reply_later), and put sent requests that wait for an answer in Waiting",
     "  (add_to_waiting). The user sends mail.",
     "- Page through each folder with search_messages: pass its folderId, since set to the start",
-    "  date and limit 50, then search again with until set to the date of the oldest message of",
-    "  the previous page, until no new message comes.",
+    "  date and limit 50, then search again with the same values and cursor set to the next of",
+    "  the previous result, until next is null.",
     "- End with a short report: per folder what you did, with counts, and what you skipped or could",
     "  not do.",
   ].join("\n");

@@ -24,6 +24,19 @@ const make = Effect.gen(function* () {
     Stream.runForEach((next) => threads.syncRules(next.assistant.rules)),
     Effect.forkScoped,
   );
+  const resumed = yield* threads.resumeInterrupted();
+  yield* Effect.forEach(
+    resumed,
+    (threadId) =>
+      threads
+        .startQueued(threadId)
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not start a queued rule run", cause),
+          ),
+        ),
+    { discard: true },
+  ).pipe(Effect.forkScoped);
 
   const folderOf = Effect.fn("MailRules.folderOf")(function* (
     mailboxId: RuleScope["mailboxIds"][number],
@@ -87,7 +100,7 @@ const make = Effect.gen(function* () {
       );
     }
     const threadId = yield* threads
-      .startRun({ rule, run: { ruleId, scope }, text: ruleRunText(folders, scope.since) })
+      .startRun({ run: { ruleId, scope }, text: ruleRunText(folders, scope.since) })
       .pipe(
         Effect.mapError(
           (error) =>

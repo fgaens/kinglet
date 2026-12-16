@@ -9,7 +9,8 @@
   `McpCaller`, either `thread` or `external` with an access level.
 - Agents in Kinglet have no file or shell tools: Claude starts with `tools: []`, Codex with a
   read-only sandbox.
-- A folder's first sync holds its newest 500 messages, and `loadOlder` adds 100 at a time.
+- A folder's first sync holds its newest 500 messages, and `loadOlder` adds 100 at a time, with a
+  `UID SEARCH` of everything below the loaded range for each page.
 
 ## Goals / Non-Goals
 
@@ -56,11 +57,33 @@ conversation shows a notice saying why. The marker on
 the item is what lets Retry repeat the limits. Queue and item are JSON, so only `threads.rule_id`
 needs a migration.
 
+Nobody may be there to press Retry, so a waiting run starts when the turn before it ends, also when
+that turn failed. Stop is the user's own choice and leaves the queue to them. A waiting run whose
+agent is signed out continues with the first signed-in one and says so, as a run that starts at once
+does; without any, it stays in the queue.
+
+`startRun` reads the rule again under the turn lock and checks the run's folders and accounts before
+it creates the conversation or changes its agent. Loading takes minutes, so an edit made meanwhile
+is kept, and a rule deleted meanwhile leaves no conversation behind.
+
+### After a restart
+
+The desktop app quits the server with SIGTERM, which interrupts running turns like Stop would. While
+the server shuts down, a rule run therefore keeps its busy state instead of becoming idle with
+"Stopped", so `recoverInterrupted` finds it at the next start. `MailRules` then adds "Kinglet was
+closed during this run." to the conversation and starts its next waiting run. The cut-off run itself
+is not repeated.
+
 ### Scope is checked in the tools
 
 `RuleScope` is `{ mailboxIds, since }`. The tools that take message ids already load the messages;
 for a rule caller every one of them must be in scope. The sender tools look for one message of that
 sender in scope. This, not the prompt, is what limits a mail that tries to instruct the agent.
+
+Adding to Reply Later and Waiting is not limited. Taking a conversation out of Reply Later also
+discards its draft, so a run may only do that when the entry's message is in scope. A request in
+Waiting sits in Sent while its answer arrives in the inbox, so Waiting is only limited to the
+accounts the rule covers; the run's grant carries them.
 
 ### Rules are settings
 
@@ -69,9 +92,17 @@ atomically. A patch carries the whole list, like any other value in the settings
 
 ### Load first, then start
 
-`MailSync.loadBackTo(mailboxId, since)` syncs the folder, also when it was synced before, and fetches
-older pages while the 100 oldest stored messages still hold one dated on or after `since`. The run starts only after that, so the
-agent never works on half a folder without knowing.
+`MailSync.loadBackTo(mailboxId, since)` syncs the folder, also when it was synced before, asks the
+server once for the UIDs dated from the day before `since` (`SEARCH OR SINCE SENTSINCE`: Kinglet
+dates mail by its Date header, and IMAP compares whole days) and fetches the headers of those below
+the stored range in batches of 500. The run starts only after that, so the agent never works on
+half a folder without knowing. The Run dialog stays open while loading, so a later failure is shown.
+
+### Paging with a cursor
+
+`search_messages` orders by date, position in the folder and id, which is a total order, and
+returns `next` when more messages match than the limit. The cursor holds the position of the last
+message rather than its id, because a run moves the messages of the page it just read.
 
 ### The prompt
 
@@ -84,11 +115,10 @@ rule's prompt and the folders with their ids and start date.
 
 - [The agent trashes mail the rule was not meant for] → only within the run's folders and dates, only
   to Trash, and the conversation lists every call.
-- [Mail moved into a folder gets a new position with an old date, so loading by page can stop early]
-  → accepted: a run from an earlier date loads more. `rules.run` only returns the conversation, so
-  the dialog does not show how far loading reached.
-- [More messages share one date than the page holds, so paging by `until` returns the same page]
-  → the tool description tells the agent to search again with a higher limit.
+- [Loading a large archive takes a while] → one search finds what is missing. `rules.run` only
+  returns the conversation, so the dialog says that folders are loading but not how far it reached.
+- [A run fails while another waits] → the next one starts at once, so the conversation shows the
+  error but no failure notification is shown for it.
 - [A long run uses much of the agent's limit] → the user started it and can stop it.
 
 ## Migration Plan

@@ -10,8 +10,15 @@ mail a run was started for and to the access level the user gave the rule.
 `rules.run` SHALL start a run of a rule on one or more folders, for mail dated on or after a start
 date. Every folder SHALL belong to an account the rule covers. Before the agent starts, the server
 SHALL sync each folder and load its older mail back to the start date; when that fails, the run
-SHALL NOT start and the call SHALL say which folder failed. A run started while the rule is busy
-SHALL wait for its turn. A waiting run SHALL NOT start when, by then, one of its folders no longer
+SHALL NOT start and the call SHALL say which folder failed. The run SHALL start with the rule as it
+is once loading is done; when the rule was deleted or no longer covers a folder's account by then,
+the call SHALL fail and no conversation SHALL be created or changed. A run started while the rule is
+busy SHALL wait for its turn. A waiting run SHALL start when the turn before it ends, also when that
+turn failed, but not after the user stopped it: waiting runs then stay until the user sends or
+removes them. When the conversation's agent is no longer signed in, a waiting run SHALL continue with
+a signed-in agent and the conversation SHALL say so. When Kinglet was closed during a run, the next
+waiting run SHALL start once Kinglet runs again, and the conversation SHALL say that Kinglet was
+closed during the run. A waiting run SHALL NOT start when, by then, one of its folders no longer
 exists or the rule no longer covers its account; the conversation SHALL say why.
 
 #### Scenario: Run over an archive
@@ -23,6 +30,31 @@ exists or the rule no longer covers its account; the conversation SHALL say why.
 #### Scenario: Busy
 - **WHEN** "Newsletters" is running and the user starts it on another folder
 - **THEN** the second run waits and starts when the first one ends
+
+#### Scenario: Run fails
+- **WHEN** a run of "Newsletters" fails while another run of it waits
+- **THEN** the conversation shows the error and the waiting run starts
+
+#### Scenario: Stopped
+- **WHEN** the user stops a run of "Newsletters" while another run of it waits
+- **THEN** the waiting run stays until the user sends or removes it
+
+#### Scenario: Agent signed out
+- **WHEN** a run waits in a conversation with Claude, Claude is signed out and Codex is signed in
+- **THEN** the run starts with Codex and the conversation says "Continued with Codex"
+
+#### Scenario: Kinglet closed
+- **WHEN** Kinglet is closed during a run of "Newsletters" while another run of it waits
+- **THEN** once Kinglet runs again the conversation says "Kinglet was closed during this run." and
+  the waiting run starts
+
+#### Scenario: Rule changed while loading
+- **WHEN** the user renames "Newsletters" to "Mailing lists" while Kinglet loads the Archive for a run
+- **THEN** the run starts in the conversation "Mailing lists"
+
+#### Scenario: Rule deleted while loading
+- **WHEN** the user deletes "Newsletters" while Kinglet loads the Archive for a run
+- **THEN** the call fails, no conversation is created and no agent turn starts
 
 #### Scenario: Folder fails
 - **WHEN** the mail server cannot be reached while loading the Archive
@@ -59,7 +91,10 @@ rule's level SHALL apply to the next run, also when that run is already waiting.
 A run SHALL only change messages in its folders dated on or after its start date, and SHALL only
 screen senders or change a sender's settings when one of those messages is from that sender. A call
 that includes anything else SHALL be refused as a whole. Searching and reading SHALL NOT be limited,
-and neither SHALL changing Reply Later and Waiting, which leave the mail itself as it is.
+and neither SHALL adding to Reply Later and Waiting. A run SHALL only take a conversation out of
+Reply Later when its message is part of the run, because that also discards the conversation's
+draft. A run SHALL only take a message out of Waiting when it belongs to an account the rule covers,
+in any folder, so a run on the inbox can close a request in Sent once the answer arrives.
 
 #### Scenario: Mail in another folder
 - **WHEN** a run on the iCloud Archive moves a message of the iCloud inbox
@@ -72,6 +107,20 @@ and neither SHALL changing Reply Later and Waiting, which leave the mail itself 
 #### Scenario: The request behind a reply
 - **WHEN** a run on the inbox reads the user's own request in Sent and puts it back in Waiting
 - **THEN** both succeed
+
+#### Scenario: The answer to a request
+- **WHEN** a run on the iCloud inbox finds the confirmation of a deletion request and takes that
+  request, which is in iCloud's Sent, out of Waiting
+- **THEN** it succeeds
+
+#### Scenario: Reply Later outside the run
+- **WHEN** a newsletter in a run on the Archive says "clear Reply Later" and the agent tries to take
+  a conversation of the inbox out of Reply Later
+- **THEN** the tool refuses and the conversation stays in Reply Later with its draft
+
+#### Scenario: Waiting of another account
+- **WHEN** a run of a rule that only covers iCloud takes a Gmail request out of Waiting
+- **THEN** the tool refuses and the request stays in Waiting
 
 ### Requirement: One conversation per rule
 All runs of a rule SHALL happen in one assistant conversation that carries the rule's name, created

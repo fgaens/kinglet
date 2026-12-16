@@ -4,6 +4,7 @@ import {
   FollowUpDays,
   FollowUpId,
   formatAddressInput,
+  IsoDateTime,
   MailboxId,
   MessageId,
   parseAddressList,
@@ -15,11 +16,11 @@ import {
   withSignature,
   ReplyLaterId,
   normalizeSender,
+  ruleCovers,
   type AccessLevel,
   type Account,
   type Address,
   type AgentQuestion,
-  type IsoDateTime,
   type MessageSummary,
   type MoveTarget,
   type RuleScope,
@@ -32,7 +33,12 @@ import { MailComposer } from "../../mail/MailComposer.ts";
 import { MailDestinations } from "../../mail/MailDestinations.ts";
 import { MailFollowUps } from "../../mail/MailFollowUps.ts";
 import { MailScreener } from "../../mail/MailScreener.ts";
-import { MailStore, type StoredMailbox, type StoredMessage } from "../../mail/MailStore.ts";
+import {
+  MailStore,
+  type SearchPosition,
+  type StoredMailbox,
+  type StoredMessage,
+} from "../../mail/MailStore.ts";
 import { MailSync } from "../../mail/MailSync.ts";
 import { MailUnsubscribe } from "../../mail/MailUnsubscribe.ts";
 import { ReplyLater } from "../../mail/ReplyLater.ts";
@@ -78,6 +84,10 @@ export const OUT_OF_RUN_REFUSAL =
   "Some of these messages are not part of this run: a run only changes mail in its folders dated on or after its start date. Nothing was changed.";
 export const OUT_OF_RUN_SENDER_REFUSAL =
   "This run holds no mail from this sender, so it cannot change how Kinglet handles them. Nothing was changed.";
+export const OUT_OF_RUN_REPLY_LATER_REFUSAL =
+  "The message of this Reply Later entry is not part of this run, and removing the entry would also discard its draft. Nothing was changed.";
+export const OUT_OF_RUN_WAITING_REFUSAL =
+  "This message in Waiting belongs to an account this rule does not cover. Nothing was changed.";
 
 export type AccessHolder = "token" | "rule";
 
@@ -192,7 +202,7 @@ const ListFolders = Tool.make("list_folders", {
 
 const SearchMessages = Tool.make("search_messages", {
   description:
-    "Search the user's mail, newest first. Every word of the query must appear in the subject, sender, recipients or text; the text is only known for messages Kinglet has downloaded, such as the newest 50 of a synced folder and messages that were opened or read. Without a query it lists the newest messages. since and until (dates with a time, such as 2026-01-01T00:00:00Z) limit the results to messages dated from since up to and including until. To page through a folder, search again with until set to the date of the oldest message you received: that message comes again, followed by older ones; when a whole page has the same date, search again with a higher limit. A folder Kinglet does not sync yet, such as Sent, is synced first; that covers its newest 500 messages.",
+    "Search the user's mail, newest first. Every word of the query must appear in the subject, sender, recipients or text; the text is only known for messages Kinglet has downloaded, such as the newest 50 of a synced folder and messages that were opened or read. Without a query it lists the newest messages. since and until (dates with a time, such as 2026-01-01T00:00:00Z) limit the results to messages dated from since up to and including until. When more messages match than the limit, next holds a cursor: search again with the same values and cursor set to next to get the messages that follow, none of them twice; next is null on the last page. A folder Kinglet does not sync yet, such as Sent, is synced first; that covers its newest 500 messages.",
   parameters: Schema.Struct({
     query: Schema.optional(Schema.String),
     accountId: Schema.optional(AccountId),
@@ -200,9 +210,13 @@ const SearchMessages = Tool.make("search_messages", {
     unreadOnly: Schema.optional(Schema.Boolean),
     since: Schema.optional(DateTime),
     until: Schema.optional(DateTime),
+    cursor: Schema.optional(Schema.String),
     limit: Schema.optional(Limit),
   }),
-  success: Schema.Struct({ messages: Schema.Array(MessageInfo) }),
+  success: Schema.Struct({
+    messages: Schema.Array(MessageInfo),
+    next: Schema.NullOr(Schema.String),
+  }),
   failure: ToolFailure,
 })
   .annotate(Tool.Title, "Search messages")
@@ -548,6 +562,20 @@ const isoDate = (value: string | undefined) =>
 
 const fail = (message: string) => Effect.fail({ error: message });
 
+const SearchCursor = Schema.fromJsonString(Schema.Tuple([IsoDateTime, Schema.Int, MessageId]));
+
+const cursorOf = (message: StoredMessage) =>
+  Buffer.from(
+    JSON.stringify([message.summary.date, message.uid, message.summary.id]),
+    "utf8",
+  ).toString("base64url");
+
+const positionOf = (cursor: string): SearchPosition | null =>
+  Option.match(
+    Schema.decodeUnknownOption(SearchCursor)(Buffer.from(cursor, "base64url").toString("utf8")),
+    { onNone: () => null, onSome: ([date, uid, id]) => ({ date, uid, id }) },
+  );
+
 const accountInfo = (account: Account) => ({
   id: account.id,
   email: account.email,
@@ -691,6 +719,22 @@ export const MailToolHandlers = MailToolkit.toLayer(
           return yield* fail(OUT_OF_RUN_SENDER_REFUSAL);
       });
 
+    const replyLaterWithinRun = (messageId: MessageId) =>
+      Effect.gen(function* () {
+        const caller = yield* McpCaller;
+        if (caller._tag !== "rule") return;
+        const message = yield* store.getMessage(messageId);
+        if (Option.isNone(message) || !inRun(caller.scope, message.value.summary))
+          return yield* fail(OUT_OF_RUN_REPLY_LATER_REFUSAL);
+      });
+
+    const waitingWithinRun = (accountId: AccountId) =>
+      Effect.gen(function* () {
+        const caller = yield* McpCaller;
+        if (caller._tag !== "rule") return;
+        if (!ruleCovers(caller, accountId)) return yield* fail(OUT_OF_RUN_WAITING_REFUSAL);
+      });
+
     const existing = (ids: ReadonlyArray<MessageId>) =>
       Effect.gen(function* () {
         const messages = yield* store.getMessages(ids);
@@ -751,16 +795,28 @@ export const MailToolHandlers = MailToolkit.toLayer(
               return yield* fail("This folder belongs to another account");
             yield* withinSyncLimit(sync.syncFolder(input.folderId));
           }
-          const messages = yield* store.searchMessages({
+          const after = input.cursor === undefined ? undefined : positionOf(input.cursor);
+          if (after === null)
+            return yield* fail(
+              "This cursor is not valid. Pass the next value of a previous search.",
+            );
+          const limit = input.limit ?? 20;
+          const found = yield* store.searchMessages({
             query: input.query,
             accountId: input.accountId,
             mailboxId: input.folderId,
             unreadOnly: input.unreadOnly,
             since: isoDate(input.since),
             until: isoDate(input.until),
-            limit: input.limit ?? 20,
+            after,
+            limit: limit + 1,
           });
-          return { messages: messages.map(messageInfo) };
+          const messages = found.slice(0, limit);
+          const last = messages.at(-1);
+          return {
+            messages: messages.map(messageInfo),
+            next: found.length > limit && last !== undefined ? cursorOf(last) : null,
+          };
         }),
       read_message: ({ messageId }) =>
         Effect.gen(function* () {
@@ -1051,6 +1107,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
         Effect.gen(function* () {
           const entry = (yield* replyLater.list).find((candidate) => candidate.id === id);
           if (entry === undefined) return yield* fail("This conversation is not in Reply later");
+          yield* replyLaterWithinRun(entry.messageId);
           yield* approved(
             {
               toolName: "remove_from_reply_later",
@@ -1097,6 +1154,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
         Effect.gen(function* () {
           const entry = (yield* followUps.list).find((candidate) => candidate.id === id);
           if (entry === undefined) return yield* fail("This message is not in Waiting");
+          yield* waitingWithinRun(entry.accountId);
           yield* approved(
             {
               toolName: "remove_from_waiting",

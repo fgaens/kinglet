@@ -12,6 +12,7 @@ import {
   type ThreadId,
   type ThreadItem,
   type ThreadItemId,
+  type ThreadStatus,
   type QuestionAnswers,
 } from "@kinglet/contracts";
 import {
@@ -72,13 +73,21 @@ interface Turn {
   readonly run: ReadyRun | null;
 }
 
-type Prepared =
-  | { readonly _tag: "ready"; readonly turn: Turn }
-  | { readonly _tag: "skipped"; readonly reason: string; readonly ruleGone: boolean };
+interface Skipped {
+  readonly _tag: "skipped";
+  readonly reason: string;
+  readonly ruleGone: boolean;
+}
+
+type Prepared = { readonly _tag: "ready"; readonly turn: Turn } | Skipped;
+
+type CheckedRun = { readonly _tag: "ready"; readonly run: ReadyRun } | Skipped;
 
 const ready = (turn: Turn): Prepared => ({ _tag: "ready", turn });
 
-const skipped = (reason: string, ruleGone = false): Prepared => ({
+const readyRun = (run: ReadyRun): CheckedRun => ({ _tag: "ready", run });
+
+const skipped = (reason: string, ruleGone = false): Skipped => ({
   _tag: "skipped",
   reason,
   ruleGone,
@@ -103,13 +112,19 @@ const make = Effect.gen(function* () {
   const usage = yield* AgentUsage;
   const settings = yield* ServerSettingsStore;
   const running = yield* FiberMap.make<ThreadId>();
+  const shutdown = { closing: false };
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      shutdown.closing = true;
+    }),
+  );
   const approvals = new Map<ThreadItemId, PendingApproval>();
   const questions = new Map<ThreadItemId, PendingQuestion>();
   const streamingText = new Map<ThreadItemId, string>();
 
   const workspace = NodePath.join(config.homeDir, "agent-workspace");
   yield* Effect.sync(() => NodeFs.mkdirSync(workspace, { recursive: true, mode: 0o700 }));
-  yield* store.recoverInterrupted;
+  const interrupted = [...(yield* store.recoverInterrupted)];
 
   const changed = (threadId: ThreadId) => events.publish({ _tag: "ThreadChanged", threadId });
 
@@ -226,10 +241,8 @@ const make = Effect.gen(function* () {
   const usable = (status: { readonly installed: boolean; readonly authenticated: boolean }) =>
     status.installed && status.authenticated;
 
-  const prepare = (message: { readonly text: string; readonly run?: RuleRun | undefined }) =>
+  const checkRun = (run: RuleRun) =>
     Effect.gen(function* () {
-      const { text, run } = message;
-      if (run === undefined) return ready({ text, run: null });
       const rule = (yield* settings.get).assistant.rules.find((entry) => entry.id === run.ruleId);
       if (rule === undefined) return skipped("the rule was deleted", true);
       const folders: Array<RunFolder> = [];
@@ -249,14 +262,18 @@ const make = Effect.gen(function* () {
           accountEmail: account.value.email,
         });
       }
-      return ready({ text, run: { run, rule, folders } });
+      return readyRun({ run, rule, folders });
     });
 
-  const skip = (
-    threadId: ThreadId,
-    text: string,
-    skipped: Extract<Prepared, { _tag: "skipped" }>,
-  ) =>
+  const prepare = (message: { readonly text: string; readonly run?: RuleRun | undefined }) =>
+    Effect.gen(function* () {
+      const { text, run } = message;
+      if (run === undefined) return ready({ text, run: null });
+      const checked = yield* checkRun(run);
+      return checked._tag === "skipped" ? checked : ready({ text, run: checked.run });
+    });
+
+  const skip = (threadId: ThreadId, text: string, skipped: Skipped) =>
     Effect.gen(function* () {
       yield* store.putItem(threadId, {
         _tag: "Notice",
@@ -268,25 +285,60 @@ const make = Effect.gen(function* () {
       if (skipped.ruleGone) yield* store.setRule(threadId, null);
     });
 
-  const takeNext = (threadId: ThreadId) =>
-    turnLock.withPermits(1)(
-      Effect.gen(function* () {
-        while (true) {
-          const next = yield* store.popQueued(threadId);
-          if (Option.isNone(next)) {
-            yield* store.setStatus(threadId, { _tag: "idle" });
-            return Option.none<Turn>();
-          }
-          const prepared = yield* prepare(next.value);
-          if (prepared._tag === "skipped") {
-            yield* skip(threadId, next.value.text, prepared);
-            continue;
-          }
-          yield* recordUserMessage(threadId, prepared.turn);
-          return Option.some(prepared.turn);
+  const withUsableProvider = (stored: StoredThread) =>
+    Effect.gen(function* () {
+      const available = (yield* providerStatuses).filter(usable).map((status) => status.kind);
+      if (available.includes(stored.thread.provider)) return Option.some(stored);
+      const [provider] = available;
+      if (provider === undefined) return Option.none<StoredThread>();
+      const threadId = stored.thread.id;
+      yield* store.setProvider(threadId, provider);
+      yield* store.putItem(threadId, {
+        _tag: "Notice",
+        id: newItemId(),
+        level: "info",
+        text: `Continued with ${(yield* providers.forKind(provider).status).label}`,
+        createdAt: now(),
+      });
+      return Option.some<StoredThread>({ ...stored, thread: { ...stored.thread, provider } });
+    });
+
+  const agentForRun = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const current = yield* store.getThread(threadId);
+      if (Option.isNone(current)) return false;
+      return Option.isSome(yield* withUsableProvider(current.value));
+    });
+
+  const takeNextUnlocked = (threadId: ThreadId, ended: ThreadStatus) =>
+    Effect.gen(function* () {
+      while (true) {
+        const head = yield* store.peekQueued(threadId);
+        if (Option.isNone(head)) {
+          yield* store.setStatus(threadId, ended);
+          return Option.none<Turn>();
         }
-      }),
-    );
+        const prepared = yield* prepare(head.value);
+        if (
+          prepared._tag === "ready" &&
+          prepared.turn.run !== null &&
+          !(yield* agentForRun(threadId))
+        ) {
+          yield* store.setStatus(threadId, ended);
+          return Option.none<Turn>();
+        }
+        if (Option.isNone(yield* store.unqueue(threadId, head.value.id))) continue;
+        if (prepared._tag === "skipped") {
+          yield* skip(threadId, head.value.text, prepared);
+          continue;
+        }
+        yield* recordUserMessage(threadId, prepared.turn);
+        return Option.some(prepared.turn);
+      }
+    });
+
+  const takeNext = (threadId: ThreadId, ended: ThreadStatus) =>
+    turnLock.withPermits(1)(takeNextUnlocked(threadId, ended));
 
   const release = (threadId: ThreadId, notice: string) =>
     Effect.gen(function* () {
@@ -318,12 +370,16 @@ const make = Effect.gen(function* () {
         return Option.some({ stored: current, prompt: nextPrompt });
       }).pipe(
         Effect.onExit((exit) =>
-          Exit.isFailure(exit) ? release(threadId, "Stopped") : Effect.void,
+          Exit.isFailure(exit) && !cutOffByShutdown(next.value)
+            ? release(threadId, "Stopped")
+            : Effect.void,
         ),
       );
       if (Option.isNone(following)) return;
       yield* runTurns(following.value.stored, next.value, following.value.prompt);
     });
+
+  const cutOffByShutdown = (turn: Turn) => shutdown.closing && turn.run !== null;
 
   const declineInRun = (threadId: ThreadId) => (request: ApprovalRequest) =>
     put(threadId, {
@@ -456,7 +512,7 @@ const make = Effect.gen(function* () {
           }
         });
 
-        const settle = (status: Parameters<typeof store.setStatus>[1]) =>
+        const settle = (status: ThreadStatus) =>
           Effect.gen(function* () {
             yield* finishOpenItems;
             yield* store.setStatus(threadId, status);
@@ -464,10 +520,21 @@ const make = Effect.gen(function* () {
             yield* events.publish({ _tag: "ThreadsChanged" });
           });
 
+        const moveOn = (ended: ThreadStatus) =>
+          Effect.gen(function* () {
+            yield* finishOpenItems;
+            const next = yield* takeNext(threadId, ended);
+            yield* changed(threadId);
+            yield* events.publish({ _tag: "ThreadsChanged" });
+            return next;
+          });
+
         const run = turn.run;
         const mcpEndpoint = yield* mcp.endpointFor(
           threadId,
-          run === null ? null : { level: run.rule.level, scope: run.run.scope },
+          run === null
+            ? null
+            : { level: run.rule.level, scope: run.run.scope, accountIds: run.rule.accountIds },
         );
         const { instructions, writingStyle } = (yield* settings.get).assistant;
         const usual = withInstructions(withWritingStyle(systemPrompt, writingStyle), instructions);
@@ -485,56 +552,55 @@ const make = Effect.gen(function* () {
           .pipe(
             Stream.runForEach(handle),
             Effect.matchCauseEffect({
-              onSuccess: () =>
-                Effect.gen(function* () {
-                  yield* finishOpenItems;
-                  const next = yield* takeNext(threadId);
-                  yield* changed(threadId);
-                  yield* events.publish({ _tag: "ThreadsChanged" });
-                  return next;
-                }),
-              onFailure: (cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.gen(function* () {
-                      yield* store.putItem(threadId, {
-                        _tag: "Notice",
-                        id: newItemId(),
-                        level: "info",
-                        text: "Stopped",
-                        createdAt: now(),
-                      });
-                      yield* settle({ _tag: "idle" });
-                      return Option.none<Turn>();
-                    })
-                  : Effect.gen(function* () {
-                      const error = Cause.findErrorOption(cause);
-                      const message = Option.match(error, {
-                        onNone: () => "The agent stopped unexpectedly",
-                        onSome: (value) => value.message,
-                      });
-                      if (Option.isNone(error)) yield* Effect.logError("Agent turn failed", cause);
-                      yield* store.putItem(threadId, {
-                        _tag: "Notice",
-                        id: newItemId(),
-                        level: "error",
-                        text: message,
-                        createdAt: now(),
-                      });
-                      yield* settle({ _tag: "error", message });
-                      return Option.none<Turn>();
-                    }),
+              onSuccess: () => moveOn({ _tag: "idle" }),
+              onFailure: (cause) => {
+                if (Cause.hasInterruptsOnly(cause)) {
+                  if (cutOffByShutdown(turn)) return Effect.succeed(Option.none<Turn>());
+                  return Effect.gen(function* () {
+                    yield* store.putItem(threadId, {
+                      _tag: "Notice",
+                      id: newItemId(),
+                      level: "info",
+                      text: "Stopped",
+                      createdAt: now(),
+                    });
+                    yield* settle({ _tag: "idle" });
+                    return Option.none<Turn>();
+                  });
+                }
+                return Effect.gen(function* () {
+                  const error = Cause.findErrorOption(cause);
+                  const message = Option.match(error, {
+                    onNone: () => "The agent stopped unexpectedly",
+                    onSome: (value) => value.message,
+                  });
+                  if (Option.isNone(error)) yield* Effect.logError("Agent turn failed", cause);
+                  yield* store.putItem(threadId, {
+                    _tag: "Notice",
+                    id: newItemId(),
+                    level: "error",
+                    text: message,
+                    createdAt: now(),
+                  });
+                  if (run !== null) return yield* moveOn({ _tag: "error", message });
+                  yield* settle({ _tag: "error", message });
+                  return Option.none<Turn>();
+                });
+              },
             }),
             Effect.onInterrupt(() =>
-              Effect.gen(function* () {
-                yield* store.putItem(threadId, {
-                  _tag: "Notice",
-                  id: newItemId(),
-                  level: "info",
-                  text: "Stopped",
-                  createdAt: now(),
-                });
-                yield* settle({ _tag: "idle" });
-              }),
+              cutOffByShutdown(turn)
+                ? Effect.void
+                : Effect.gen(function* () {
+                    yield* store.putItem(threadId, {
+                      _tag: "Notice",
+                      id: newItemId(),
+                      level: "info",
+                      text: "Stopped",
+                      createdAt: now(),
+                    });
+                    yield* settle({ _tag: "idle" });
+                  }),
             ),
           );
       }),
@@ -727,72 +793,100 @@ const make = Effect.gen(function* () {
   const retry = (threadId: ThreadId, provider: AgentProviderKind) =>
     turnLock.withPermits(1)(retryLocked(threadId, provider));
 
+  const startQueuedUnlocked = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const found = yield* store.getThread(threadId);
+      if (Option.isNone(found) || busy(found.value)) return;
+      const next = yield* takeNextUnlocked(threadId, found.value.thread.status);
+      if (Option.isNone(next)) return yield* queueChanged(threadId);
+      const items = yield* store.listItems(threadId);
+      yield* startTurn(yield* requireThread(threadId), next.value, items.slice(0, -1), {
+        record: false,
+      });
+    });
+
+  const startQueued = (threadId: ThreadId) =>
+    turnLock.withPermits(1)(startQueuedUnlocked(threadId));
+
+  const resumeInterrupted = Effect.fn("AgentThreads.resumeInterrupted")(function* () {
+    const resumed: Array<ThreadId> = [];
+    for (const threadId of interrupted.splice(0)) {
+      const stored = yield* store.getThread(threadId);
+      if (Option.isNone(stored) || stored.value.thread.ruleId === null) continue;
+      const last = (yield* store.listItems(threadId)).findLast(
+        (item) => item._tag === "UserMessage",
+      );
+      if (last !== undefined && last._tag === "UserMessage" && last.run !== undefined) {
+        yield* store.putItem(threadId, {
+          _tag: "Notice",
+          id: newItemId(),
+          level: "info",
+          text: "Kinglet was closed during this run.",
+          createdAt: now(),
+        });
+        yield* changed(threadId);
+      }
+      resumed.push(threadId);
+    }
+    if (resumed.length > 0) yield* events.publish({ _tag: "ThreadsChanged" });
+    return resumed;
+  });
+
+  const ruleThreadFor = (rule: MailRule) =>
+    Effect.gen(function* () {
+      const found = yield* store.findRuleThread(rule.id);
+      if (Option.isSome(found)) {
+        if (found.value.thread.title !== rule.name)
+          yield* store.setRule(found.value.thread.id, rule.id, rule.name);
+        return Option.some(found.value);
+      }
+      const [provider] = (yield* providerStatuses).filter(usable).map((status) => status.kind);
+      if (provider === undefined) return Option.none<StoredThread>();
+      const thread = yield* store.insertThread({
+        provider,
+        mode: "approval-required",
+        title: rule.name,
+        contextMessageId: null,
+        ruleId: rule.id,
+      });
+      return Option.some<StoredThread>({ thread, providerSessionId: null });
+    });
+
+  const noAgentForRules = () =>
+    new AgentError({ reason: "unavailable", message: "Sign in to Claude or Codex to run rules" });
+
   const startRun = Effect.fn("AgentThreads.startRun")(function* (input: {
-    readonly rule: MailRule;
     readonly run: RuleRun;
     readonly text: string;
   }) {
     return yield* turnLock.withPermits(1)(
       Effect.gen(function* () {
-        const { rule, run, text } = input;
-        const available = (yield* providerStatuses).filter(usable).map((status) => status.kind);
-        const found = yield* store.findRuleThread(rule.id);
-        let stored: StoredThread;
-        if (Option.isNone(found)) {
-          const [provider] = available;
-          if (provider === undefined) {
-            return yield* new AgentError({
-              reason: "unavailable",
-              message: "Sign in to Claude or Codex to run rules",
-            });
-          }
-          const thread = yield* store.insertThread({
-            provider,
-            mode: "approval-required",
-            title: rule.name,
-            contextMessageId: null,
-            ruleId: rule.id,
+        const { run, text } = input;
+        const checked = yield* checkRun(run);
+        if (checked._tag === "skipped") {
+          return yield* new AgentError({
+            reason: "notFound",
+            message: `This run cannot start: ${checked.reason}`,
           });
-          stored = { thread, providerSessionId: null };
-        } else {
-          stored = found.value;
-          if (stored.thread.title !== rule.name)
-            yield* store.setRule(stored.thread.id, rule.id, rule.name);
         }
-        const threadId = stored.thread.id;
-        if (busy(stored)) {
+        const found = yield* ruleThreadFor(checked.run.rule);
+        if (Option.isNone(found)) return yield* noAgentForRules();
+        const threadId = found.value.thread.id;
+        if (busy(found.value)) {
           yield* store.enqueue(threadId, text, run);
           yield* queueChanged(threadId);
           return threadId;
         }
-        if (!available.includes(stored.thread.provider)) {
-          const [provider] = available;
-          if (provider === undefined) {
-            return yield* new AgentError({
-              reason: "unavailable",
-              message: "Sign in to Claude or Codex to run rules",
-            });
-          }
-          yield* store.setProvider(threadId, provider);
-          yield* store.putItem(threadId, {
-            _tag: "Notice",
-            id: newItemId(),
-            level: "info",
-            text: `Continued with ${(yield* providers.forKind(provider).status).label}`,
-            createdAt: now(),
-          });
-          stored = yield* requireThread(threadId);
-        }
-        const prepared = yield* prepare({ text, run });
-        if (prepared._tag === "skipped") {
-          return yield* new AgentError({
-            reason: "notFound",
-            message: `This run cannot start: ${prepared.reason}`,
-          });
-        }
-        yield* startTurn(stored, prepared.turn, yield* store.listItems(threadId), {
-          record: true,
-        });
+        const stored = yield* withUsableProvider(found.value);
+        if (Option.isNone(stored)) return yield* noAgentForRules();
+        yield* startTurn(
+          stored.value,
+          { text, run: checked.run },
+          yield* store.listItems(threadId),
+          {
+            record: true,
+          },
+        );
         return threadId;
       }),
     );
@@ -892,6 +986,8 @@ const make = Effect.gen(function* () {
     ask,
     answer,
     startRun,
+    startQueued,
+    resumeInterrupted,
     syncRules,
     delete: remove,
     get,

@@ -958,4 +958,55 @@ describe("search_messages with a date range", () => {
       }),
     ),
   );
+
+  it.live("pages with next through more messages of one date than a page holds", () =>
+    withMcp(({ fake, start }) =>
+      Effect.gen(function* () {
+        const date = new Date(Date.UTC(2026, 2, 4, 10));
+        fake.deliver("Sent", "Older", {
+          from: jane,
+          to: [privacy],
+          date: new Date(Date.UTC(2026, 2, 2)),
+        });
+        for (let index = 1; index <= 60; index++)
+          fake.deliver("Sent", `Same day ${index}`, { from: jane, to: [privacy], date });
+        const { endpoint } = yield* start("full-access");
+        const mcp = yield* connect(endpoint);
+        const folderId = yield* sentFolderId(mcp);
+        const page = (args: Record<string, unknown>) =>
+          call(mcp, "search_messages", { folderId, limit: 50, ...args }).pipe(
+            Effect.map(
+              (result) =>
+                result.data as {
+                  readonly messages: ReadonlyArray<{ id: string; subject: string }>;
+                  readonly next: string | null;
+                },
+            ),
+          );
+
+        const first = yield* page({});
+        expect(first.messages).toHaveLength(50);
+        expect(first.messages[0]?.subject).toBe("Same day 60");
+        expect(first.next).toEqual(expect.any(String));
+        const last = first.messages.at(-1)!;
+        expect(last.subject).toBe("Same day 11");
+        const moved = yield* call(mcp, "move_messages", {
+          messageIds: [last.id],
+          destination: "archive",
+        });
+        expect(moved.isError).toBe(false);
+
+        const second = yield* page({ cursor: first.next });
+        expect(second.messages.map((message) => message.subject)).toEqual([
+          ...Array.from({ length: 10 }, (_, index) => `Same day ${10 - index}`),
+          "Older",
+        ]);
+        expect(second.next).toBeNull();
+
+        const invalid = yield* call(mcp, "search_messages", { folderId, cursor: "nonsense" });
+        expect(invalid.isError).toBe(true);
+        expect(invalid.text).toContain("This cursor is not valid");
+      }),
+    ),
+  );
 });
