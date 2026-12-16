@@ -422,7 +422,21 @@ const make = Effect.gen(function* () {
     if (mailbox.synced && mailbox.uidValidity !== null) return;
     if (!mailbox.synced) yield* store.markSynced(mailbox.id);
     const result = yield* withConnection(mailbox.accountId, (connection) =>
-      syncMailbox(connection, mailbox),
+      Effect.gen(function* () {
+        const synced = yield* syncMailbox(connection, mailbox);
+        const missing = yield* store.messagesWithoutBody(mailbox.id, BODY_PREFETCH);
+        const saved = yield* fetchBodies(
+          connection,
+          mailbox,
+          missing.map((message) => ({
+            id: message.summary.id,
+            uid: message.uid,
+            size: message.summary.size,
+          })),
+          { skipUnreadable: true },
+        );
+        return { ...synced, changed: synced.changed || saved > 0 };
+      }),
     ).pipe(Effect.mapError(toMailError));
     if (result.changed) {
       yield* events.publish({

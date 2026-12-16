@@ -844,6 +844,49 @@ describe("search_messages in a folder that is not synced", () => {
     ),
   );
 
+  it.live("finds words in the text of the mail it synced", () =>
+    withMcp(({ fake, start }) =>
+      Effect.gen(function* () {
+        fake.deliver("Sent", "Request about my data", {
+          from: jane,
+          to: [privacy],
+          body: "Under the GDPR I ask you to delete my account.",
+        });
+        fake.deliver("Sent", "Lunch plans", { from: jane, to: [privacy] });
+        const { endpoint } = yield* start("full-access");
+        const mcp = yield* connect(endpoint);
+        const sentId = yield* sentFolderId(mcp);
+        const found = yield* call(mcp, "search_messages", { folderId: sentId, query: "GDPR" });
+        expect(
+          (found.data["messages"] as ReadonlyArray<{ subject: string }>).map(
+            (message) => message.subject,
+          ),
+        ).toEqual(["Request about my data"]);
+      }),
+    ),
+  );
+
+  it.live("refuses a folder that does not exist or belongs to another account", () =>
+    withMcp(({ start }) =>
+      Effect.gen(function* () {
+        const { endpoint } = yield* start("full-access");
+        const mcp = yield* connect(endpoint);
+        const sentId = yield* sentFolderId(mcp);
+        const unknown = yield* call(mcp, "search_messages", { folderId: "no-such-folder" });
+        expect(unknown.isError).toBe(true);
+        expect(unknown.text).toContain("Folder not found");
+        const other = yield* call(mcp, "search_messages", {
+          folderId: sentId,
+          accountId: "another-account",
+        });
+        expect(other.isError).toBe(true);
+        expect(other.text).toContain("This folder belongs to another account");
+        const store = yield* MailStore;
+        expect(Option.getOrThrow(yield* store.getMailbox(sentId)).synced).toBe(false);
+      }),
+    ),
+  );
+
   it.live("fails and says so when the folder cannot be synced", () =>
     withMcp(({ fake, start }) =>
       Effect.gen(function* () {

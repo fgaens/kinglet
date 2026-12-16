@@ -46,8 +46,10 @@ conversations and SHALL need the `triage` level with an access token.
 
 ### Requirement: Search a folder that is not synced
 When `search_messages` names a folder that Kinglet does not sync yet, the server SHALL start
-syncing it and wait for its first sync before it searches. When that takes longer than 30 seconds or
-fails, the tool SHALL fail and say so instead of returning an empty list.
+syncing it and wait for its first sync, including the text of its newest 50 messages, before it
+searches. When that takes longer than 30 seconds or fails, the tool SHALL fail and say so instead of
+returning an empty list. A folder that does not exist, or that belongs to another account than the
+one named, SHALL fail the call without syncing anything.
 
 #### Scenario: Sent was never opened
 - **WHEN** the agent searches the Sent folder for "GDPR" and the user never opened that folder
@@ -56,3 +58,12 @@ fails, the tool SHALL fail and say so instead of returning an empty list.
 #### Scenario: Server unreachable
 - **WHEN** the mail server cannot be reached
 - **THEN** the tool fails and says the folder could not be synced
+
+#### Scenario: Word in the text
+- **WHEN** the agent searches the never-opened Sent folder for "GDPR" and only the text of a sent
+  request mentions it
+- **THEN** the tool returns that request
+
+#### Scenario: Folder of another account
+- **WHEN** the agent passes the Sent folder of one account with the id of another account
+- **THEN** the tool fails, says the folder belongs to another account and syncs nothing

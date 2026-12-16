@@ -120,7 +120,7 @@ const ListFolders = Tool.make("list_folders", {
 
 const SearchMessages = Tool.make("search_messages", {
   description:
-    "Search the user's mail, newest first. Every word of the query must appear in the subject, sender, recipients or text. Without a query it lists the newest messages. A folder Kinglet does not sync yet, such as Sent, is synced first; that covers its newest 500 messages.",
+    "Search the user's mail, newest first. Every word of the query must appear in the subject, sender, recipients or text; the text is only known for messages Kinglet has downloaded, such as the newest 50 of a synced folder and messages that were opened or read. Without a query it lists the newest messages. A folder Kinglet does not sync yet, such as Sent, is synced first; that covers its newest 500 messages.",
   parameters: Schema.Struct({
     query: Schema.optional(Schema.String),
     accountId: Schema.optional(AccountId),
@@ -609,6 +609,10 @@ export const MailToolHandlers = MailToolkit.toLayer(
       search_messages: (input) =>
         Effect.gen(function* () {
           if (input.folderId !== undefined) {
+            const folder = yield* store.getMailbox(input.folderId);
+            if (Option.isNone(folder)) return yield* fail("Folder not found");
+            if (input.accountId !== undefined && folder.value.accountId !== input.accountId)
+              return yield* fail("This folder belongs to another account");
             yield* withinSyncLimit(sync.syncFolder(input.folderId));
           }
           const messages = yield* store.searchMessages({
