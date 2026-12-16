@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { MessageId, TriageError } from "@kinglet/contracts";
+import type { MailRuleId, MessageId, TriageError } from "@kinglet/contracts";
 import { Effect, Exit, type Scope } from "effect";
 import { describe, expect } from "vitest";
 import { parseTriage } from "../src/agents/triagePrompt.ts";
@@ -39,6 +39,23 @@ describe("parseTriage", () => {
     );
     expect(label?.reason.length).toBe(120);
     expect(parseTriage("I cannot help with that [sic].", ids)).toEqual([]);
+  });
+
+  it("keeps the label when the rule is not a text", () => {
+    const rules = {
+      rules: [{ id: "rule-news" as MailRuleId, name: "Newsletters", prompt: "Archive them." }],
+      allowed: new Map(ids.map((id) => [id, ["rule-news" as MailRuleId]] as const)),
+    };
+    const text = JSON.stringify([
+      { id: "a", category: "read", reason: "", rule: false },
+      { id: "b", category: "promotions", reason: "", rule: ["rule-news"] },
+      { id: "c", category: "promotions", reason: "", rule: "Newsletters" },
+    ]);
+    expect(parseTriage(text, ids, rules)).toEqual([
+      { messageId: "a", category: "read", reason: "", ruleId: null },
+      { messageId: "b", category: "promotions", reason: "", ruleId: null },
+      { messageId: "c", category: "promotions", reason: "", ruleId: "rule-news" },
+    ]);
   });
 
   it("finds the labels between other bracketed text", () => {

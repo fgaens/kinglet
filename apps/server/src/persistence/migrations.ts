@@ -327,5 +327,13 @@ export const migrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE mailboxes ADD COLUMN automation_uid INTEGER`;
     yield* sql`ALTER TABLE message_triage ADD COLUMN rule_id TEXT`;
+    yield* sql`
+      CREATE TABLE automation_handled (
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        message_id_header TEXT NOT NULL,
+        handled_at TEXT NOT NULL,
+        PRIMARY KEY (account_id, message_id_header)
+      )
+    `;
   }),
 };

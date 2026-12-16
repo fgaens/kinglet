@@ -104,7 +104,7 @@ const Entry = Schema.Struct({
   id: Schema.String,
   category: Schema.String,
   reason: Schema.optional(Schema.String),
-  rule: Schema.optional(Schema.NullOr(Schema.String)),
+  rule: Schema.optional(Schema.Unknown),
 });
 
 const isCategory = Schema.is(TriageCategory);
@@ -160,11 +160,11 @@ export const firstJsonArray = (answer: string): unknown => {
 };
 
 const pickedRule = (
-  answer: string | null | undefined,
+  answer: unknown,
   id: MessageId,
   rules: TriageRules | null,
 ): MailRuleId | null => {
-  if (rules === null || answer === undefined || answer === null) return null;
+  if (rules === null || typeof answer !== "string") return null;
   const allowed = rules.allowed.get(id) ?? [];
   const wanted = answer.trim();
   const byId = allowed.find((ruleId) => ruleId === wanted);

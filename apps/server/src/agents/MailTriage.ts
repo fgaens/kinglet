@@ -35,6 +35,7 @@ export interface NewMailAnswer {
 
 export type NewMailOutcome =
   | { readonly _tag: "unavailable" }
+  | { readonly _tag: "failed" }
   | { readonly _tag: "answered"; readonly answers: ReadonlyMap<MessageId, NewMailAnswer> };
 
 interface Plan {
@@ -163,7 +164,7 @@ const make = Effect.gen(function* () {
         Effect.result,
       );
     if (outcome._tag === "Failure") return { _tag: "unavailable" } satisfies NewMailOutcome;
-    if (Option.isNone(outcome.success)) return answered(plans);
+    if (Option.isNone(outcome.success)) return { _tag: "failed" } satisfies NewMailOutcome;
     const parsed = new Map(
       parseTriage(
         outcome.success.value.text,
@@ -171,6 +172,11 @@ const make = Effect.gen(function* () {
         rules,
       ).map((entry) => [entry.messageId, entry] as const),
     );
+    const error = outcome.success.value.error;
+    if (parsed.size === 0 && error !== null) {
+      yield* Effect.logWarning("Triage turn failed", error);
+      return { _tag: "failed" } satisfies NewMailOutcome;
+    }
     const triagedAt = new Date().toISOString() as IsoDateTime;
     const labels = new Map<MessageId, StoredTriage>();
     const rulePicks: Array<{ readonly messageId: MessageId; readonly ruleId: string }> = [];
@@ -217,7 +223,7 @@ const make = Effect.gen(function* () {
         ids.map((id) => ({ id, label: true })),
         null,
       );
-      if (outcome._tag === "unavailable") return yield* store.triageAmong(ids);
+      if (outcome._tag !== "answered") return yield* store.triageAmong(ids);
       const labels = new Map<MessageId, MessageTriage>();
       for (const [id, answer] of outcome.answers) {
         if (answer.label !== null) labels.set(id, answer.label);

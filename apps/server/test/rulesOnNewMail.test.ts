@@ -24,6 +24,7 @@ import {
   OUT_OF_RUN_SENDER_REFUSAL,
 } from "../src/agents/mcp/MailTools.ts";
 import { McpRoute } from "../src/agents/mcp/McpRoute.ts";
+import { ShutdownSignal } from "../src/config/ShutdownSignal.ts";
 import { MailStore } from "../src/mail/MailStore.ts";
 import { FakeAgent } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
@@ -204,6 +205,8 @@ interface Harness {
 
 const settle = Effect.sleep("200 millis");
 
+const switched = Effect.sleep("300 millis");
+
 const withRulesOnNewMail = <A, E>(
   rules: RuleAgent,
   body: (harness: Harness) => Effect.Effect<A, E, Scope.Scope | MailStore>,
@@ -211,7 +214,7 @@ const withRulesOnNewMail = <A, E>(
     readonly fake?: FakeMailServer;
     readonly home?: string;
     readonly setup?: boolean;
-    readonly app?: Pick<TestAppOptions, "automationRecheck">;
+    readonly app?: Pick<TestAppOptions, "automationRecheck" | "shutdownSignal">;
   } = {},
 ) => {
   const fake = options.fake ?? new FakeMailServer();
@@ -275,10 +278,13 @@ const withRulesOnNewMail = <A, E>(
         return (yield* store.triageAmong([id])).get(id)?.category;
       });
     const saveRules = (list: ReadonlyArray<MailRule>) =>
-      client["settings.update"]({ patch: { assistant: { autoTriage: true, rules: list } } }).pipe(
-        Effect.asVoid,
-        Effect.orDie,
-      );
+      Effect.gen(function* () {
+        const wasOn = (yield* client["settings.get"]()).assistant.autoTriage;
+        yield* client["settings.update"]({
+          patch: { assistant: { autoTriage: true, rules: list } },
+        });
+        if (!wasOn) yield* switched;
+      }).pipe(Effect.orDie);
     const storedRuleOf = (id: MessageId) =>
       store.triageAmong([id]).pipe(Effect.map((stored) => stored.get(id)?.ruleId));
     return yield* body({
@@ -295,6 +301,13 @@ const withRulesOnNewMail = <A, E>(
     });
   }).pipe(Effect.scoped, Effect.provide(server));
 };
+
+const waitingRuns = (harness: Harness, rule: MailRule, queued: number) =>
+  eventually(
+    harness
+      .ruleThread(rule)
+      .pipe(Effect.map((thread) => (thread.queued.length === queued ? true : undefined))),
+  );
 
 const idleWithQueue = (harness: Harness, rule: MailRule, queued: number) =>
   Effect.gen(function* () {
@@ -513,6 +526,129 @@ describe("rules on new mail", () => {
     );
   });
 
+  it.live("changes the sender of its message after moving that message", () => {
+    const rules = ruleAgent({ "This week in news": { rule: newsletters.id } });
+    rules.gated = true;
+    return withRulesOnNewMail(rules, (harness) =>
+      Effect.gen(function* () {
+        yield* harness.saveRules([newsletters]);
+        yield* harness.arrive([["This week in news", { from: news }]]);
+        const run = yield* harness.runTurn(1);
+        const id = yield* harness.idOf("This week in news");
+        if (run.mcp === null) return yield* Effect.die("no MCP endpoint");
+        const mcp = yield* connect(run.mcp).pipe(Effect.orDie);
+        const moved = yield* call(mcp, "move_messages", {
+          messageIds: [id],
+          destination: "archive",
+        }).pipe(Effect.orDie);
+        expect(moved.isError).toBe(false);
+        const destination = yield* call(mcp, "set_sender_destination", {
+          address: news.address,
+          destination: "feed",
+        }).pipe(Effect.orDie);
+        expect(destination.isError).toBe(false);
+        const notifications = yield* call(mcp, "set_sender_notifications", {
+          address: news.address,
+          notify: "never",
+        }).pipe(Effect.orDie);
+        expect(notifications.isError).toBe(false);
+        const other = yield* call(mcp, "set_sender_destination", {
+          address: jane.address,
+          destination: "feed",
+        }).pipe(Effect.orDie);
+        expect(other.text).toContain(OUT_OF_RUN_SENDER_REFUSAL);
+        yield* rules.finish(1);
+      }),
+    );
+  });
+
+  it.live("tries the mail of a failed triage turn again at the next check", () => {
+    const rules = ruleAgent({
+      "Your account has been deleted": { category: "updates", rule: deletion.id },
+    });
+    const answer = rules.agent.script;
+    let triages = 0;
+    rules.agent.script = (turn, n) =>
+      isTriage(turn) && ++triages === 1
+        ? Stream.fail(
+            new AgentProviderError({ reason: "protocol", message: "Usage limit reached" }),
+          )
+        : answer(turn, n);
+    return withRulesOnNewMail(
+      rules,
+      (harness) =>
+        Effect.gen(function* () {
+          yield* harness.saveRules([deletion]);
+          yield* harness.arrive([["Your account has been deleted", { from: privacy }]]);
+          const run = yield* harness.runTurn(1);
+          const id = yield* harness.idOf("Your account has been deleted");
+          expect(rules.triageTurns().map(subjectsOf)).toEqual([
+            ["Your account has been deleted"],
+            ["Your account has been deleted"],
+          ]);
+          expect(runIdsOf(run)).toEqual([id]);
+          expect(yield* harness.labelOf("Your account has been deleted")).toBe("updates");
+          expect(yield* harness.storedRuleOf(id)).toBe(deletion.id);
+        }),
+      { app: { automationRecheck: "100 millis" } },
+    );
+  });
+
+  it.live("leaves mail it handled alone when that mail comes back to the Inbox", () => {
+    const rules = ruleAgent({ "This week in news": { category: "promotions", rule: deletion.id } });
+    rules.gated = true;
+    return withRulesOnNewMail(
+      rules,
+      (harness) =>
+        Effect.gen(function* () {
+          const { client } = harness;
+          yield* harness.saveRules([deletion]);
+          yield* harness.arrive([["This week in news", { from: news }]]);
+          const run = yield* harness.runTurn(1);
+          if (run.mcp === null) return yield* Effect.die("no MCP endpoint");
+          const mcp = yield* connect(run.mcp).pipe(Effect.orDie);
+          const archived = yield* call(mcp, "move_messages", {
+            messageIds: [yield* harness.idOf("This week in news")],
+            destination: "archive",
+          }).pipe(Effect.orDie);
+          expect(archived.isError).toBe(false);
+          yield* rules.finish(1);
+          yield* idleWithQueue(harness, deletion, 0);
+
+          const archive = yield* eventually(
+            client["mailboxes.list"]().pipe(
+              Effect.map((mailboxes) => mailboxes.find((mailbox) => mailbox.role === "archive")),
+            ),
+          );
+          yield* client["mailboxes.open"]({ mailboxId: archive.id });
+          const inArchive = yield* eventually(
+            client["messages.list"]({
+              scope: { _tag: "mailbox", mailboxId: archive.id },
+              limit: 50,
+            }).pipe(
+              Effect.map(
+                (result) =>
+                  result.messages.find((message) => message.subject === "This week in news")?.id,
+              ),
+            ),
+          );
+          yield* client["messages.move"]({
+            messageIds: [inArchive],
+            target: { _tag: "role", role: "inbox" },
+          });
+          harness.fake.signal();
+          const back = yield* harness.idOf("This week in news");
+          yield* settle;
+          yield* settle;
+
+          expect(rules.triageTurns()).toHaveLength(1);
+          expect(rules.runTurns()).toHaveLength(1);
+          expect(yield* harness.storedRuleOf(back)).toBeUndefined();
+        }),
+      { app: { automationRecheck: "100 millis" } },
+    );
+  });
+
   it.live("starts no turn while automatic triage is off", () => {
     const rules = ruleAgent({ "This week in news": { rule: newsletters.id } });
     return withRulesOnNewMail(rules, (harness) =>
@@ -623,7 +759,128 @@ describe("runs on new mail", () => {
   });
 });
 
+describe("runs the user starts while runs on new mail are held", () => {
+  it.live("start before the held runs, which keep their place", () => {
+    const rules = ruleAgent({ "This week in news": { rule: newsletters.id } });
+    rules.gated = true;
+    return withRulesOnNewMail(
+      rules,
+      (harness) =>
+        Effect.gen(function* () {
+          const { client } = harness;
+          yield* harness.saveRules([newsletters]);
+          const inbox = yield* inboxScope(client);
+          if (inbox._tag !== "mailbox") return yield* Effect.die("no inbox");
+          const onInbox = {
+            ruleId: newsletters.id,
+            scope: { mailboxIds: [inbox.mailboxId], since: SINCE },
+          };
+          yield* client["rules.run"](onInbox);
+          yield* harness.runTurn(1);
+          yield* harness.arrive([["This week in news", { from: news }]]);
+          yield* waitingRuns(harness, newsletters, 1);
+          rules.agent.usageProbe = probe(92);
+          yield* client["usage.refresh"]();
+          yield* client["rules.run"](onInbox);
+          yield* waitingRuns(harness, newsletters, 2);
+
+          yield* rules.finish(1);
+          const second = yield* harness.runTurn(2);
+          expect(second.text).toContain("folderId");
+          const thread = (yield* harness.detail(yield* harness.ruleThread(newsletters))).thread;
+          expect(thread.queued.map((entry) => entry.text)).toEqual([
+            'Run on new mail "This week in news"',
+          ]);
+          yield* rules.finish(2);
+          yield* idleWithQueue(harness, newsletters, 1);
+          yield* settle;
+          expect(rules.runTurns()).toHaveLength(2);
+        }),
+      { app: { automationRecheck: "100 millis" } },
+    );
+  });
+
+  it.live("start once usage allows, also after automatic triage was turned off", () => {
+    const rules = ruleAgent({ "This week in news": { rule: newsletters.id } });
+    rules.gated = true;
+    return withRulesOnNewMail(
+      rules,
+      (harness) =>
+        Effect.gen(function* () {
+          const { client } = harness;
+          yield* harness.saveRules([newsletters]);
+          const inbox = yield* inboxScope(client);
+          if (inbox._tag !== "mailbox") return yield* Effect.die("no inbox");
+          yield* client["rules.run"]({
+            ruleId: newsletters.id,
+            scope: { mailboxIds: [inbox.mailboxId], since: SINCE },
+          });
+          yield* harness.runTurn(1);
+          yield* harness.arrive([["This week in news", { from: news }]]);
+          yield* waitingRuns(harness, newsletters, 1);
+          rules.agent.usageProbe = probe(92);
+          yield* client["usage.refresh"]();
+          yield* rules.finish(1);
+          yield* idleWithQueue(harness, newsletters, 1);
+
+          yield* client["settings.update"]({ patch: { assistant: { autoTriage: false } } });
+          rules.agent.usageProbe = probe(40);
+          yield* client["usage.refresh"]();
+          const held = yield* harness.runTurn(2);
+          expect(runIdsOf(held)).toEqual([yield* harness.idOf("This week in news")]);
+          yield* rules.finish(2);
+        }),
+      { app: { automationRecheck: "100 millis" } },
+    );
+  });
+});
+
 describe("a run on new mail that was cut off", () => {
+  it.live(
+    "starts again when its agent stopped because Kinglet is closing",
+    () => {
+      const home = makeTempHome();
+      const fake = new FakeMailServer();
+      fake.deliver("INBOX", "Already there", { from: jane });
+      const rules = ruleAgent({ "News 1": { rule: newsletters.id } });
+      rules.gated = true;
+      const signal = { received: false };
+      const shutdownSignal = Layer.succeed(ShutdownSignal, { received: () => signal.received });
+      return Effect.gen(function* () {
+        const id = yield* withRulesOnNewMail(
+          rules,
+          (harness) =>
+            Effect.gen(function* () {
+              yield* harness.saveRules([newsletters]);
+              yield* harness.arrive([["News 1", { from: news }]]);
+              yield* harness.runTurn(1);
+              signal.received = true;
+              yield* rules.finish(1, "fail");
+              yield* settle;
+              return yield* harness.idOf("News 1");
+            }),
+          { fake, home, app: { shutdownSignal } },
+        );
+        yield* withRulesOnNewMail(
+          rules,
+          (harness) =>
+            Effect.gen(function* () {
+              const again = yield* harness.runTurn(2);
+              expect(runIdsOf(again)).toEqual([id]);
+              const thread = yield* harness.ruleThread(newsletters);
+              const notices = (yield* harness.detail(thread)).items.flatMap((item) =>
+                item._tag === "Notice" ? [item.text] : [],
+              );
+              expect(notices).toEqual(["Kinglet was closed during this run, so it starts again."]);
+              yield* rules.finish(2);
+            }),
+          { fake, home, setup: false },
+        );
+      });
+    },
+    20_000,
+  );
+
   it.live(
     "starts again after a restart on its messages left outside Trash, then the queue",
     () => {
@@ -738,6 +995,44 @@ describe("a run on new mail that was cut off", () => {
 });
 
 describe("notifications for runs on new mail", () => {
+  it.live("announces a failed run when the next waiting run starts", () => {
+    const rules = ruleAgent({
+      "News 1": { rule: newsletters.id },
+      "News 2": { rule: newsletters.id },
+    });
+    rules.gated = true;
+    return withRulesOnNewMail(rules, (harness) =>
+      Effect.gen(function* () {
+        const received: Array<AppNotification> = [];
+        yield* harness.client["notifications.events"]().pipe(
+          Stream.runForEach((notification) => Effect.sync(() => received.push(notification))),
+          Effect.forkScoped,
+        );
+        yield* Effect.sleep("100 millis");
+        yield* harness.saveRules([newsletters]);
+        yield* harness.arrive([["News 1", { from: news }]]);
+        yield* harness.runTurn(1);
+        yield* harness.arrive([["News 2", { from: news }]]);
+        yield* waitingRuns(harness, newsletters, 1);
+
+        yield* rules.finish(1, "fail");
+        const next = yield* harness.runTurn(2);
+        expect(runIdsOf(next)).toEqual([yield* harness.idOf("News 2")]);
+        const failed = yield* eventually(
+          Effect.sync(() =>
+            received.find((entry) => entry._tag === "ThreadAttention" && entry.reason === "failed"),
+          ),
+        );
+        expect(failed).toMatchObject({
+          title: "Newsletters",
+          reason: "failed",
+          message: "Agent crashed",
+        });
+        yield* rules.finish(2);
+      }),
+    );
+  });
+
   it.live(
     "announces a failed run on new mail but not a finished one",
     () => {

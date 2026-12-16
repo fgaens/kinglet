@@ -11,6 +11,7 @@ import {
 import { Context, Duration, Effect, Layer, Option, PubSub, Semaphore, Stream } from "effect";
 import { AgentEvents } from "../agents/AgentEvents.ts";
 import { AgentStore } from "../agents/AgentStore.ts";
+import { AgentThreads, type FailedRun } from "../agents/AgentThreads.ts";
 import { MailTriage } from "../agents/MailTriage.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailScreener } from "../mail/MailScreener.ts";
@@ -75,6 +76,7 @@ const make = (options: NotifierOptions) =>
     const settings = yield* ServerSettingsStore;
     const agentStore = yield* AgentStore;
     const agentEvents = yield* AgentEvents;
+    const agentThreads = yield* AgentThreads;
     const scope = yield* Effect.scope;
     const pubsub = yield* PubSub.sliding<AppNotification>(256);
     const publish = (notification: AppNotification) =>
@@ -192,6 +194,23 @@ const make = (options: NotifierOptions) =>
         yield* Effect.forEach(notifications, publish, { discard: true });
       }),
     );
+
+    const announceFailedRun = (failed: FailedRun) =>
+      Effect.gen(function* () {
+        if (!(yield* settings.get).notifications.assistant.failed) return;
+        const stored = yield* agentStore.getThread(failed.threadId);
+        if (Option.isNone(stored)) return;
+        yield* publish({
+          _tag: "ThreadAttention",
+          threadId: failed.threadId,
+          title: stored.value.thread.title,
+          provider: stored.value.thread.provider,
+          reason: "failed",
+          message: failed.message,
+        });
+      });
+
+    yield* agentThreads.failedRuns.pipe(Stream.runForEach(announceFailedRun), Effect.forkScoped);
 
     yield* mailEvents.stream.pipe(
       Stream.filter((event) => event._tag === "MessagesChanged"),

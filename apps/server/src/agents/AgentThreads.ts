@@ -29,12 +29,14 @@ import {
   FiberMap,
   Layer,
   Option,
+  PubSub,
   Semaphore,
   Stream,
 } from "effect";
 import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
 import { ServerConfig } from "../config/ServerConfig.ts";
+import { ShutdownSignal } from "../config/ShutdownSignal.ts";
 import { MailStore } from "../mail/MailStore.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 import { AgentEvents } from "./AgentEvents.ts";
@@ -60,6 +62,11 @@ import {
   withInstructions,
   withWritingStyle,
 } from "./prompts.ts";
+
+export interface FailedRun {
+  readonly threadId: ThreadId;
+  readonly message: string;
+}
 
 interface PendingApproval {
   readonly threadId: ThreadId;
@@ -130,6 +137,8 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsStore;
   const running = yield* FiberMap.make<ThreadId>();
   const shutdown = { closing: false };
+  const signal = yield* ShutdownSignal;
+  const failedRuns = yield* PubSub.unbounded<FailedRun>();
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       shutdown.closing = true;
@@ -375,19 +384,26 @@ const make = Effect.gen(function* () {
       return Option.isSome(yield* withUsableProvider(current.value));
     });
 
-  const heldBack = (threadId: ThreadId) =>
+  const newMailHeld = (threadId: ThreadId) =>
     Effect.gen(function* () {
-      const head = yield* store.peekQueued(threadId);
-      if (Option.isNone(head) || !isNewMailRun(head.value.run)) return false;
       const current = yield* store.getThread(threadId);
       if (Option.isNone(current)) return false;
       return (yield* pausedFor(current.value.thread.provider)) !== null;
     });
 
+  const nextQueued = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const queue = yield* store.listQueued(threadId);
+      const held = queue.some((entry) => isNewMailRun(entry.run)) && (yield* newMailHeld(threadId));
+      return Option.fromNullishOr(
+        held ? queue.find((entry) => !isNewMailRun(entry.run)) : queue[0],
+      );
+    });
+
   const takeNextUnlocked = (threadId: ThreadId, ended: ThreadStatus) =>
     Effect.gen(function* () {
       while (true) {
-        const head = yield* store.peekQueued(threadId);
+        const head = yield* nextQueued(threadId);
         if (Option.isNone(head)) {
           yield* store.setStatus(threadId, ended);
           return Option.none<Turn>();
@@ -396,7 +412,7 @@ const make = Effect.gen(function* () {
         if (
           prepared._tag === "ready" &&
           prepared.turn.run !== null &&
-          (!(yield* agentForRun(threadId)) || (yield* heldBack(threadId)))
+          !(yield* agentForRun(threadId))
         ) {
           yield* store.setStatus(threadId, ended);
           return Option.none<Turn>();
@@ -453,7 +469,8 @@ const make = Effect.gen(function* () {
       yield* runTurns(following.value.stored, next.value, following.value.prompt);
     });
 
-  const cutOffByShutdown = (turn: Turn) => shutdown.closing && turn.run !== null;
+  const cutOffByShutdown = (turn: Turn) =>
+    (shutdown.closing || signal.received()) && turn.run !== null;
 
   const declineInRun = (threadId: ThreadId) => (request: ApprovalRequest) =>
     put(threadId, {
@@ -647,6 +664,7 @@ const make = Effect.gen(function* () {
                     return Option.none<Turn>();
                   });
                 }
+                if (cutOffByShutdown(turn)) return Effect.succeed(Option.none<Turn>());
                 return Effect.gen(function* () {
                   const error = Cause.findErrorOption(cause);
                   const message = Option.match(error, {
@@ -661,7 +679,12 @@ const make = Effect.gen(function* () {
                     text: message,
                     createdAt: now(),
                   });
-                  if (run !== null) return yield* moveOn({ _tag: "error", message });
+                  if (run !== null) {
+                    const next = yield* moveOn({ _tag: "error", message });
+                    if (Option.isSome(next))
+                      yield* PubSub.publish(failedRuns, { threadId, message });
+                    return next;
+                  }
                   yield* settle({ _tag: "error", message });
                   return Option.none<Turn>();
                 });
@@ -878,6 +901,7 @@ const make = Effect.gen(function* () {
       const head = yield* store.peekQueued(threadId);
       if (Option.isNone(head)) return;
       if (options.newMailOnly && !isNewMailRun(head.value.run)) return;
+      if (options.newMailOnly && (yield* newMailHeld(threadId))) return;
       const next = yield* takeNextUnlocked(threadId, found.value.thread.status);
       if (Option.isNone(next)) return yield* queueChanged(threadId);
       const items = yield* store.listItems(threadId);
@@ -1101,6 +1125,7 @@ const make = Effect.gen(function* () {
     resumeHeld,
     resumeInterrupted,
     syncRules,
+    failedRuns: Stream.fromPubSub(failedRuns),
     delete: remove,
     get,
   };

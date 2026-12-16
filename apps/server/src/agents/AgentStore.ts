@@ -220,6 +220,8 @@ const make = Effect.gen(function* () {
       orDie,
     );
 
+  const listQueued = (id: ThreadId) => readQueue(id).pipe(orDie);
+
   const unqueue = (id: ThreadId, queuedId: ThreadItemId) =>
     updateQueue(id, (queue) => {
       const found = queue.find((message) => message.id === queuedId);
@@ -314,6 +316,7 @@ const make = Effect.gen(function* () {
     enqueue,
     enqueueFirst,
     peekQueued,
+    listQueued,
     unqueue,
     deleteThread,
     listItems,

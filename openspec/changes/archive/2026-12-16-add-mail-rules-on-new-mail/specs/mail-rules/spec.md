@@ -39,8 +39,9 @@ the limits of any run. An answer that names an unknown rule SHALL count as no ru
 
 ### Requirement: A run that was cut off starts again
 When the server starts, a run that was going on when it stopped SHALL start again on those of its
-messages that still exist outside Trash, followed by the runs that were waiting. A run the user
-stopped SHALL NOT start again.
+messages that still exist outside Trash, followed by the runs that were waiting. This SHALL include a
+run whose agent stopped because of the signal that closes Kinglet. A run the user stopped SHALL NOT
+start again.
 
 #### Scenario: Kinglet was closed
 - **WHEN** the user quits Kinglet after a run moved 3 of its 5 messages to Trash, and opens it again
@@ -49,6 +50,10 @@ stopped SHALL NOT start again.
 #### Scenario: Stopped by the user
 - **WHEN** the user stopped a run and then restarts Kinglet
 - **THEN** that run does not start again
+
+#### Scenario: Closed from the terminal
+- **WHEN** the user presses Ctrl+C in `pnpm dev` during a run and the agent exits before the server
+- **THEN** the run starts again at the next start
 
 ## MODIFIED Requirements
 
@@ -79,7 +84,8 @@ longer covers its account; the conversation SHALL say why.
 
 #### Scenario: Run fails
 - **WHEN** a run of "Newsletters" fails while another run of it waits
-- **THEN** the conversation shows the error and the waiting run starts
+- **THEN** the conversation shows the error, a notification names "Newsletters" and the waiting run
+  starts
 
 #### Scenario: Stopped
 - **WHEN** the user stops a run of "Newsletters" while another run of it waits

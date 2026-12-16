@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { AgentLive } from "./agents/AgentLayer.ts";
 import { McpRoute } from "./agents/mcp/McpRoute.ts";
 import { ServerConfig } from "./config/ServerConfig.ts";
+import { ShutdownSignal } from "./config/ShutdownSignal.ts";
 import { AppKey } from "./http/AppKey.ts";
 import { HostGuard, RpcRoute, SessionRoute, StaticRoute } from "./http/HttpApp.ts";
 import { isLoopbackHost } from "./http/origin.ts";
@@ -17,6 +18,7 @@ import { RpcHandlersLive } from "./rpc/handlers.ts";
 const AppServices = RpcHandlersLive.pipe(
   Layer.provideMerge(Notifier.layer),
   Layer.provideMerge(AgentLive),
+  Layer.provideMerge(ShutdownSignal.layer),
   Layer.provideMerge(MailLive),
   Layer.provideMerge(SqlLive),
 );

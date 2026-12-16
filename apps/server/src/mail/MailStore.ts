@@ -45,6 +45,8 @@ const decodeStrings = decodeJson(Schema.Array(Schema.String));
 
 const iso = (date: Date) => date.toISOString() as IsoDateTime;
 
+export const HANDLED_KEPT_DAYS = 30;
+
 interface AccountRow {
   readonly id: string;
   readonly provider: string;
@@ -390,8 +392,47 @@ const make = Effect.gen(function* () {
         automation_uid = coalesce(automation_uid, (SELECT max(uid) FROM messages WHERE mailbox_id = ${id}), 0)
         WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
 
-  const setAutomationUid = (id: MailboxId, uid: number) =>
-    sql`UPDATE mailboxes SET automation_uid = ${uid} WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
+  const setAutomationUid = (
+    id: MailboxId,
+    uid: number,
+    expected: { readonly uid: number; readonly uidValidity: string | null },
+  ) =>
+    sql`UPDATE mailboxes SET automation_uid = ${uid}
+        WHERE id = ${id} AND automation_uid = ${expected.uid} AND uid_validity IS ${expected.uidValidity}`.pipe(
+      Effect.asVoid,
+      orDie,
+    );
+
+  const clearAutomationUids =
+    sql`UPDATE mailboxes SET automation_uid = NULL WHERE role = 'inbox'`.pipe(Effect.asVoid, orDie);
+
+  const handledInboxIdsAbove = (mailboxId: MailboxId, uid: number) =>
+    sql<{ readonly id: string }>`
+      SELECT m.id FROM messages m
+      JOIN automation_handled h ON h.account_id = m.account_id AND h.message_id_header = m.message_id
+      WHERE m.mailbox_id = ${mailboxId} AND m.uid > ${uid}
+    `.pipe(
+      Effect.map((rows): ReadonlySet<MessageId> => new Set(rows.map((row) => row.id as MessageId))),
+      orDie,
+    );
+
+  const markHandled = (accountId: AccountId, headers: ReadonlyArray<string>) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const now = new Date();
+          for (const header of headers) {
+            yield* sql`
+              INSERT INTO automation_handled (account_id, message_id_header, handled_at)
+              VALUES (${accountId}, ${header}, ${iso(now)})
+              ON CONFLICT (account_id, message_id_header) DO UPDATE SET handled_at = excluded.handled_at
+            `;
+          }
+          const cutoff = new Date(now.getTime() - HANDLED_KEPT_DAYS * 24 * 60 * 60 * 1000);
+          yield* sql`DELETE FROM automation_handled WHERE handled_at < ${iso(cutoff)}`;
+        }),
+      )
+      .pipe(orDie);
 
   const markSynced = (id: MailboxId) =>
     sql`UPDATE mailboxes SET synced = 1 WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
@@ -1451,6 +1492,9 @@ const make = Effect.gen(function* () {
     saveTriageRules,
     sendersAmong,
     setAutomationUid,
+    clearAutomationUids,
+    handledInboxIdsAbove,
+    markHandled,
     insertFollowUp,
     listFollowUps,
     listWaitingFollowUps,

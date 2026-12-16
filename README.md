@@ -162,9 +162,9 @@ they fail.
 | "Lunch on Friday?" from jane@example.com  | no rule      | Labelled Needs reply, draft if enabled |
 
 Mail is not lost while automation waits. Unread Inbox mail that arrived while Kinglet was closed,
-while a usage limit paused automation or while no agent was signed in is triaged afterwards, up to 7
-days back, in batches of 40. A run that Kinglet was closed during starts again on the messages that
-are still there; a run you stopped yourself does not.
+while a usage limit paused automation, while no agent was signed in or while a triage turn failed is
+triaged afterwards, up to 7 days back, in batches of 40. A run that Kinglet was closed during starts
+again on the messages that are still there; a run you stopped yourself does not.
 
 ## Mac app
 

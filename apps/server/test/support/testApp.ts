@@ -50,6 +50,7 @@ export interface TestAppOptions {
   readonly agents?: ReadonlyArray<AgentProviderAdapter>;
   readonly smartTimeout?: Duration.Input;
   readonly automationRecheck?: Duration.Input;
+  readonly shutdownSignal?: Layer.Layer<never>;
   readonly oauthEnv?: OAuthEnv;
   readonly unsubscribe?: Layer.Layer<UnsubscribeTransport>;
   readonly discovery?: Layer.Layer<DiscoveryTransport>;
@@ -88,6 +89,7 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
           : { automationRecheck: options.automationRecheck },
       ),
     ),
+    Layer.provideMerge(options.shutdownSignal ?? Layer.empty),
     Layer.provideMerge(options.oauthLogins ?? OAuthLogins.layer),
     Layer.provideMerge(MailFeatures),
     Layer.provideMerge(MailCore),

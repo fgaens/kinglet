@@ -3,6 +3,7 @@ import {
   ruleCovers,
   type AccountId,
   type AgentProviderKind,
+  type MailboxId,
   type MailRuleId,
   type MessageId,
 } from "@kinglet/contracts";
@@ -11,6 +12,7 @@ import { ServerConfig } from "../config/ServerConfig.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailScreener } from "../mail/MailScreener.ts";
 import { MailStore, type StoredMessage } from "../mail/MailStore.ts";
+import { MailSync } from "../mail/MailSync.ts";
 import { ReplyLater } from "../mail/ReplyLater.ts";
 import { SenderStore } from "../mail/SenderStore.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
@@ -23,6 +25,7 @@ import { TRIAGE_BATCH } from "./triagePrompt.ts";
 export const AUTO_DRAFT_BATCH = 10;
 export const CATCH_UP_DAYS = 7;
 export const RECHECK_EVERY: Duration.Input = "10 minutes";
+export const TRIAGE_ATTEMPTS = 3;
 
 export interface MailAutomationOptions {
   readonly recheckEvery: Duration.Input;
@@ -31,6 +34,11 @@ export interface MailAutomationOptions {
 interface Candidate {
   readonly message: StoredMessage;
   readonly label: boolean;
+}
+
+interface Draft {
+  readonly id: MessageId;
+  readonly provider: AgentProviderKind;
 }
 
 type Step = "done" | "more" | "held";
@@ -48,6 +56,7 @@ const make = (options: MailAutomationOptions) =>
     const drafts = yield* ReplyDrafts;
     const usage = yield* AgentUsage;
     const config = yield* ServerConfig;
+    const sync = yield* MailSync;
     const lock = Semaphore.makeUnsafe(1);
 
     const candidates = Effect.fn("MailAutomation.candidates")(function* (
@@ -92,35 +101,58 @@ const make = (options: MailAutomationOptions) =>
         Effect.catch((error) => Effect.logWarning("Automatic reply draft skipped", error.message)),
       );
 
-    const step = Effect.fn("MailAutomation.step")(function* (accountId: AccountId) {
+    const failedTurns = new Map<MailboxId, { readonly at: string; readonly count: number }>();
+
+    const failedAgain = (mailboxId: MailboxId, at: string) => {
+      const previous = failedTurns.get(mailboxId);
+      const count = (previous?.at === at ? previous.count : 0) + 1;
+      if (count >= TRIAGE_ATTEMPTS) {
+        failedTurns.delete(mailboxId);
+        return true;
+      }
+      failedTurns.set(mailboxId, { at, count });
+      return false;
+    };
+
+    const step = Effect.fn("MailAutomation.step")(function* (
+      accountId: AccountId,
+      drafts: Array<Draft>,
+    ) {
       const inbox = yield* store.findMailboxByRole(accountId, "inbox");
       if (Option.isNone(inbox) || inbox.value.automationUid === null) return "done" as Step;
       const mailboxId = inbox.value.id;
-      const newer = yield* store.inboxMessagesAbove(mailboxId, inbox.value.automationUid);
+      const position = { uid: inbox.value.automationUid, uidValidity: inbox.value.uidValidity };
+      const moveTo = (uid: number) => store.setAutomationUid(mailboxId, uid, position);
+      const newer = yield* store.inboxMessagesAbove(mailboxId, position.uid);
       const newest = newer.at(-1);
       if (newest === undefined) return "done" as Step;
       const assistant = (yield* settings.get).assistant;
       if (!assistant.autoTriage) {
-        yield* store.setAutomationUid(mailboxId, newest.uid);
+        yield* moveTo(newest.uid);
         return "done" as Step;
       }
       const onNewMail = assistant.rules.filter(
         (rule) => rule.onNewMail && ruleCovers(rule, accountId),
       );
       const cutoff = Date.now() - Duration.toMillis(Duration.days(CATCH_UP_DAYS));
+      const handled = yield* store.handledInboxIdsAbove(mailboxId, position.uid);
       const found = yield* candidates(
         newer.filter(
-          (message) => !message.summary.flags.seen && Date.parse(message.summary.date) >= cutoff,
+          (message) =>
+            !handled.has(message.summary.id) &&
+            !message.summary.flags.seen &&
+            Date.parse(message.summary.date) >= cutoff,
         ),
         onNewMail.length > 0,
       );
       const batch = found.slice(0, TRIAGE_BATCH);
       const last = batch.at(-1);
       if (last === undefined) {
-        yield* store.setAutomationUid(mailboxId, newest.uid);
+        yield* moveTo(newest.uid);
         return "done" as Step;
       }
       const more = found.length > batch.length;
+      const past = more ? last.message.uid : newest.uid;
       const provider = yield* triage.firstAvailable;
       if (Option.isNone(provider)) return "held" as Step;
       const reason = yield* pausedFor(provider.value);
@@ -133,7 +165,23 @@ const make = (options: MailAutomationOptions) =>
         batch.map((candidate) => ({ id: candidate.message.summary.id, label: candidate.label })),
       );
       if (outcome._tag === "unavailable") return "held" as Step;
-      yield* store.setAutomationUid(mailboxId, more ? last.message.uid : newest.uid);
+      if (outcome._tag === "failed") {
+        if (!failedAgain(mailboxId, `${position.uidValidity}:${position.uid}`))
+          return "held" as Step;
+        yield* Effect.logWarning(
+          `Automatic triage skipped ${batch.length} messages after ${TRIAGE_ATTEMPTS} failed turns`,
+        );
+        yield* moveTo(past);
+        return more ? ("more" as Step) : ("done" as Step);
+      }
+      failedTurns.delete(mailboxId);
+      yield* moveTo(past);
+      yield* store.markHandled(
+        accountId,
+        batch.flatMap((candidate) =>
+          candidate.message.messageIdHeader === null ? [] : [candidate.message.messageIdHeader],
+        ),
+      );
 
       const picked = new Map<MailRuleId, Array<MessageId>>();
       for (const candidate of batch) {
@@ -153,29 +201,52 @@ const make = (options: MailAutomationOptions) =>
           );
       }
 
-      if (!assistant.autoDraft) return more ? ("more" as Step) : ("done" as Step);
-      const toDraft = batch
-        .filter((candidate) => {
+      if (assistant.autoDraft) {
+        for (const candidate of batch) {
           const answer = outcome.answers.get(candidate.message.summary.id);
-          return candidate.label && answer?.ruleId === null && answer.label?.category === "reply";
-        })
-        .map((candidate) => candidate.message.summary.id);
-      yield* Effect.forEach(
-        toDraft.slice(-AUTO_DRAFT_BATCH),
-        (id) => draftFor(id, provider.value),
-        { discard: true },
-      );
+          if (candidate.label && answer?.ruleId === null && answer.label?.category === "reply")
+            drafts.push({ id: candidate.message.summary.id, provider: provider.value });
+        }
+      }
       return more ? ("more" as Step) : ("done" as Step);
     });
 
     const check = (accountId: AccountId) =>
       lock.withPermits(1)(
         Effect.gen(function* () {
-          let result: Step = "more";
-          while (result === "more") result = yield* step(accountId);
-          if ((yield* settings.get).assistant.autoTriage) yield* rules.resumeHeld;
+          const drafts: Array<Draft> = [];
+          yield* Effect.gen(function* () {
+            let result: Step = "more";
+            while (result === "more") result = yield* step(accountId, drafts);
+          }).pipe(
+            Effect.ensuring(
+              Effect.suspend(() =>
+                Effect.forEach(
+                  drafts.slice(-AUTO_DRAFT_BATCH),
+                  (draft) => draftFor(draft.id, draft.provider),
+                  { discard: true },
+                ),
+              ),
+            ),
+          );
+          yield* rules.resumeHeld;
         }),
       );
+
+    const changes = yield* settings.subscribe;
+    let triageOn = (yield* settings.get).assistant.autoTriage;
+    yield* changes.pipe(
+      Stream.runForEach((next) =>
+        Effect.gen(function* () {
+          const wasOn = triageOn;
+          triageOn = next.assistant.autoTriage;
+          if (wasOn || !triageOn) return;
+          yield* lock.withPermits(1)(store.clearAutomationUids);
+          for (const account of yield* store.listAccounts) yield* sync.trigger(account.id);
+        }),
+      ),
+      Effect.forkScoped,
+    );
 
     const checkSafely = (accountId: AccountId) =>
       check(accountId).pipe(
