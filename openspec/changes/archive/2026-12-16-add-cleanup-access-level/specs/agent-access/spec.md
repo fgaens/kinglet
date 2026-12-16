@@ -26,7 +26,7 @@ Each level SHALL include the one before it, and SHALL run its tools without an a
 | Level | Allows |
 |---|---|
 | `read` | the tools that change nothing, such as listing accounts and folders, searching and reading mail, and listing senders and Reply Later |
-| `triage` | marking and flagging mail, moving it to any folder except Trash, screening senders, setting a sender's destination and notifications, and changing Kinglet's own lists such as Reply Later |
+| `triage` | marking and flagging mail, moving it to any folder except Trash and the folders inside it, screening senders, setting a sender's destination and notifications, and changing Kinglet's own lists such as Reply Later |
 | `cleanup` | moving mail to Trash and unsubscribing with a one-click request |
 
 No access token SHALL remove a message that is already in Trash, send mail or ask the user a
@@ -46,7 +46,7 @@ when only some of its messages are the reason.
 - **THEN** the message is archived without an approval in Kinglet
 
 #### Scenario: No Trash
-- **WHEN** an agent with a `triage` token moves a message to Trash or deletes it
+- **WHEN** an agent with a `triage` token moves a message to Trash or a folder inside it, or deletes it
 - **THEN** the tool reports that moving mail to Trash needs the Clean up level and the message stays
 
 #### Scenario: Cleanup level moves to Trash

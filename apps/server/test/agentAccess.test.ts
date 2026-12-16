@@ -40,6 +40,7 @@ const withAccess = <A, E>(
 ) => {
   const fake = new FakeMailServer();
   fake.addFolder("Trash", "trash");
+  fake.addFolder("Trash/Old project", "other");
   fake.deliver("INBOX", "Invoice 42");
   fake.deliver("INBOX", "Lunch on Thursday?");
   const app = buildTestApp({ fake }, AgentMcp.layer);
@@ -272,6 +273,13 @@ describe("access tokens", () => {
         });
         expect(trashFolder.isError).toBe(true);
         expect(trashFolder.text).toContain("Clean up level");
+        const underTrash = folders.find((folder) => folder.role === "other");
+        const subfolder = yield* call(mcp, "move_messages", {
+          messageIds: [id],
+          folderId: underTrash?.id,
+        });
+        expect(subfolder.isError).toBe(true);
+        expect(subfolder.text).toContain("Clean up level");
         const deleted = yield* call(mcp, "delete_messages", { messageIds: [id] });
         expect(deleted.isError).toBe(true);
         expect(deleted.text).toContain("Clean up level");

@@ -588,13 +588,17 @@ export const MailToolHandlers = MailToolkit.toLayer(
     const toTrash = (target: MoveTarget) =>
       target._tag === "role"
         ? Effect.succeed(target.role === "trash")
-        : store
-            .getMailbox(target.mailboxId)
-            .pipe(
-              Effect.map((mailbox) =>
-                Option.match(mailbox, { onNone: () => false, onSome: (m) => m.role === "trash" }),
-              ),
-            );
+        : Effect.gen(function* () {
+            const mailbox = yield* store.getMailbox(target.mailboxId);
+            if (Option.isNone(mailbox)) return false;
+            if (mailbox.value.role === "trash") return true;
+            const trash = yield* store.findMailboxByRole(mailbox.value.accountId, "trash");
+            return Option.match(trash, {
+              onNone: () => false,
+              onSome: (folder) =>
+                mailbox.value.path.startsWith(`${folder.path}${folder.delimiter}`),
+            });
+          });
 
     const anyInTrash = (messages: ReadonlyArray<StoredMessage>) =>
       Effect.gen(function* () {
@@ -799,6 +803,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
         }),
       unsubscribe: ({ messageId }) =>
         Effect.gen(function* () {
+          yield* permitted("cleanup");
           const detail = yield* sync
             .getDetail(messageId, { markSeen: false })
             .pipe(Effect.mapError(failure));

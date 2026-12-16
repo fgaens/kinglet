@@ -288,6 +288,10 @@ describe("unsubscribe tool", () => {
           });
           expect(refused.isError, level).toBe(true);
           expect(refused.text, level).toContain("unsubscribing need the Clean up level");
+          const noTarget = yield* call(mcp, "unsubscribe", {
+            messageId: yield* messageIdOf(mcp, "Lunch on Thursday?"),
+          });
+          expect(noTarget.text, level).toContain("unsubscribing need the Clean up level");
         }
         expect(posts).toEqual([]);
       }),
