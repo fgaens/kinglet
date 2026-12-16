@@ -185,6 +185,47 @@ describe("access tokens", () => {
     ),
   );
 
+  it.live("lets a read token list Waiting and only a triage token change it", () =>
+    withAccess(({ client, fake, grant, as }) =>
+      Effect.gen(function* () {
+        fake.deliver("Sent", "Data access request", {
+          from: { name: "Jane", address: "jane@example.com" },
+          to: [{ name: "", address: "privacy@example.com" }],
+        });
+        const reader = yield* as(yield* grant("Claude Code", "read"));
+        const folders = (yield* call(reader, "list_folders")).data["folders"] as ReadonlyArray<{
+          id: string;
+          role: string;
+        }>;
+        const sent = folders.find((folder) => folder.role === "sent");
+        const found = yield* call(reader, "search_messages", { folderId: sent?.id });
+        const [request] = found.data["messages"] as ReadonlyArray<{ id: string }>;
+        expect(request).toBeDefined();
+        const listed = yield* call(reader, "list_waiting");
+        expect(listed.isError).toBe(false);
+        expect(listed.data["entries"]).toEqual([]);
+        const refused = yield* call(reader, "add_to_waiting", { messageId: request!.id, days: 14 });
+        expect(refused.isError).toBe(true);
+        expect(refused.text).toContain("read-only");
+        expect(yield* client["followUps.list"]()).toEqual([]);
+
+        const triage = yield* as(yield* grant("Codex", "triage"));
+        const added = yield* call(triage, "add_to_waiting", { messageId: request!.id, days: 14 });
+        expect(added.isError).toBe(false);
+        const [entry] = yield* client["followUps.list"]();
+        expect(entry?.id).toBe(added.data["id"]);
+        const kept = yield* call(reader, "remove_from_waiting", { id: entry!.id });
+        expect(kept.isError).toBe(true);
+        expect(kept.text).toContain("read-only");
+        expect(yield* client["followUps.list"]()).toHaveLength(1);
+        const removed = yield* call(triage, "remove_from_waiting", { id: entry!.id });
+        expect(removed.data).toEqual({ removed: true });
+        expect(yield* client["followUps.list"]()).toEqual([]);
+        expect(yield* client["threads.list"]()).toEqual([]);
+      }),
+    ),
+  );
+
   it.live("never lets an access token delete, send or ask", () =>
     withAccess(({ fake, grant, as }) =>
       Effect.gen(function* () {

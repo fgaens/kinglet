@@ -104,10 +104,10 @@ Claude Code and Codex on the same computer can use your mail through Kinglet's M
 1. Open **Settings → Agent access**, name a token and pick a level.
 2. Copy the token and the command Kinglet shows; the token is shown once.
 
-| Level     | Allows                                                                                |
-| --------- | ------------------------------------------------------------------------------------- |
-| Read only | Search and read mail, list folders, senders and Reply later                           |
-| Triage    | Also mark, flag, archive and move mail, screen senders, set destinations, Reply later |
+| Level     | Allows                                                                                            |
+| --------- | ------------------------------------------------------------------------------------------------- |
+| Read only | Search and read mail, list folders, senders, Reply later and Waiting                              |
+| Triage    | Also mark, flag, archive and move mail, screen senders, set destinations, Reply later and Waiting |
 
 No token can send mail, delete it or move it to Trash. Start with Read only.
 

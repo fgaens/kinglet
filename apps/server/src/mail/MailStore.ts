@@ -26,7 +26,7 @@ import {
   normalizeSender,
 } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Schema } from "effect";
-import { SqlClient } from "effect/sql";
+import { SqlClient, type Statement } from "effect/sql";
 import { decodeTarget, targetLabel, type UnsubscribeTarget } from "./unsubscribe.ts";
 import * as NodeCrypto from "node:crypto";
 import type { RemoteFlags, RemoteFolder, RemoteHeader } from "./MailProvider.ts";
@@ -152,6 +152,10 @@ export interface NewFollowUp {
   readonly to: ReadonlyArray<Address>;
   readonly sentAt: IsoDateTime;
   readonly remindAt: IsoDateTime;
+}
+
+export interface WaitingFollowUp extends FollowUp {
+  readonly messageId: MessageId | null;
 }
 
 export interface NewAccount {
@@ -896,7 +900,7 @@ const make = Effect.gen(function* () {
       status: "waiting",
     })}`.pipe(Effect.asVoid, orDie);
 
-  const listFollowUps = (now: IsoDateTime) =>
+  const listWaitingFollowUps = (now: IsoDateTime) =>
     sql<{
       readonly id: string;
       readonly account_id: string;
@@ -904,12 +908,18 @@ const make = Effect.gen(function* () {
       readonly recipients_json: string;
       readonly sent_at: string;
       readonly remind_at: string;
+      readonly message_id: string | null;
     }>`
-      SELECT id, account_id, subject, recipients_json, sent_at, remind_at FROM follow_ups
-      WHERE status = 'waiting' ORDER BY remind_at
+      SELECT f.id, f.account_id, f.subject, f.recipients_json, f.sent_at, f.remind_at, (
+        SELECT m.id FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id
+        WHERE m.message_id = f.message_id_header AND m.account_id = f.account_id
+          AND b.role = 'sent'
+        ORDER BY m.date DESC LIMIT 1
+      ) AS message_id
+      FROM follow_ups f WHERE f.status = 'waiting' ORDER BY f.remind_at
     `.pipe(
       Effect.map((rows) =>
-        rows.map((row): FollowUp => ({
+        rows.map((row): WaitingFollowUp => ({
           id: row.id as FollowUpId,
           accountId: row.account_id as AccountId,
           subject: row.subject,
@@ -917,9 +927,17 @@ const make = Effect.gen(function* () {
           sentAt: row.sent_at as IsoDateTime,
           remindAt: row.remind_at as IsoDateTime,
           due: row.remind_at <= now,
+          messageId: row.message_id as MessageId | null,
         })),
       ),
       orDie,
+    );
+
+  const listFollowUps = (now: IsoDateTime) =>
+    listWaitingFollowUps(now).pipe(
+      Effect.map((entries) =>
+        entries.map(({ messageId: _messageId, ...followUp }): FollowUp => followUp),
+      ),
     );
 
   const dismissFollowUp = (id: FollowUpId) =>
@@ -932,20 +950,28 @@ const make = Effect.gen(function* () {
       return true;
     }).pipe(orDie);
 
+  const repliesTo = (
+    accountId: AccountId | Statement.Fragment,
+    messageIdHeader: string | Statement.Fragment,
+  ) => sql`
+    SELECT m.date FROM messages m
+    JOIN mailboxes b ON b.id = m.mailbox_id
+    LEFT JOIN message_bodies mb ON mb.message_id = m.id
+    WHERE m.account_id = ${accountId}
+      AND b.role NOT IN ('sent', 'drafts')
+      AND m.sender NOT IN (SELECT lower(trim(email)) FROM accounts)
+      AND (m.in_reply_to = ${messageIdHeader}
+        OR instr(coalesce(mb.references_json, ''), json_quote(${messageIdHeader})) > 0)
+  `;
+
   const markRepliedFollowUps = (now: IsoDateTime) =>
     sql
       .withTransaction(
         Effect.gen(function* () {
           const rows = yield* sql<{ readonly id: string }>`
             SELECT f.id FROM follow_ups f WHERE f.status = 'waiting' AND EXISTS (
-              SELECT 1 FROM messages m
-              JOIN mailboxes b ON b.id = m.mailbox_id
-              LEFT JOIN message_bodies mb ON mb.message_id = m.id
-              WHERE m.account_id = f.account_id
-                AND b.role NOT IN ('sent', 'drafts')
-                AND m.sender NOT IN (SELECT lower(trim(email)) FROM accounts)
-                AND (m.in_reply_to = f.message_id_header
-                  OR instr(coalesce(mb.references_json, ''), json_quote(f.message_id_header)) > 0)
+              ${repliesTo(sql.literal("f.account_id"), sql.literal("f.message_id_header"))}
+                AND (f.added_at IS NULL OR m.date > f.added_at)
             )
           `;
           const ids = rows.map((row) => row.id);
@@ -953,6 +979,46 @@ const make = Effect.gen(function* () {
             yield* sql`UPDATE follow_ups SET status = 'replied', replied_at = ${now} WHERE ${sql.in("id", ids)}`;
           }
           return ids.length;
+        }),
+      )
+      .pipe(orDie);
+
+  const latestReplyTo = (accountId: AccountId, messageIdHeader: string) =>
+    sql<{ readonly date: string | null }>`
+      SELECT max(r.date) AS date FROM (${repliesTo(accountId, messageIdHeader)}) r
+    `.pipe(
+      Effect.map((rows) => (rows[0]?.date ?? null) as IsoDateTime | null),
+      orDie,
+    );
+
+  const waitForReply = (entry: NewFollowUp & { readonly addedAt: IsoDateTime }) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<{ readonly id: string }>`
+            SELECT id FROM follow_ups
+            WHERE account_id = ${entry.accountId}
+              AND message_id_header = ${entry.messageIdHeader} AND status = 'waiting'
+            LIMIT 1
+          `;
+          const existing = rows[0];
+          if (existing !== undefined) {
+            yield* sql`UPDATE follow_ups SET remind_at = ${entry.remindAt}, added_at = ${entry.addedAt}
+              WHERE id = ${existing.id}`;
+            return existing.id as FollowUpId;
+          }
+          yield* sql`INSERT INTO follow_ups ${sql.insert({
+            id: entry.id,
+            account_id: entry.accountId,
+            message_id_header: entry.messageIdHeader,
+            subject: entry.subject,
+            recipients_json: JSON.stringify(entry.to),
+            sent_at: entry.sentAt,
+            remind_at: entry.remindAt,
+            status: "waiting",
+            added_at: entry.addedAt,
+          })}`;
+          return entry.id;
         }),
       )
       .pipe(orDie);
@@ -1304,8 +1370,11 @@ const make = Effect.gen(function* () {
     triageAmong,
     insertFollowUp,
     listFollowUps,
+    listWaitingFollowUps,
     dismissFollowUp,
     markRepliedFollowUps,
+    latestReplyTo,
+    waitForReply,
     countFollowUpsDueBetween,
     snooze,
     unsnooze,

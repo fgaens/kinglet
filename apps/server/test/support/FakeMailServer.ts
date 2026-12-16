@@ -91,7 +91,7 @@ export class FakeMailServer {
       readonly inReplyTo?: string;
       readonly from?: { readonly name: string; readonly address: string };
       readonly to?: ReadonlyArray<{ readonly name: string; readonly address: string }>;
-      readonly messageId?: string;
+      readonly messageId?: string | null;
       readonly references?: ReadonlyArray<string>;
       readonly body?: string;
       readonly headers?: ReadonlyArray<string>;
@@ -112,7 +112,7 @@ export class FakeMailServer {
       ),
       header: {
         uid,
-        messageId: options.messageId ?? `<${uid}@example.com>`,
+        messageId: options.messageId === undefined ? `<${uid}@example.com>` : options.messageId,
         inReplyTo: options.inReplyTo ?? null,
         subject,
         from: [from],

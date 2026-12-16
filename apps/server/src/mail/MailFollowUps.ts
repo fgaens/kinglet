@@ -1,7 +1,20 @@
-import { FollowUpError, type FollowUpId, type IsoDateTime } from "@kinglet/contracts";
-import { Context, Effect, Layer, Schedule, Semaphore, Stream } from "effect";
+import {
+  FollowUpError,
+  type FollowUpId,
+  type IsoDateTime,
+  type MessageId,
+} from "@kinglet/contracts";
+import { Context, Data, Effect, Layer, Option, Schedule, Semaphore, Stream } from "effect";
+import * as NodeCrypto from "node:crypto";
 import { MailEvents } from "./MailEvents.ts";
 import { MailStore } from "./MailStore.ts";
+
+export class WaitingError extends Data.TaggedError("WaitingError")<{
+  readonly reason: "notFound" | "notSent" | "noMessageId";
+  readonly message: string;
+}> {}
+
+const DAY = 24 * 60 * 60 * 1000;
 
 const now = () => new Date().toISOString() as IsoDateTime;
 
@@ -41,7 +54,54 @@ const make = Effect.gen(function* () {
     yield* events.publish({ _tag: "FollowUpsChanged" });
   });
 
-  return { list: Effect.suspend(() => store.listFollowUps(now())), dismiss, check };
+  const sentMessage = Effect.fn("MailFollowUps.sentMessage")(function* (messageId: MessageId) {
+    const found = yield* store.getMessage(messageId);
+    if (Option.isNone(found)) {
+      return yield* new WaitingError({ reason: "notFound", message: "Message not found" });
+    }
+    const mailbox = yield* store.getMailbox(found.value.summary.mailboxId);
+    if (Option.isNone(mailbox) || mailbox.value.role !== "sent") {
+      return yield* new WaitingError({
+        reason: "notSent",
+        message: "Only sent mail can wait for a reply",
+      });
+    }
+    const messageIdHeader = found.value.messageIdHeader;
+    if (messageIdHeader === null) {
+      return yield* new WaitingError({
+        reason: "noMessageId",
+        message: "This message has no Message-ID, so a reply to it cannot be recognised",
+      });
+    }
+    return { message: found.value, messageIdHeader };
+  });
+
+  const add = Effect.fn("MailFollowUps.add")(function* (messageId: MessageId, days: number) {
+    const { message, messageIdHeader } = yield* sentMessage(messageId);
+    const addedAt = new Date();
+    const id = yield* store.waitForReply({
+      id: NodeCrypto.randomUUID() as FollowUpId,
+      accountId: message.summary.accountId,
+      messageIdHeader,
+      subject: message.summary.subject,
+      to: [...message.summary.to, ...message.summary.cc],
+      sentAt: message.summary.date,
+      remindAt: new Date(addedAt.getTime() + days * DAY).toISOString() as IsoDateTime,
+      addedAt: addedAt.toISOString() as IsoDateTime,
+    });
+    const lastReplyAt = yield* store.latestReplyTo(message.summary.accountId, messageIdHeader);
+    yield* events.publish({ _tag: "FollowUpsChanged" });
+    return { id, lastReplyAt };
+  });
+
+  return {
+    list: Effect.suspend(() => store.listFollowUps(now())),
+    listWaiting: Effect.suspend(() => store.listWaitingFollowUps(now())),
+    sentMessage,
+    add,
+    dismiss,
+    check,
+  };
 });
 
 export class MailFollowUps extends Context.Service<MailFollowUps, Effect.Success<typeof make>>()(

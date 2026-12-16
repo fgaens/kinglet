@@ -35,5 +35,5 @@ None.
 ## Impact
 
 - `apps/server`: `agents/mcp/MailTools.ts`, `mail/MailFollowUps.ts`, `mail/MailStore.ts`,
-  `mail/MailSync.ts` (open a folder and wait for it); a migration adding `follow_ups.added_at`.
+  `mail/MailSync.ts` (sync a folder right away); a migration adding `follow_ups.added_at`.
 - No contract or web changes: the Waiting view lists the new entries as it is.

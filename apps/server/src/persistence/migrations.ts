@@ -314,4 +314,8 @@ export const migrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE accounts ADD COLUMN color TEXT`;
   }),
+  "0020_follow_up_added_at": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE follow_ups ADD COLUMN added_at TEXT`;
+  }),
 };

@@ -1,12 +1,15 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import type { RuntimeMode, ThreadId } from "@kinglet/contracts";
-import { Effect, Fiber, Layer, type Scope, Stream } from "effect";
+import type { FollowUpId, IsoDateTime, MailboxId, RuntimeMode, ThreadId } from "@kinglet/contracts";
+import { Effect, Fiber, Layer, Option, type Scope, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { HttpRouter } from "effect/http";
 import { describe, expect } from "vitest";
 import { AgentMcp } from "../src/agents/AgentMcp.ts";
 import type { McpEndpoint, RuntimeEvent, TurnInput } from "../src/agents/AgentProvider.ts";
+import { withinSyncLimit } from "../src/agents/mcp/MailTools.ts";
 import { McpRoute } from "../src/agents/mcp/McpRoute.ts";
+import { MailStore } from "../src/mail/MailStore.ts";
 import { FakeAgent } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
@@ -29,7 +32,9 @@ interface Harness {
   ) => Effect.Effect<{ threadId: ThreadId; endpoint: McpEndpoint }>;
 }
 
-const withMcp = <A, E>(body: (harness: Harness) => Effect.Effect<A, E, Scope.Scope>) => {
+const withMcp = <A, E>(
+  body: (harness: Harness) => Effect.Effect<A, E, Scope.Scope | MailStore>,
+) => {
   const fake = new FakeMailServer();
   fake.deliver("INBOX", "Invoice 42");
   fake.deliver("INBOX", "Lunch on Thursday?");
@@ -596,5 +601,275 @@ describe("ask_user", () => {
         expect(stale.reason).toBe("notFound");
       }),
     ),
+  );
+});
+
+const privacy = { name: "", address: "privacy@example.com" };
+const jane = { name: "Jane", address: "jane@example.com" };
+const day = 24 * 60 * 60 * 1000;
+
+interface FolderEntry {
+  readonly id: string;
+  readonly role: string;
+}
+
+interface WaitingEntry {
+  readonly id: string;
+  readonly subject: string;
+  readonly due: boolean;
+}
+
+const approvals = (client: Client, threadId: ThreadId) =>
+  client["threads.get"]({ threadId }).pipe(
+    Effect.map((detail) => detail.items.filter((item) => item._tag === "Approval")),
+  );
+
+const sentFolderId = (mcp: Effect.Success<ReturnType<typeof connect>>) =>
+  call(mcp, "list_folders").pipe(
+    Effect.map((result) => {
+      const folders = result.data["folders"] as ReadonlyArray<FolderEntry>;
+      const sent = folders.find((folder) => folder.role === "sent");
+      if (sent === undefined) throw new Error("no Sent folder");
+      return sent.id as MailboxId;
+    }),
+  );
+
+describe("Waiting tools", () => {
+  it.live("sends with a reminder only after approval", () =>
+    withMcp(({ client, fake, start }) =>
+      Effect.gen(function* () {
+        const { threadId, endpoint } = yield* start("approval-required");
+        const mcp = yield* connect(endpoint);
+        const request = {
+          to: "privacy@example.com",
+          subject: "Data access request",
+          text: "Please send me the data you hold about me.",
+          followUpDays: 14,
+        };
+
+        const declining = yield* Effect.forkChild(call(mcp, "send_email", request));
+        const first = yield* pendingApproval(client, threadId);
+        expect(first._tag === "Approval" && first.detail).toContain(
+          "Subject: Data access request\nReminder: in 14 days without a reply\n",
+        );
+        yield* client["threads.respond"]({ threadId, approvalId: first.id, decision: "decline" });
+        expect((yield* Fiber.join(declining)).isError).toBe(true);
+        expect(fake.sent).toHaveLength(0);
+        expect(yield* client["followUps.list"]()).toEqual([]);
+
+        const sending = yield* Effect.forkChild(call(mcp, "send_email", request));
+        const second = yield* pendingApproval(client, threadId);
+        const before = Date.now();
+        yield* client["threads.respond"]({ threadId, approvalId: second.id, decision: "approve" });
+        expect((yield* Fiber.join(sending)).isError).toBe(false);
+        expect(fake.sent).toHaveLength(1);
+        const listed = yield* call(mcp, "list_waiting");
+        const entries = listed.data["entries"] as ReadonlyArray<
+          WaitingEntry & { remindAt: string }
+        >;
+        expect(entries).toMatchObject([
+          { subject: "Data access request", to: "privacy@example.com", due: false },
+        ]);
+        expect(Date.parse(entries[0]!.remindAt)).toBeGreaterThanOrEqual(before + 14 * day - 1000);
+      }),
+    ),
+  );
+
+  it.live("refuses a reminder out of range before asking", () =>
+    withMcp(({ client, fake, start }) =>
+      Effect.gen(function* () {
+        const { threadId, endpoint } = yield* start("approval-required");
+        const mcp = yield* connect(endpoint);
+        const refused = yield* call(mcp, "send_email", {
+          to: "privacy@example.com",
+          subject: "Data access request",
+          text: "Hello",
+          followUpDays: 45,
+        }).pipe(Effect.flip);
+        expect(String(refused)).toContain("Expected a value between 1 and 30");
+        const detail = yield* client["threads.get"]({ threadId });
+        expect(detail.items.some((item) => item._tag === "Approval")).toBe(false);
+        expect(fake.sent).toHaveLength(0);
+        expect(yield* client["followUps.list"]()).toEqual([]);
+      }),
+    ),
+  );
+
+  it.live("adds sent mail after approval and reports an earlier reply", () =>
+    withMcp(({ client, fake, start }) =>
+      Effect.gen(function* () {
+        fake.deliver("Sent", "Data access request", {
+          from: jane,
+          to: [privacy],
+          messageId: "<gdpr@example.com>",
+        });
+        fake.deliver("INBOX", "Re: Data access request", {
+          from: privacy,
+          inReplyTo: "<gdpr@example.com>",
+          date: new Date(Date.UTC(2026, 11, 12, 9, 0)),
+        });
+        fake.signal();
+        const { threadId, endpoint } = yield* start("approval-required");
+        const mcp = yield* connect(endpoint);
+        const sentId = yield* sentFolderId(mcp);
+        const found = yield* call(mcp, "search_messages", { folderId: sentId });
+        const sent = found.data["messages"] as ReadonlyArray<{ id: string; subject: string }>;
+        expect(sent.map((message) => message.subject)).toEqual(["Data access request"]);
+        yield* eventually(
+          call(mcp, "search_messages", { query: "Re: Data access" }).pipe(
+            Effect.map((result) =>
+              (result.data["messages"] as ReadonlyArray<unknown>).length === 1 ? true : undefined,
+            ),
+            Effect.orDie,
+          ),
+        );
+
+        const received = yield* messageIdOf(mcp, "Re: Data access request");
+        const refused = yield* call(mcp, "add_to_waiting", { messageId: received, days: 7 });
+        expect(refused.isError).toBe(true);
+        expect(refused.text).toContain("Only sent mail can wait for a reply");
+        expect(yield* approvals(client, threadId)).toEqual([]);
+
+        const args = { messageId: sent[0]!.id, days: 30 };
+        const declining = yield* Effect.forkChild(call(mcp, "add_to_waiting", args));
+        const first = yield* pendingApproval(client, threadId);
+        expect(first._tag === "Approval" && first.toolName).toBe("add_to_waiting");
+        expect(first._tag === "Approval" && first.detail).toBe(
+          'Add to Waiting:\n• "Data access request" to privacy@example.com\nReminder: in 30 days without a reply',
+        );
+        yield* client["threads.respond"]({ threadId, approvalId: first.id, decision: "decline" });
+        expect((yield* Fiber.join(declining)).text).toContain("declined");
+        expect(yield* client["followUps.list"]()).toEqual([]);
+
+        const adding = yield* Effect.forkChild(call(mcp, "add_to_waiting", args));
+        const second = yield* pendingApproval(client, threadId);
+        yield* client["threads.respond"]({ threadId, approvalId: second.id, decision: "approve" });
+        const added = yield* Fiber.join(adding);
+        expect(added.isError).toBe(false);
+        expect(added.data["lastReplyAt"]).toBe("2026-12-12T09:00:00.000Z");
+        const listed = yield* call(mcp, "list_waiting");
+        expect(listed.data["entries"]).toMatchObject([
+          {
+            id: added.data["id"],
+            subject: "Data access request",
+            to: "privacy@example.com",
+            due: false,
+            messageId: sent[0]!.id,
+          },
+        ]);
+      }),
+    ),
+  );
+
+  it.live("lists what is still open and removes an entry after approval", () =>
+    withMcp(({ client, start }) =>
+      Effect.gen(function* () {
+        const store = yield* MailStore;
+        const [account] = yield* client["accounts.list"]();
+        const entry = (id: string, subject: string, remindIn: number) =>
+          store.insertFollowUp({
+            id: id as FollowUpId,
+            accountId: account!.id,
+            messageIdHeader: `<${id}@example.com>`,
+            subject,
+            to: [privacy],
+            sentAt: new Date(Date.now() - 10 * day).toISOString() as IsoDateTime,
+            remindAt: new Date(Date.now() + remindIn * day).toISOString() as IsoDateTime,
+          });
+        yield* entry("overdue", "Data access request", -1);
+        yield* entry("open", "Deletion request", 3);
+        const { threadId, endpoint } = yield* start("approval-required");
+        const mcp = yield* connect(endpoint);
+
+        const listed = yield* call(mcp, "list_waiting");
+        expect(listed.isError).toBe(false);
+        expect(
+          (listed.data["entries"] as ReadonlyArray<WaitingEntry>).map((item) => [
+            item.id,
+            item.due,
+          ]),
+        ).toEqual([
+          ["overdue", true],
+          ["open", false],
+        ]);
+        expect(yield* approvals(client, threadId)).toEqual([]);
+
+        const missing = yield* call(mcp, "remove_from_waiting", { id: "unknown" });
+        expect(missing.isError).toBe(true);
+        expect(missing.text).toContain("not in Waiting");
+
+        const removing = yield* Effect.forkChild(
+          call(mcp, "remove_from_waiting", { id: "overdue" }),
+        );
+        const approval = yield* pendingApproval(client, threadId);
+        expect(approval._tag === "Approval" && approval.detail).toBe(
+          'Remove from Waiting:\n• "Data access request" to privacy@example.com',
+        );
+        yield* client["threads.respond"]({
+          threadId,
+          approvalId: approval.id,
+          decision: "approve",
+        });
+        expect((yield* Fiber.join(removing)).data).toEqual({ removed: true });
+        expect((yield* client["followUps.list"]()).map((item) => item.id)).toEqual(["open"]);
+      }),
+    ),
+  );
+});
+
+describe("search_messages in a folder that is not synced", () => {
+  it.live("syncs the folder first and keeps syncing it", () =>
+    withMcp(({ fake, start }) =>
+      Effect.gen(function* () {
+        fake.deliver("Sent", "GDPR request", { from: jane, to: [privacy] });
+        fake.deliver("Sent", "Lunch plans", { from: jane, to: [privacy] });
+        const { endpoint } = yield* start("full-access");
+        const mcp = yield* connect(endpoint);
+        const sentId = yield* sentFolderId(mcp);
+        const store = yield* MailStore;
+        const before = yield* store.getMailbox(sentId);
+        expect(Option.getOrThrow(before).synced).toBe(false);
+
+        const found = yield* call(mcp, "search_messages", { folderId: sentId, query: "GDPR" });
+        expect(found.isError).toBe(false);
+        expect(
+          (found.data["messages"] as ReadonlyArray<{ subject: string }>).map(
+            (message) => message.subject,
+          ),
+        ).toEqual(["GDPR request"]);
+        const after = Option.getOrThrow(yield* store.getMailbox(sentId));
+        expect(after.synced).toBe(true);
+        expect(after.uidValidity).not.toBeNull();
+      }),
+    ),
+  );
+
+  it.live("fails and says so when the folder cannot be synced", () =>
+    withMcp(({ fake, start }) =>
+      Effect.gen(function* () {
+        fake.deliver("Sent", "GDPR request", { from: jane, to: [privacy] });
+        const { endpoint } = yield* start("full-access");
+        const mcp = yield* connect(endpoint);
+        const sentId = yield* sentFolderId(mcp);
+        fake.unreachable = true;
+        const result = yield* call(mcp, "search_messages", { folderId: sentId });
+        expect(result.isError).toBe(true);
+        expect(result.text).toContain(
+          "The folder could not be synced: Could not reach the mail server",
+        );
+      }),
+    ),
+  );
+
+  it.effect("gives up after 30 seconds", () =>
+    Effect.gen(function* () {
+      const waiting = yield* Effect.forkChild(Effect.flip(withinSyncLimit(Effect.never)));
+      yield* TestClock.adjust("29 seconds");
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(waiting)).toEqual({
+        error: "The folder could not be synced within 30 seconds. Try again in a moment.",
+      });
+    }),
   );
 });
