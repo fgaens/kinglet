@@ -70,6 +70,15 @@ export function SearchBar(props: {
     if (query !== props.scope.query) props.onChange({ ...props.scope, query });
   });
   const focused = useRef<number | null>(null);
+  const opening = useRef<string | null>(null);
+  const openFirst = useEffectEvent(() => {
+    opening.current = null;
+    if (props.onFirstResult()) input.current?.blur();
+  });
+
+  useEffect(() => {
+    if (opening.current === props.scope.query && !props.updating) openFirst();
+  }, [props.scope.query, props.updating]);
 
   useEffect(() => {
     const timer = setTimeout(() => commit(text), SEARCH_DEBOUNCE_MS);
@@ -110,7 +119,10 @@ export function SearchBar(props: {
             autoComplete="off"
             spellCheck={false}
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              opening.current = null;
+              setText(event.target.value);
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
@@ -122,7 +134,8 @@ export function SearchBar(props: {
               } else if (event.key === "ArrowDown") {
                 event.preventDefault();
                 flush();
-                if (props.onFirstResult()) event.currentTarget.blur();
+                opening.current = text;
+                if (text === props.scope.query && !props.updating) openFirst();
               }
             }}
             className="h-9 w-full min-w-0 rounded-md border border-border bg-surface-raised pr-2.5 pl-8 text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"

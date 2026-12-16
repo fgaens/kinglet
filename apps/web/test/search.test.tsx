@@ -9,7 +9,7 @@ import type {
   SearchScope,
   ServerSearchState,
 } from "@kinglet/contracts";
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessageRow } from "../src/components/mail/MessageList.tsx";
@@ -243,6 +243,17 @@ describe("opening and closing search", () => {
     expect(searchExit(screener, mailboxes)).toBe(screener);
   });
 
+  it("returns to the view the user went to from search", () => {
+    for (const listView of ["screener", "followUps"] as const) {
+      const left: SearchOrigin = { scope: search({ query: "invoice" }), listView, messageId: null };
+      expect(searchExit(left, mailboxes)).toEqual({
+        scope: { _tag: "allInboxes" },
+        listView,
+        messageId: null,
+      });
+    }
+  });
+
   it("returns to all inboxes when the folder it came from is gone", () => {
     const gone: SearchOrigin = {
       scope: { _tag: "mailbox", mailboxId: "box-9" as MailboxId },
@@ -335,6 +346,45 @@ describe("SearchBar", () => {
     render(<SearchBar {...bar} />);
     key(field(), "ArrowDown");
     expect(bar.onFirstResult).toHaveBeenCalledOnce();
+    expect(document.activeElement).not.toBe(field());
+  });
+
+  it("opens the first result of the text typed just before the down arrow", () => {
+    const lists: Record<string, ReadonlyArray<string>> = {
+      lunch: ["Lunch on Friday"],
+      invoice: ["Invoice 42", "Invoice 41"],
+    };
+    function Results(results: {
+      readonly loaded: ReadonlySet<string>;
+      readonly onOpen: (subject: string) => void;
+    }) {
+      const [scope, setScope] = useState(search({ query: "lunch" }));
+      const updating = !results.loaded.has(scope.query);
+      const visible = updating ? [] : (lists[scope.query] ?? []);
+      return (
+        <SearchBar
+          {...props(scope)}
+          updating={updating}
+          onChange={setScope}
+          onFirstResult={() => {
+            const first = visible[0];
+            if (first === undefined) return false;
+            results.onOpen(first);
+            return true;
+          }}
+        />
+      );
+    }
+    const opened = vi.fn();
+    const show = (loaded: ReadonlyArray<string>) =>
+      render(<Results loaded={new Set(loaded)} onOpen={opened} />);
+    show(["lunch"]);
+    act(() => type(field(), "invoice"));
+    key(field(), "ArrowDown");
+    expect(opened).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field());
+    show(["lunch", "invoice"]);
+    expect(opened).toHaveBeenCalledExactlyOnceWith("Invoice 42");
     expect(document.activeElement).not.toBe(field());
   });
 

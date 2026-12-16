@@ -64,13 +64,18 @@ export class FakeMailServer {
   unreachable = false;
   failSource = false;
   connects = 0;
+  openConnections = 0;
   readonly unreachableUsers = new Set<string>();
   readonly searches: Array<{
     readonly path: string;
     readonly words: ReadonlyArray<string>;
     readonly unread: boolean;
   }> = [];
-  beforeSearch: (path: string) => Effect.Effect<void> = () => Effect.void;
+  beforeSearch: (
+    path: string,
+    words: ReadonlyArray<string>,
+  ) => Effect.Effect<void, MailProviderError> = () => Effect.void;
+  beforeFolderState: (path: string) => Effect.Effect<void, MailProviderError> = () => Effect.void;
   readonly seenFlagsSet: Array<number> = [];
   readonly olderRequests: Array<string> = [];
   readonly sent: Array<SentMessage> = [];
@@ -212,7 +217,8 @@ export class FakeMailServer {
           : Effect.succeed(this.folderList()),
       ),
       folderState: (path) =>
-        this.folder(path).pipe(
+        this.beforeFolderState(path).pipe(
+          Effect.andThen(this.folder(path)),
           Effect.map((folder) => ({
             uidValidity: folder.uidValidity,
             uidNext: folder.nextUid,
@@ -249,7 +255,7 @@ export class FakeMailServer {
           }),
         ),
       search: (path, words, unread) =>
-        this.beforeSearch(path).pipe(
+        this.beforeSearch(path, words).pipe(
           Effect.andThen(this.folder(path)),
           Effect.map((folder) => {
             this.searches.push({ path, words, unread });
@@ -376,8 +382,17 @@ export class FakeMailServer {
         }
         const rejected = this.rejectCredentials(target);
         if (rejected !== null) return Effect.fail(rejected);
-        this.connects++;
-        return Effect.succeed(this.connection());
+        return Effect.acquireRelease(
+          Effect.sync(() => {
+            this.connects++;
+            this.openConnections++;
+            return this.connection();
+          }),
+          () =>
+            Effect.sync(() => {
+              this.openConnections--;
+            }),
+        );
       }),
     watchInbox: () => Stream.fromPubSub(this.signals),
     send: (target, envelope, raw) =>

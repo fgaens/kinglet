@@ -72,7 +72,7 @@ export const searchExit = (
   };
   if (origin === null) return inboxes;
   const scope: MessageListScope = origin.scope;
-  if (scope._tag === "search") return inboxes;
+  if (scope._tag === "search") return { ...origin, scope: inboxes.scope };
   if (scope._tag === "mailbox" && !mailboxes.some((mailbox) => mailbox.id === scope.mailboxId)) {
     return inboxes;
   }

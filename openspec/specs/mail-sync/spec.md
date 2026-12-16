@@ -84,7 +84,11 @@ SHALL keep them out of everything but search results (also the assistant's), Sno
 and the lists of muted and watched conversations until the folder is loaded that far back. Until
 then they SHALL NOT be listed or counted in a folder or inbox, triaged, notified about, or used to
 decide on a sender, and SHALL NOT change which older messages are loaded next. Searching again SHALL
-refresh their flags and remove those that no longer exist.
+refresh the flags of those it matches, in Kinglet or only on the mail server, and remove those that
+no longer exist. A search SHALL NOT store or clear the UIDVALIDITY of a folder that sync loads: when
+the server's differs, the search SHALL skip that folder, start a sync and report the folder as
+changed on the mail server; when none is stored yet, it SHALL search without storing it. "Find more"
+SHALL search a folder anew when its UIDVALIDITY changed since the previous step.
 
 #### Scenario: No gap in the folder
 - **WHEN** a folder holds its newest 500 messages, a search finds message 3 000, and the user loads
@@ -104,6 +108,22 @@ refresh their flags and remove those that no longer exist.
 - **THEN** it is no longer listed
 
 #### Scenario: Folder was rebuilt on the server
-- **WHEN** the UIDVALIDITY of a folder with found messages changed
+- **WHEN** the UIDVALIDITY of a folder that was never opened changed and the folder holds found
+  messages
 - **THEN** opening or moving those messages fails without touching another message, and the next
   server search discards them and finds the messages anew
+
+#### Scenario: Inbox was rebuilt on the server
+- **WHEN** the UIDVALIDITY of the inbox changed and the user searches the mail server before the
+  next sync
+- **THEN** the search reports the inbox as changed on the mail server, sync loads it anew, and none
+  of its messages is notified about as new mail or starts an agent turn
+
+#### Scenario: Search before the first sync
+- **WHEN** the user searches the mail server before the first sync of a new account's inbox finished
+- **THEN** the found messages are listed and that first sync notifies about none of its messages
+
+#### Scenario: Find more after a rebuild
+- **WHEN** a folder was rebuilt on the server after a search found mail in it and the user presses
+  "Find more"
+- **THEN** that folder is searched anew and no message is listed that does not match

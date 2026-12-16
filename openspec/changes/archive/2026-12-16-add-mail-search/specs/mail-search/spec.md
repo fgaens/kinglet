@@ -3,13 +3,18 @@
 ### Requirement: Search view
 The sidebar SHALL show a "Search mail" field above the folders. Activating it, or pressing `/` when
 not typing, SHALL open the search view in the message list pane with the cursor in its search field.
-Escape or the close button SHALL return to the view and message the user came from. Without a search
-text the view SHALL show a hint and no messages.
+Escape or the close button SHALL return to the view and message the user came from; when the user
+went from search to another view, such as the Screener, and opened search again, that view is where
+they came from. Without a search text the view SHALL show a hint and no messages.
 
 #### Scenario: Open and close
 - **WHEN** the user reads a message in The Feed, presses `/` and then Escape
 - **THEN** the search view opens with the cursor in the field, and The Feed is shown again after
   Escape
+
+#### Scenario: Back to the Screener
+- **WHEN** the user searches, opens the Screener, presses `/` and then Escape
+- **THEN** the Screener is shown again
 
 #### Scenario: Slash while typing
 - **WHEN** the user types `/` in a reply
@@ -73,7 +78,8 @@ combined. They SHALL also apply to mail found on the mail server.
 Results SHALL look and behave like the rows of a message list, with the account color when there are
 several accounts, and SHALL also show the folder each message is in. Every reader action and shortcut
 SHALL work on them, and the list SHALL update after a change. The down arrow in the search field
-SHALL open the first result and move the focus out of the field.
+SHALL open the first result for the text in the field, also when it was typed just before and its
+results are still loading, and move the focus out of the field.
 
 #### Scenario: Archive a result
 - **WHEN** the user opens an inbox result and presses `e`
@@ -82,6 +88,11 @@ SHALL open the first result and move the focus out of the field.
 #### Scenario: From the keyboard
 - **WHEN** the user presses `/`, types "invoice", and presses the down arrow and then `j`
 - **THEN** the second result is open
+
+#### Scenario: Down arrow right after typing
+- **WHEN** the results for "lunch" are listed and the user types "invoice" and at once presses the
+  down arrow
+- **THEN** the first result for "invoice" opens once it is listed, not the one for "lunch"
 
 ### Requirement: One row per message
 A message that is stored in several folders of one account SHALL be listed once: the inbox copy when
@@ -99,7 +110,8 @@ messages SHALL join the results by date as each folder finishes, at most the 100
 per folder, and the view SHALL show that the search is running and, once done, that the server was
 searched. When folders hold more matches, "Find more" SHALL fetch the next 100. Typing alone SHALL
 NOT contact the mail server. The server decides how it matches words, so a found message SHALL stay
-listed even when the words are not visible in it.
+listed even when the words are not visible in it. One server search SHALL run at a time: starting
+another SHALL stop the one that runs, whose results so far stay listed for its text.
 
 #### Scenario: Old mail
 - **WHEN** "Rental agreement" is message 3 000 of the archive, the user never opened the archive and
@@ -111,6 +123,11 @@ listed even when the words are not visible in it.
 - **THEN** the results show the mail in Kinglet for the new text and the server is not contacted until
   Enter is pressed again
 
+#### Scenario: Another search while one runs
+- **WHEN** the server search for "rental" still runs and the user presses Enter on "invoice"
+- **THEN** the search for "rental" stops and keeps what it found, it offers to try again, and the
+  search for "invoice" runs
+
 #### Scenario: Nothing found
 - **WHEN** nothing in Kinglet matches and the server was not searched yet
 - **THEN** the view says that nothing was found in the mail in Kinglet and offers to search the mail
@@ -119,9 +136,16 @@ listed even when the words are not visible in it.
 ### Requirement: Failing server search
 When searching an account fails or takes longer than 60 seconds, the results found so far and those
 of other accounts SHALL stay, and the view SHALL name the account with the reason and offer to try
-again. A search SHALL NOT delay opening mail or receiving new mail.
+again. When one folder fails, the other folders of the account SHALL still be searched and the
+reason SHALL name that folder. Trying again SHALL search what failed or was not reached. A search
+SHALL NOT delay opening mail or receiving new mail.
 
 #### Scenario: One account is unreachable
 - **WHEN** the user searches two accounts and the server of `jane@example.com` cannot be reached
 - **THEN** the results of the other account are listed with a line saying that `jane@example.com`
   could not be searched
+
+#### Scenario: One folder fails
+- **WHEN** the mail server of `jane@example.com` refuses to search "Sent"
+- **THEN** the results of the other folders of that account are listed with a line naming "Sent"
+  and the reason, and "Try again" searches "Sent" again

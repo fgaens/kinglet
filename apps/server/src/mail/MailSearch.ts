@@ -9,18 +9,24 @@ import {
   type ServerSearchFailure,
   type ServerSearchState,
 } from "@kinglet/contracts";
-import { Context, Duration, Effect, FiberMap, Layer, Option } from "effect";
+import { Context, Duration, Effect, FiberHandle, Layer, Option } from "effect";
 import { MailEvents } from "./MailEvents.ts";
-import { MailProviderError, type MailConnection } from "./MailProvider.ts";
+import { folderChangedError, MailProviderError, type MailConnection } from "./MailProvider.ts";
 import { MailStore, sortMailboxes, type StoredMailbox } from "./MailStore.ts";
 import { MailSync } from "./MailSync.ts";
 
 export const SEARCH_STEP = 100;
 export const REMEMBERED_SEARCHES = 20;
 export const SEARCH_TIMEOUT = "60 seconds";
+const STOPPED = "Stopped for a newer search";
+
+interface FolderProgress {
+  readonly uidValidity: string;
+  readonly pending: ReadonlyArray<number>;
+}
 
 interface AccountProgress {
-  readonly folders: Map<MailboxId, ReadonlyArray<number>>;
+  readonly folders: Map<MailboxId, FolderProgress>;
   failure: string | null;
 }
 
@@ -59,11 +65,13 @@ export const searchedFolders = (
 
 const hasMore = (search: ServerSearch) =>
   [...search.accounts.values()].some((progress) =>
-    [...progress.folders.values()].some((pending) => pending.length > 0),
+    [...progress.folders.values()].some((folder) => folder.pending.length > 0),
   );
 
 const hasFailures = (search: ServerSearch) =>
   [...search.accounts.values()].some((progress) => progress.failure !== null);
+
+const folderName = (mailbox: StoredMailbox) => (mailbox.role === "inbox" ? "Inbox" : mailbox.name);
 
 const timedOut = (timeout: Duration.Input) =>
   new MailProviderError({
@@ -76,21 +84,19 @@ const make = (options: { readonly timeout: Duration.Input }) =>
     const store = yield* MailStore;
     const sync = yield* MailSync;
     const events = yield* MailEvents;
-    const runs = yield* FiberMap.make<string>();
+    const current = yield* FiberHandle.make();
     const searches = new Map<string, ServerSearch>();
 
-    const remember = (search: ServerSearch) =>
-      Effect.gen(function* () {
-        searches.delete(search.key);
-        searches.set(search.key, search);
-        for (const key of [...searches.keys()].slice(
-          0,
-          Math.max(searches.size - REMEMBERED_SEARCHES, 0),
-        )) {
-          searches.delete(key);
-          yield* FiberMap.remove(runs, key);
-        }
-      });
+    const remember = (search: ServerSearch) => {
+      searches.delete(search.key);
+      searches.set(search.key, search);
+      for (const key of [...searches.keys()].slice(
+        0,
+        Math.max(searches.size - REMEMBERED_SEARCHES, 0),
+      )) {
+        searches.delete(key);
+      }
+    };
 
     const changed = (accountId: AccountId, mailboxId: MailboxId, rows: boolean) =>
       Effect.gen(function* () {
@@ -121,6 +127,7 @@ const make = (options: { readonly timeout: Duration.Input }) =>
       search: ServerSearch,
       connection: MailConnection,
       mailbox: StoredMailbox,
+      matched: ReadonlyArray<number>,
     ) {
       const found = yield* store.foundIn(mailbox.id);
       const matching = yield* matchingIds(
@@ -129,7 +136,10 @@ const make = (options: { readonly timeout: Duration.Input }) =>
         found.map((message) => message.summary.id),
         false,
       );
-      const stale = found.filter((message) => matching.has(message.summary.id));
+      const onServer = new Set(matched);
+      const stale = found.filter(
+        (message) => matching.has(message.summary.id) || onServer.has(message.uid),
+      );
       if (stale.length === 0) return false;
       const headers = yield* connection.fetchHeaders(
         mailbox.path,
@@ -189,28 +199,32 @@ const make = (options: { readonly timeout: Duration.Input }) =>
       search: ServerSearch,
       progress: AccountProgress,
       connection: MailConnection,
-      initial: StoredMailbox,
+      stored: StoredMailbox,
     ) {
-      const earlier = progress.folders.get(initial.id);
-      let mailbox = initial;
+      const state = yield* connection.folderState(stored.path);
       let rows = false;
-      let pending = earlier ?? [];
-      if (earlier === undefined) {
-        const state = yield* connection.folderState(mailbox.path);
-        if (mailbox.uidValidity !== state.uidValidity) {
-          if (mailbox.uidValidity !== null) {
-            yield* store.clearMessages(mailbox.id);
-            rows = true;
-            if (mailbox.synced) yield* sync.trigger(mailbox.accountId);
-          }
-          yield* store.setUidValidity(mailbox.id, state.uidValidity);
-          mailbox = { ...mailbox, uidValidity: state.uidValidity };
+      if (stored.uidValidity !== state.uidValidity) {
+        if (stored.synced && stored.uidValidity !== null) {
+          yield* sync.trigger(stored.accountId);
+          return yield* folderChangedError();
         }
-        if (yield* refreshFound(search, connection, mailbox)) rows = true;
+        if (!stored.synced) {
+          if (stored.uidValidity !== null) {
+            yield* store.clearMessages(stored.id);
+            rows = true;
+          }
+          yield* store.setUidValidity(stored.id, state.uidValidity);
+        }
+      }
+      const mailbox = { ...stored, uidValidity: state.uidValidity };
+      const earlier = progress.folders.get(mailbox.id);
+      let pending = earlier?.uidValidity === state.uidValidity ? earlier.pending : null;
+      if (pending === null) {
         pending = yield* connection.search(mailbox.path, search.words, search.scope.unread);
+        if (yield* refreshFound(search, connection, mailbox, pending)) rows = true;
       }
       const step = yield* takeStep(search, connection, mailbox, pending);
-      progress.folders.set(mailbox.id, step.rest);
+      progress.folders.set(mailbox.id, { uidValidity: state.uidValidity, pending: step.rest });
       if (rows || step.stored || step.added) {
         yield* changed(mailbox.accountId, mailbox.id, rows || step.stored);
       }
@@ -230,10 +244,15 @@ const make = (options: { readonly timeout: Duration.Input }) =>
       );
       const work = folders.filter((mailbox) =>
         mode === "more"
-          ? (progress.folders.get(mailbox.id)?.length ?? 0) > 0
+          ? (progress.folders.get(mailbox.id)?.pending.length ?? 0) > 0
           : !progress.folders.has(mailbox.id),
       );
       if (work.length === 0) return;
+      const failed: Array<string> = [];
+      const fail = (message: string) =>
+        Effect.sync(() => {
+          failed.push(message);
+        });
       yield* sync
         .withTarget(accountId, ({ adapter, target }) =>
           Effect.scoped(
@@ -248,6 +267,10 @@ const make = (options: { readonly timeout: Duration.Input }) =>
                           progress.folders.delete(mailbox.id);
                         }),
                       ),
+                      Effect.catchIf(
+                        (error) => error.reason === "protocol" || error.reason === "notFound",
+                        (error) => fail(`${folderName(mailbox)}: ${error.message}`),
+                      ),
                     ),
                   { discard: true },
                 ),
@@ -260,19 +283,17 @@ const make = (options: { readonly timeout: Duration.Input }) =>
             duration: options.timeout,
             orElse: () => Effect.fail(timedOut(options.timeout)),
           }),
-          Effect.catch((error) =>
-            Effect.sync(() => {
-              progress.failure = error.message;
-            }),
-          ),
+          Effect.catch((error) => fail(error.message)),
           Effect.catchDefect((defect) =>
             Effect.logError("Mail search failed", defect).pipe(
-              Effect.andThen(
-                Effect.sync(() => {
-                  progress.failure = "The search failed unexpectedly";
-                }),
-              ),
+              Effect.andThen(fail("The search failed unexpectedly")),
             ),
+          ),
+          Effect.onInterrupt(() => fail(STOPPED)),
+          Effect.ensuring(
+            Effect.sync(() => {
+              progress.failure = failed.length === 0 ? null : failed.join("; ");
+            }),
           ),
         );
     });
@@ -317,13 +338,12 @@ const make = (options: { readonly timeout: Duration.Input }) =>
               running: false,
             }
           : earlier;
-      yield* remember(search);
+      remember(search);
       const accountIds = yield* accountsFor(search, mode);
       search.running = true;
       yield* events.publish({ _tag: "SearchChanged" });
-      yield* FiberMap.run(
-        runs,
-        key,
+      yield* FiberHandle.run(
+        current,
         Effect.forEach(accountIds, (accountId) => searchAccount(search, accountId, mode), {
           concurrency: "unbounded",
           discard: true,

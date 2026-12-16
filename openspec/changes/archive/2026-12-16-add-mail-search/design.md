@@ -37,7 +37,11 @@ account failed. `messages.markAllRead` does nothing on a search.
 
 The client keeps the typed text in the field and puts it in the scope 250 ms after the last key.
 Opening search remembers the scope, view and message the user came from; closing it returns there,
-or to all inboxes when that folder is gone. The search filters, `/` and Escape live in
+or to all inboxes when that folder is gone. The Screener, Screened out and Waiting change only the
+view, so a search scope can stay selected behind them; closing a search opened from there returns
+to that view with all inboxes as the scope. The down arrow in the field remembers the text it was
+pressed for and opens the first result once the list for that text is no longer loading, because
+the list of the render before the text was put in the scope still holds the previous results. The search filters, `/` and Escape live in
 `SearchBar.tsx`, `useSearch` and `useMailShortcuts`; `/` and Escape are handled before the Screener
 keys and ignored while typing.
 
@@ -82,6 +86,13 @@ folder's messages when it differs, as a sync does. Until the next search, readin
 found message of such a folder fails with the existing "folder changed" error, because every IMAP
 command checks the stored UIDVALIDITY.
 
+A folder that sync loads (`synced = 1`) is left to sync: the search never stores or clears its
+UIDVALIDITY. When the server's differs, the search skips that folder, starts a sync of the account
+and reports the folder as failed with the "folder changed" message. When none is stored yet because
+the first sync has not finished, it searches with the server's value without storing it. Storing it
+or clearing the inbox would make `MailAutomation` and `Notifier` reset their new-mail watermark to an
+inbox without loaded mail, and the next sync's 500 messages would all count as new.
+
 ### What the server search does
 
 `MailConnection.search(path, words, unread)` returns matching UIDs, and
@@ -93,8 +104,15 @@ results".
 - Folders: the selected one, or all but Trash, Junk and Flagged. An account with an `all` folder
   (Gmail) only searches its inbox and that folder.
 - Per folder: the newest 100 matches that are not in this search's results yet. Headers are fetched
-  for matches that are not loaded and for found rows that match locally; those the server no longer
-  has are deleted.
+  for matches that are not loaded, and for found rows that the server or Kinglet matches so their
+  flags are fresh; found rows that match only locally and that the server no longer has are deleted.
+- The UIDs left for "Find more" are kept with the folder's UIDVALIDITY. Each step reads the folder's
+  state first; when the UIDVALIDITY differs, the folder is searched anew instead of fetching UIDs
+  that now belong to other messages.
+- A folder that fails with a protocol error, or that changed on the server, is reported with its
+  name and reason, and the account's other folders are still searched, as sync does with folders
+  other than the inbox. A failed connection or login, or the time limit, stops the account. "Try
+  again" searches the folders that failed or were not reached.
 - "Attachments" has no IMAP equivalent and is applied to the stored rows. Fewer than 100 results can
   so be added per step.
 - `MailSearch` remembers the found ids of the last 20 searches in memory, because the server can match
@@ -109,6 +127,12 @@ results".
 IMAP runs one command at a time, and searching the text of a large folder can take long. The search
 opens its own connection per account through `MailSync.withTarget` and closes it when done, instead
 of using the one that opens and syncs mail.
+
+One server search runs at a time (a `FiberHandle`): starting another interrupts the one that runs,
+which keeps what it found and reports its unfinished accounts as "Stopped for a newer search", so
+"Try again" continues where it stopped. The IMAP adapter closes an interrupted connection without
+waiting for the answer to LOGOUT, so a search that reaches the 60 second limit, or is stopped, frees
+its connection at once.
 
 ## Risks / Trade-offs
 

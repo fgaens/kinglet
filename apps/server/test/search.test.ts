@@ -7,8 +7,9 @@ import type {
   MessageSummary,
   SearchScope,
 } from "@kinglet/contracts";
-import { Effect, type Scope, Stream } from "effect";
+import { Effect, Option, type Scope, Stream } from "effect";
 import { describe, expect } from "vitest";
+import { MailProviderError } from "../src/mail/MailProvider.ts";
 import { MailStore } from "../src/mail/MailStore.ts";
 import { SenderStore } from "../src/mail/SenderStore.ts";
 import { FakeAgent, reply } from "./support/FakeAgent.ts";
@@ -78,6 +79,18 @@ const byTitle = (messages: ReadonlyArray<MessageSummary>, subject: string) => {
 };
 
 const settle = Effect.sleep("200 millis");
+
+const newMailOf = (client: Client) =>
+  Effect.gen(function* () {
+    const received: Array<AppNotification> = [];
+    yield* client["notifications.events"]().pipe(
+      Stream.runForEach((notification) => Effect.sync(() => received.push(notification))),
+      Effect.forkScoped,
+    );
+    return () => received.filter((entry) => entry._tag === "NewMail");
+  });
+
+const refused = (message: string) => new MailProviderError({ reason: "protocol", message });
 
 const withSearch = <A, E>(
   fake: FakeMailServer,
@@ -687,6 +700,209 @@ describe("search on the mail server", () => {
           expect(result.search?.failed[0]?.message).toContain("took longer than");
         }),
       { searchTimeout: "1 second" },
+    );
+  });
+
+  it.live("leaves a rebuilt inbox to sync, so its mail does not count as new", () => {
+    const fake = new FakeMailServer();
+    fillInbox(fake, 20);
+    const claude = new FakeAgent("claude", reply("s", "[]"));
+    return withSearch(
+      fake,
+      (client, inbox) =>
+        Effect.gen(function* () {
+          const newMail = yield* newMailOf(client);
+          yield* client["settings.update"]({ patch: { assistant: { autoTriage: true } } });
+          yield* settle;
+          const turns = claude.turns.length;
+          fake.folders.set("INBOX", {
+            path: "INBOX",
+            role: "inbox",
+            uidValidity: "2",
+            nextUid: 1,
+            messages: [],
+          });
+          fillInbox(fake, 30, 5);
+
+          const result = yield* searchServer(client, search("rental"));
+          yield* eventually(
+            titles(client, inbox).pipe(
+              Effect.map((list) => (list.length === 30 ? true : undefined)),
+            ),
+          );
+          yield* settle;
+          expect(newMail()).toEqual([]);
+          expect(claude.turns).toHaveLength(turns);
+          expect(result.search?.failed.map((failure) => failure.message)).toEqual([
+            "Inbox: This folder changed on the mail server. Kinglet is syncing it again; try once more in a moment.",
+          ]);
+
+          const retried = yield* searchServer(client, search("rental"));
+          expect(retried.search?.failed).toEqual([]);
+          expect(retried.messages.map((message) => message.subject)).toEqual(["Rental agreement"]);
+        }),
+      { agents: [claude.adapter] },
+    );
+  });
+
+  it.live("leaves the inbox of a new account to its first sync", () => {
+    const fake = new FakeMailServer();
+    fillInbox(fake, 20);
+    fake.beforeFolderState = (path) =>
+      path === "INBOX" ? Effect.fail(refused("Try again later")) : Effect.void;
+    return Effect.gen(function* () {
+      const store = yield* MailStore;
+      const client = yield* makeClient;
+      yield* client["accounts.addImap"](input);
+      const inbox = yield* inboxScope(client);
+      const inboxId = inbox._tag === "mailbox" ? inbox.mailboxId : ("" as MailboxId);
+      yield* eventually(
+        client["accounts.list"]().pipe(
+          Effect.map((accounts) => (accounts[0]?.syncStatus._tag === "error" ? true : undefined)),
+        ),
+      );
+      const newMail = yield* newMailOf(client);
+      fake.beforeFolderState = () => Effect.void;
+
+      const result = yield* searchServer(client, search("rental"));
+      expect(result.messages.map((message) => message.subject)).toEqual(["Rental agreement"]);
+      expect(
+        Option.map(yield* store.getMailbox(inboxId), (mailbox) => mailbox.uidValidity),
+      ).toEqual(Option.some(null));
+
+      fake.signal();
+      yield* eventually(
+        titles(client, inbox).pipe(Effect.map((list) => (list.length === 20 ? true : undefined))),
+      );
+      yield* settle;
+      expect(newMail()).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(makeTestApp({ fake })));
+  });
+
+  it.live("starts a folder afresh when finding more after it was rebuilt", () => {
+    const fake = new FakeMailServer();
+    for (let n = 1; n <= 150; n++) fake.deliver("Archive", `Rental ${n}`);
+    return withSearch(fake, (client) =>
+      Effect.gen(function* () {
+        const first = yield* searchServer(client, search("rental"));
+        expect(first.messages).toHaveLength(100);
+        expect(first.search?.hasMore).toBe(true);
+        const archive = yield* openFolder(client, "Archive", 150);
+        fake.folders.set("Archive", {
+          path: "Archive",
+          role: "archive",
+          uidValidity: "2",
+          nextUid: 1,
+          messages: [],
+        });
+        for (let n = 1; n <= 150; n++) fake.deliver("Archive", `Unrelated ${n}`);
+        fake.signal();
+        yield* eventually(
+          titles(client, { _tag: "mailbox", mailboxId: archive }).pipe(
+            Effect.map((list) =>
+              list.length === 150 && list.every((subject) => subject.startsWith("Unrelated"))
+                ? true
+                : undefined,
+            ),
+          ),
+        );
+        const searches = fake.searches.length;
+
+        const more = yield* searchServer(client, search("rental"));
+        expect(more.messages).toEqual([]);
+        expect(more.search).toEqual({ status: "done", hasMore: false, failed: [] });
+        expect(fake.searches.slice(searches).map((entry) => entry.path)).toEqual(["Archive"]);
+      }),
+    );
+  });
+
+  it.live("refreshes the flags of mail the server matched by its text only", () => {
+    const fake = new FakeMailServer();
+    fillFolder(fake, "Archive", 10);
+    const lease = fake.deliver("Archive", "Lease", { body: "The deposit is due." });
+    const setSeen = (seen: boolean) => {
+      const message = fake.folders.get("Archive")!.messages.find((entry) => entry.uid === lease)!;
+      message.header = { ...message.header, flags: { ...message.header.flags, seen } };
+    };
+    const seenOf = (messages: ReadonlyArray<MessageSummary>) =>
+      messages.map((message) => [message.subject, message.flags.seen]);
+    return withSearch(fake, (client) =>
+      Effect.gen(function* () {
+        const first = yield* searchServer(client, search("deposit"));
+        expect(seenOf(first.messages)).toEqual([["Lease", false]]);
+
+        setSeen(true);
+        const again = yield* searchServer(client, search("deposit"));
+        expect(seenOf(again.messages)).toEqual([["Lease", true]]);
+
+        setSeen(false);
+        const unread = yield* searchServer(client, search("deposit", { unread: true }));
+        expect(seenOf(unread.messages)).toEqual([["Lease", false]]);
+      }),
+    );
+  });
+
+  it.live("searches the other folders of an account when one fails, and retries that one", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("Sent", "Rental question", { to: [landlord] });
+    fillFolder(fake, "Archive", 10);
+    fake.beforeSearch = (path) =>
+      path === "Sent" ? Effect.fail(refused("SEARCH failed")) : Effect.void;
+    return withSearch(fake, (client) =>
+      Effect.gen(function* () {
+        const result = yield* searchServer(client, search("rental"));
+        expect(result.messages.map((message) => message.subject)).toEqual(["Rental agreement"]);
+        expect(result.search?.failed.map(({ email, message }) => ({ email, message }))).toEqual([
+          { email: input.email, message: "Sent: SEARCH failed" },
+        ]);
+
+        fake.beforeSearch = () => Effect.void;
+        const searches = fake.searches.length;
+        const retried = yield* searchServer(client, search("rental"));
+        expect(fake.searches.slice(searches).map((entry) => entry.path)).toEqual(["Sent"]);
+        expect(retried.search?.failed).toEqual([]);
+        expect(retried.messages.map((message) => message.subject)).toEqual([
+          "Rental agreement",
+          "Rental question",
+        ]);
+      }),
+    );
+  });
+
+  it.live("stops a running server search when another one starts", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("Sent", "Rental question", { to: [landlord] });
+    fillFolder(fake, "Archive", 10);
+    fake.beforeSearch = (path, words) =>
+      path === "Archive" && words.includes("rental") ? Effect.never : Effect.void;
+    return withSearch(fake, (client) =>
+      Effect.gen(function* () {
+        const connections = fake.openConnections;
+        yield* client["messages.loadOlder"]({ scope: search("rental") });
+        yield* eventually(
+          listed(client, search("rental")).pipe(
+            Effect.map((result) =>
+              result.search?.status === "running" && result.messages.length === 1
+                ? true
+                : undefined,
+            ),
+          ),
+        );
+        expect(fake.openConnections).toBe(connections + 1);
+
+        const other = yield* searchServer(client, search("archived"));
+        expect(other.messages).toHaveLength(9);
+        const stopped = yield* eventually(
+          listed(client, search("rental")).pipe(
+            Effect.map((result) => (result.search?.status === "done" ? result : undefined)),
+          ),
+        );
+        expect(stopped.messages.map((message) => message.subject)).toEqual(["Rental question"]);
+        expect(stopped.search?.failed.map((failure) => failure.message)).toEqual([
+          "Stopped for a newer search",
+        ]);
+        expect(fake.openConnections).toBe(connections);
+      }),
     );
   });
 

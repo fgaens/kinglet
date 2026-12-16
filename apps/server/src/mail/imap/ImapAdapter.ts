@@ -1,4 +1,4 @@
-import { Cause, Effect, Queue, Redacted, Stream } from "effect";
+import { Cause, Effect, Exit, Queue, Redacted, Stream } from "effect";
 import { ImapFlow, type FetchMessageObject, type ImapFlowOptions } from "imapflow";
 import {
   MailProviderError,
@@ -132,14 +132,16 @@ const openClient = (target: ConnectTarget) =>
       await client.connect();
       return client;
     }),
-    (client) =>
-      Effect.promise(async () => {
-        try {
-          await client.logout();
-        } catch {
-          client.close();
-        }
-      }),
+    (client, exit) =>
+      Exit.hasInterrupts(exit)
+        ? Effect.sync(() => client.close())
+        : Effect.promise(async () => {
+            try {
+              await client.logout();
+            } catch {
+              client.close();
+            }
+          }),
   );
 
 const withLock = <A>(
