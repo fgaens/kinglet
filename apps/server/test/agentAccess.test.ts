@@ -11,6 +11,12 @@ import { HttpRouter } from "effect/http";
 import { SqlClient } from "effect/sql";
 import { describe, expect } from "vitest";
 import { AgentMcp } from "../src/agents/AgentMcp.ts";
+import {
+  accessRefusal,
+  CLEANUP_REFUSAL,
+  NO_SEND_REFUSAL,
+  READ_ONLY_REFUSAL,
+} from "../src/agents/mcp/MailTools.ts";
 import { McpRoute } from "../src/agents/mcp/McpRoute.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
@@ -61,8 +67,23 @@ const withAccess = <A, E>(
   }).pipe(Effect.scoped, Effect.provide(server));
 };
 
-const inboxSubjects = (fake: FakeMailServer) =>
-  fake.folders.get("INBOX")?.messages.map((message) => message.header.subject);
+const folderSubjects = (fake: FakeMailServer, path: string) =>
+  fake.folders.get(path)?.messages.map((message) => message.header.subject);
+
+const inboxSubjects = (fake: FakeMailServer) => folderSubjects(fake, "INBOX");
+
+describe("access levels", () => {
+  it("allows each level what the one before it allows and never what needs the user", () => {
+    expect(accessRefusal("read", "read")).toBeNull();
+    expect(accessRefusal("read", "triage")).toBe(READ_ONLY_REFUSAL);
+    expect(accessRefusal("read", "cleanup")).toBe(CLEANUP_REFUSAL);
+    expect(accessRefusal("triage", "triage")).toBeNull();
+    expect(accessRefusal("triage", "cleanup")).toBe(CLEANUP_REFUSAL);
+    expect(accessRefusal("cleanup", "triage")).toBeNull();
+    expect(accessRefusal("cleanup", "cleanup")).toBeNull();
+    expect(accessRefusal("cleanup", { user: NO_SEND_REFUSAL })).toBe(NO_SEND_REFUSAL);
+  });
+});
 
 describe("access tokens", () => {
   it.live("creates a token, shows it once and keeps only a hash", () =>
@@ -226,7 +247,7 @@ describe("access tokens", () => {
     ),
   );
 
-  it.live("never lets an access token delete, send or ask", () =>
+  it.live("keeps a triage token out of Trash and never lets a token send or ask", () =>
     withAccess(({ fake, grant, as }) =>
       Effect.gen(function* () {
         const mcp = yield* as(yield* grant("Codex", "triage"));
@@ -236,7 +257,9 @@ describe("access tokens", () => {
           destination: "trash",
         });
         expect(trashRole.isError).toBe(true);
-        expect(trashRole.text).toContain("cannot delete mail");
+        expect(trashRole.text).toContain(
+          "Moving mail to Trash and unsubscribing need the Clean up level",
+        );
         const folders = (yield* call(mcp, "list_folders")).data["folders"] as ReadonlyArray<{
           id: string;
           role: string;
@@ -248,10 +271,10 @@ describe("access tokens", () => {
           folderId: trash?.id,
         });
         expect(trashFolder.isError).toBe(true);
-        expect(trashFolder.text).toContain("cannot delete mail");
+        expect(trashFolder.text).toContain("Clean up level");
         const deleted = yield* call(mcp, "delete_messages", { messageIds: [id] });
         expect(deleted.isError).toBe(true);
-        expect(deleted.text).toContain("cannot delete mail");
+        expect(deleted.text).toContain("Clean up level");
         expect(inboxSubjects(fake)).toEqual(["Invoice 42", "Lunch on Thursday?"]);
 
         const sent = yield* call(mcp, "send_email", {
@@ -277,6 +300,59 @@ describe("access tokens", () => {
         });
         expect(asked.isError).toBe(true);
         expect(asked.text).toContain("cannot ask questions");
+      }),
+    ),
+  );
+
+  it.live("lets a cleanup token move mail to Trash but never delete it for good", () =>
+    withAccess(({ client, fake, grant, as }) =>
+      Effect.gen(function* () {
+        const mcp = yield* as(yield* grant("Claude Code", "cleanup"));
+        const invoice = yield* messageIdOf(mcp, "Invoice 42");
+        const lunch = yield* messageIdOf(mcp, "Lunch on Thursday?");
+        const flagged = yield* call(mcp, "mark_messages", { messageIds: [lunch], flagged: true });
+        expect(flagged.isError).toBe(false);
+        const deleted = yield* call(mcp, "delete_messages", { messageIds: [invoice] });
+        expect(deleted.isError).toBe(false);
+        expect(deleted.data["deleted"]).toBe(1);
+        expect(folderSubjects(fake, "Trash")).toEqual(["Invoice 42"]);
+        expect(inboxSubjects(fake)).toEqual(["Lunch on Thursday?"]);
+
+        const trash = (yield* client["mailboxes.list"]()).find((box) => box.role === "trash");
+        if (trash === undefined) throw new Error("no trash");
+        yield* client["mailboxes.open"]({ mailboxId: trash.id });
+        const trashed = yield* eventually(
+          client["messages.list"]({
+            scope: { _tag: "mailbox", mailboxId: trash.id },
+            limit: 10,
+          }).pipe(Effect.map((result) => result.messages[0]?.id)),
+        );
+        const mixed = yield* call(mcp, "delete_messages", { messageIds: [lunch, trashed] });
+        expect(mixed.isError).toBe(true);
+        expect(mixed.text).toContain("cannot delete mail permanently");
+        expect(inboxSubjects(fake)).toEqual(["Lunch on Thursday?"]);
+        expect(folderSubjects(fake, "Trash")).toEqual(["Invoice 42"]);
+        const purge = yield* call(mcp, "delete_messages", { messageIds: [trashed] });
+        expect(purge.isError).toBe(true);
+        expect(folderSubjects(fake, "Trash")).toEqual(["Invoice 42"]);
+
+        const moved = yield* call(mcp, "move_messages", {
+          messageIds: [lunch],
+          destination: "trash",
+        });
+        expect(moved.isError).toBe(false);
+        expect(inboxSubjects(fake)).toEqual([]);
+        expect(folderSubjects(fake, "Trash")).toEqual(["Invoice 42", "Lunch on Thursday?"]);
+        expect(yield* client["threads.list"]()).toEqual([]);
+
+        const sent = yield* call(mcp, "send_email", {
+          to: "Bob <bob@example.com>",
+          subject: "Hello",
+          text: "Hi Bob",
+        });
+        expect(sent.isError).toBe(true);
+        expect(sent.text).toContain("cannot send mail");
+        expect(fake.sent).toHaveLength(0);
       }),
     ),
   );

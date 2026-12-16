@@ -5,18 +5,21 @@ export const ACCESS_TOKEN_NAME_MAX = 60;
 export const ACCESS_TOKEN_LIMIT = 20;
 export const ACCESS_TOKEN_PREFIX = "kinglet_";
 
-export const AccessLevel = Schema.Literals(["read", "triage"]);
+export const AccessLevel = Schema.Literals(["read", "triage", "cleanup"]);
 export type AccessLevel = typeof AccessLevel.Type;
 
 export const ACCESS_LEVEL_LABELS: Record<AccessLevel, string> = {
   read: "Read only",
   triage: "Triage",
+  cleanup: "Clean up",
 };
 
 export const ACCESS_LEVEL_HINTS: Record<AccessLevel, string> = {
   read: "Search and read mail. Changes nothing.",
   triage:
-    "Also mark, flag, archive and move mail, screen senders and manage Reply later. Never sends or deletes.",
+    "Also mark, flag, archive and move mail except to Trash, screen senders and manage Reply later and Waiting. Never sends or deletes.",
+  cleanup:
+    "Also move mail to Trash and unsubscribe from mailing lists. Never sends mail or deletes it for good.",
 };
 
 export const AccessTokenId = Schema.String.pipe(Schema.brand("AccessTokenId"));

@@ -20,10 +20,15 @@ would change what agents that already hold one may do.
 
 ### Every tool states the level it needs
 
-`approved(request, needs)` with `needs` one of `triage`, `cleanup` or `user`. Levels are ordered
-`read < triage < cleanup`; `user` is never met by a level and covers sending, `mailto:`
-unsubscribing and permanent deletion. Conversations keep their current behaviour: approval, or
-none in `full-access`. This replaces the `never` argument and the `!== "triage"` check.
+`approved(request, needs)` with `needs` a level (`triage`, `cleanup`) or `{ user: refusal }`.
+Levels are ordered `read < triage < cleanup`; `user` is never met by a level and covers sending,
+`mailto:` unsubscribing and permanent deletion, and it carries the refusal the token gets, because
+each of those says something different. One pure function, `accessRefusal(level, needs)`, maps a
+token level and a need to a refusal or none; `approved` uses it for access tokens and asks the
+approval in conversations: approval, or none in `full-access`. `permitted(needs)` runs only the
+token check, for a tool that refuses a token before it knows whether there is anything left to do
+(`unsubscribe` with an earlier request). This replaces the `never` argument and the `!== "triage"`
+check.
 
 ### Permanent deletion is decided before anything moves
 

@@ -4,7 +4,8 @@
 The MCP server SHALL offer `unsubscribe`, which unsubscribes from the sender of one message like the
 reader's Unsubscribe action and returns the method and the time of the request. It SHALL fetch the
 message first when its unsubscribe target is not known yet. When the user already asked to
-unsubscribe from that sender, the tool SHALL return that earlier time and send nothing.
+unsubscribe from that sender, the tool SHALL return that earlier time, say it is an earlier
+request, and send nothing.
 
 In an approval-required conversation it SHALL ask an approval that names the sender and the method,
 and for a `mail` target also the sending account and the address. With an access token a `oneClick`
@@ -23,7 +24,7 @@ A message without a target SHALL fail the call, and a `link` target SHALL fail w
 #### Scenario: Asked before
 - **WHEN** the user unsubscribed from `news@example.org` on 14 December and the agent calls
   `unsubscribe` for another message of that sender
-- **THEN** the tool returns 14 December and no request is sent
+- **THEN** the tool returns 14 December as an earlier request and no request is sent
 
 #### Scenario: Email needed
 - **WHEN** an agent with a `cleanup` token calls `unsubscribe` for a message with a `mail` target

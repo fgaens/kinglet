@@ -92,7 +92,7 @@ describe("Agent access section", () => {
     render(content({ url, tokens: [] }));
     expect(container.textContent).toContain(url);
     expect(container.textContent).toContain("No agent has access.");
-    expect(container.textContent).toContain("No token can send or delete mail");
+    expect(container.textContent).toContain("No token can send mail or delete it for good");
   });
 
   it("says when the endpoint is not available", () => {
@@ -139,6 +139,25 @@ describe("Agent access section", () => {
     act(() => container.querySelector<HTMLInputElement>('input[value="triage"]')!.click());
     act(() => createButton().click());
     expect(onCreate).toHaveBeenLastCalledWith("Claude Code", "triage");
+  });
+
+  it("offers Clean up and says what it allows", () => {
+    const onCreate = vi.fn();
+    render(content({ url, tokens: [{ ...token, level: "cleanup" }] }, { onCreate }));
+    expect(container.querySelector("li")?.textContent).toContain("Clean up · never used");
+    const options = [...container.querySelectorAll('[role="radiogroup"] label')];
+    expect(options.map((option) => option.querySelector("input")?.value)).toEqual([
+      "read",
+      "triage",
+      "cleanup",
+    ]);
+    const cleanup = options.find((option) => option.textContent?.startsWith("Clean up"));
+    expect(cleanup?.textContent).toContain("move mail to Trash and unsubscribe");
+    expect(cleanup?.textContent).toContain("Never sends mail or deletes it for good");
+    type("Claude Code");
+    act(() => container.querySelector<HTMLInputElement>('input[value="cleanup"]')!.click());
+    act(() => createButton().click());
+    expect(onCreate).toHaveBeenCalledWith("Claude Code", "cleanup");
   });
 
   it("shows the token once with the setup commands", () => {
