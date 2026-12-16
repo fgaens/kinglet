@@ -713,7 +713,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
     const senderWithinRun = (address: string) =>
       Effect.gen(function* () {
         const caller = yield* McpCaller;
-        if (caller._tag !== "rule") return;
+        if (caller._tag !== "rule" || caller.senders.has(address)) return;
         const since = new Date(caller.scope.since).toISOString();
         if (!(yield* store.senderHasMailIn(address, caller.scope.mailboxIds, since)))
           return yield* fail(OUT_OF_RUN_SENDER_REFUSAL);

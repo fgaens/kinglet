@@ -396,6 +396,17 @@ const make = Effect.gen(function* () {
           orDie,
         );
 
+  const sendersIn = (mailboxIds: ReadonlyArray<MailboxId>, since: string) =>
+    mailboxIds.length === 0
+      ? Effect.succeed<ReadonlyArray<string>>([])
+      : sql<{ readonly sender: string }>`
+          SELECT DISTINCT sender FROM messages
+          WHERE sender != '' AND date >= ${since} AND ${sql.in("mailbox_id", mailboxIds)}
+        `.pipe(
+          Effect.map((rows): ReadonlyArray<string> => rows.map((row) => row.sender)),
+          orDie,
+        );
+
   const clearMessages = (mailboxId: MailboxId) =>
     sql
       .withTransaction(
@@ -1369,6 +1380,7 @@ const make = Effect.gen(function* () {
     clearMessages,
     uidBounds,
     senderHasMailIn,
+    sendersIn,
     upsertHeaders,
     reconcileFlags,
     setLocalFlags,

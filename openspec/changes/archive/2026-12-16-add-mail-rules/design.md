@@ -78,7 +78,9 @@ is not repeated.
 
 `RuleScope` is `{ mailboxIds, since }`. The tools that take message ids already load the messages;
 for a rule caller every one of them must be in scope. The sender tools look for one message of that
-sender in scope. This, not the prompt, is what limits a mail that tries to instruct the agent.
+sender in scope. The grant also records the senders of the run's mail when its turn starts, because
+moving or trashing a message removes it from the folder; a sender recorded then stays allowed for the
+whole run. This, not the prompt, is what limits a mail that tries to instruct the agent.
 
 Adding to Reply Later and Waiting is not limited. Taking a conversation out of Reply Later also
 discards its draft, so a run may only do that when the entry's message is in scope. A request in

@@ -534,7 +534,17 @@ const make = Effect.gen(function* () {
           threadId,
           run === null
             ? null
-            : { level: run.rule.level, scope: run.run.scope, accountIds: run.rule.accountIds },
+            : {
+                level: run.rule.level,
+                scope: run.run.scope,
+                accountIds: run.rule.accountIds,
+                senders: new Set(
+                  yield* mail.sendersIn(
+                    run.run.scope.mailboxIds,
+                    new Date(run.run.scope.since).toISOString(),
+                  ),
+                ),
+              },
         );
         const { instructions, writingStyle } = (yield* settings.get).assistant;
         const usual = withInstructions(withWritingStyle(systemPrompt, writingStyle), instructions);

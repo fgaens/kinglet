@@ -12,6 +12,7 @@ export interface RunGrant {
   readonly level: AccessLevel;
   readonly scope: RuleScope;
   readonly accountIds: ReadonlyArray<AccountId>;
+  readonly senders: ReadonlySet<string>;
 }
 
 export interface TurnGrant {

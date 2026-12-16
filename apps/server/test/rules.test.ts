@@ -557,6 +557,44 @@ describe("what a run may change", () => {
     ),
   );
 
+  it.live("changes the senders of its mail after moving that mail away", () =>
+    withRules((harness) =>
+      Effect.gen(function* () {
+        const rule = newsletters();
+        yield* harness.saveRules([rule]);
+        yield* harness.run(rule, ["Archive"]);
+        const mcp = yield* harness.mcpOf(yield* harness.turn(1));
+        const first = yield* idOf(mcp, "Weekly news 1");
+        const second = yield* idOf(mcp, "Weekly news 2");
+        const moved = yield* tool(mcp, "move_messages", {
+          messageIds: [first, second],
+          destination: "trash",
+        });
+        expect(moved.isError).toBe(false);
+        expect(subjectsIn(harness.fake, "Trash")).toEqual(
+          expect.arrayContaining(["Weekly news 1", "Weekly news 2"]),
+        );
+
+        const destination = yield* tool(mcp, "set_sender_destination", {
+          address: news.address,
+          destination: "feed",
+        });
+        expect(destination.isError).toBe(false);
+        const notifications = yield* tool(mcp, "set_sender_notifications", {
+          address: news.address,
+          notify: "never",
+        });
+        expect(notifications.isError).toBe(false);
+        const bankSender = yield* tool(mcp, "set_sender_destination", {
+          address: bank.address,
+          destination: "feed",
+        });
+        expect(bankSender.text).toContain(OUT_OF_RUN_SENDER_REFUSAL);
+        yield* harness.finish;
+      }),
+    ),
+  );
+
   it.live(
     "takes entries out of Reply Later only for its mail and out of Waiting only for its accounts",
     () =>
