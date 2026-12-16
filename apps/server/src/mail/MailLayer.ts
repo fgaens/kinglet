@@ -16,6 +16,7 @@ import { MailMute } from "./MailMute.ts";
 import { MailWatch } from "./MailWatch.ts";
 import { MailProviders } from "./MailProviders.ts";
 import { MailScreener } from "./MailScreener.ts";
+import { MailSearch } from "./MailSearch.ts";
 import { MailSnooze } from "./MailSnooze.ts";
 import { MailStore } from "./MailStore.ts";
 import { MailSync } from "./MailSync.ts";
@@ -52,6 +53,7 @@ export const MailFeatures = Layer.mergeAll(
 );
 
 export const MailLive = OAuthLogins.layer.pipe(
+  Layer.provideMerge(MailSearch.layer),
   Layer.provideMerge(MailFeatures),
   Layer.provideMerge(MailCore),
   Layer.provideMerge(OAuthClients.layer),

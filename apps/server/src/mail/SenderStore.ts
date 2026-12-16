@@ -120,9 +120,11 @@ const make = Effect.gen(function* () {
   const sentRecipients = sql`
     SELECT lower(trim(json_extract(j.value, '$.address'))) AS address
     FROM messages u JOIN mailboxes ub ON ub.id = u.mailbox_id AND ub.role = 'sent', json_each(u.to_json) j
+    WHERE u.found = 0
     UNION
     SELECT lower(trim(json_extract(j.value, '$.address'))) AS address
     FROM messages u JOIN mailboxes ub ON ub.id = u.mailbox_id AND ub.role = 'sent', json_each(u.cc_json) j
+    WHERE u.found = 0
   `;
   const screenedMailbox = sql`(b.role = 'inbox' OR b.path = ${SCREENED_OUT_FOLDER})`;
 
@@ -135,7 +137,7 @@ const make = Effect.gen(function* () {
 
   const markNewInboxes = sql`
     INSERT INTO screener_marks (mailbox_id, uid)
-    SELECT b.id, coalesce((SELECT max(uid) FROM messages WHERE mailbox_id = b.id), 0)
+    SELECT b.id, coalesce((SELECT max(uid) FROM messages WHERE mailbox_id = b.id AND found = 0), 0)
     FROM mailboxes b
     WHERE b.role = 'inbox' AND b.last_synced_at IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM screener_marks k WHERE k.mailbox_id = b.id)
@@ -151,7 +153,7 @@ const make = Effect.gen(function* () {
           yield* sql`
             INSERT INTO senders (address, name, decision, decided_at, source)
             SELECT address, '', 'allowed', ${now}, 'grandfathered' FROM (
-              SELECT m.sender AS address FROM messages m WHERE m.sender <> ''
+              SELECT m.sender AS address FROM messages m WHERE m.sender <> '' AND m.found = 0
               UNION
               ${sentRecipients}
             ) WHERE address IS NOT NULL AND address <> '' AND address NOT IN ${ownAddresses}
@@ -173,7 +175,7 @@ const make = Effect.gen(function* () {
       (chunk) => sql<{ readonly account_id: string; readonly message_id: string }>`
         SELECT u.account_id, u.message_id
         FROM messages u JOIN mailboxes ub ON ub.id = u.mailbox_id AND ub.role = 'sent'
-        WHERE ${sql.in("u.message_id", chunk)} AND ${sql.in("u.account_id", accountIds)}
+        WHERE u.found = 0 AND ${sql.in("u.message_id", chunk)} AND ${sql.in("u.account_id", accountIds)}
       `,
     ).pipe(
       Effect.map(
@@ -200,7 +202,7 @@ const make = Effect.gen(function* () {
       JOIN screener_marks k ON k.mailbox_id = m.mailbox_id
       LEFT JOIN message_bodies mb ON mb.message_id = m.id
       LEFT JOIN senders s ON s.address = m.sender
-      WHERE m.sender <> '' AND (s.decision IS NULL OR s.decision = 'pending')
+      WHERE m.sender <> '' AND m.found = 0 AND (s.decision IS NULL OR s.decision = 'pending')
       ORDER BY m.date, m.uid
     `;
     const referenced = rows.map((row) => [
@@ -312,7 +314,7 @@ const make = Effect.gen(function* () {
             FROM message_bodies x WHERE x.message_id = m.id), 0) AS can_unsubscribe
         FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id
         JOIN senders s ON s.address = m.sender AND s.decision = ${decision}
-        WHERE ${screenedMailbox}
+        WHERE m.found = 0 AND ${screenedMailbox}
         ORDER BY m.date DESC, m.uid DESC
       `;
       const bySender = new Map<string, Array<(typeof messages)[number]>>();
@@ -356,7 +358,7 @@ const make = Effect.gen(function* () {
     SELECT
       (SELECT count(*) FROM senders s WHERE s.decision = 'pending' AND EXISTS (
         SELECT 1 FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id
-        WHERE m.sender = s.address AND b.role = 'inbox')) AS pending,
+        WHERE m.sender = s.address AND m.found = 0 AND b.role = 'inbox')) AS pending,
       (SELECT count(*) FROM senders WHERE decision = 'denied') AS denied,
       (SELECT count(*) FROM senders WHERE decision = 'allowed' AND source = 'grandfathered') AS grandfathered
   `.pipe(
@@ -374,7 +376,7 @@ const make = Effect.gen(function* () {
   const hiddenUnreadByInbox = sql<{ readonly mailbox_id: string; readonly n: number }>`
     SELECT m.mailbox_id, count(*) AS n FROM messages m
     JOIN mailboxes b ON b.id = m.mailbox_id AND b.role = 'inbox'
-    WHERE m.seen = 0 AND ${hidden}
+    WHERE m.seen = 0 AND m.found = 0 AND ${hidden}
     GROUP BY m.mailbox_id
   `.pipe(
     Effect.map((rows) => new Map(rows.map((row) => [row.mailbox_id as MailboxId, row.n] as const))),
@@ -423,6 +425,7 @@ const make = Effect.gen(function* () {
     SELECT m.id, m.account_id, m.mailbox_id FROM messages m
     JOIN mailboxes b ON b.id = m.mailbox_id AND b.role = 'inbox'
     JOIN senders s ON s.address = m.sender AND s.decision = 'denied'
+    WHERE m.found = 0
   `.pipe(Effect.map(toRefs), orDie);
 
   const screenedOutMessagesOf = (addresses: ReadonlyArray<string>) =>
@@ -431,12 +434,12 @@ const make = Effect.gen(function* () {
       : sql<{ readonly id: string; readonly account_id: string; readonly mailbox_id: string }>`
           SELECT m.id, m.account_id, m.mailbox_id FROM messages m
           JOIN mailboxes b ON b.id = m.mailbox_id AND b.path = ${SCREENED_OUT_FOLDER}
-          WHERE ${sql.in("m.sender", addresses)}
+          WHERE m.found = 0 AND ${sql.in("m.sender", addresses)}
         `.pipe(Effect.map(toRefs), orDie);
 
   const unsuggested = sql`s.decision = 'pending' AND s.suggestion_category IS NULL AND EXISTS (
     SELECT 1 FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id
-    WHERE m.sender = s.address AND b.role = 'inbox')`;
+    WHERE m.sender = s.address AND m.found = 0 AND b.role = 'inbox')`;
 
   const unsuggestedPending = (limit: number) =>
     Effect.gen(function* () {
@@ -458,7 +461,7 @@ const make = Effect.gen(function* () {
       }>`
         SELECT m.sender, m.subject, m.snippet, m.from_json FROM messages m
         JOIN mailboxes b ON b.id = m.mailbox_id AND b.role = 'inbox'
-        WHERE ${sql.in("m.sender", addresses)} ORDER BY m.date DESC
+        WHERE m.found = 0 AND ${sql.in("m.sender", addresses)} ORDER BY m.date DESC
       `;
       return addresses.map((address): SuggestionInput => {
         const list = messages.filter((message) => message.sender === address);
@@ -583,13 +586,13 @@ const make = Effect.gen(function* () {
     SELECT address FROM senders
     UNION
     SELECT m.sender FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id
-    WHERE m.sender <> '' AND ${screenedMailbox}
+    WHERE m.sender <> '' AND m.found = 0 AND ${screenedMailbox}
   `;
 
   const mailStats = sql`
     SELECT m.sender, count(*) AS n, sum(m.seen = 0) AS unread, max(m.date) AS latest
     FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id
-    WHERE m.sender <> '' AND ${screenedMailbox}
+    WHERE m.sender <> '' AND m.found = 0 AND ${screenedMailbox}
     GROUP BY m.sender
   `;
 
@@ -645,7 +648,8 @@ const make = Effect.gen(function* () {
         LEFT JOIN senders s ON s.address = k.address
         LEFT JOIN (${mailStats}) t ON t.sender = k.address
         LEFT JOIN messages l ON l.id = (
-          SELECT x.id FROM messages x WHERE x.sender = k.address ORDER BY x.date DESC LIMIT 1)
+          SELECT x.id FROM messages x WHERE x.sender = k.address AND x.found = 0
+          ORDER BY x.date DESC LIMIT 1)
         WHERE ${sql.and(conditions)}
       `;
       const rows = yield* sql<
@@ -709,7 +713,7 @@ const make = Effect.gen(function* () {
     FROM (
       SELECT m.sender AS address, max(m.date) AS latest FROM messages m
       JOIN mailboxes b ON b.id = m.mailbox_id AND b.role = 'inbox'
-      WHERE m.sender <> '' AND m.sender NOT IN ${ownAddresses}
+      WHERE m.sender <> '' AND m.found = 0 AND m.sender NOT IN ${ownAddresses}
       GROUP BY m.sender
     ) c LEFT JOIN senders s ON s.address = c.address
     WHERE s.address IS NULL OR (s.destination IS NULL AND s.suggestion_category IS NULL

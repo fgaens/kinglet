@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent } from "react";
 import { openSettings } from "../lib/settingsRoute.ts";
 import { composeAtom } from "../state/mail.ts";
 import type { MessageActions } from "./useMessageActions.ts";
+import type { SearchControls } from "./useSearch.ts";
 
 export interface ScreenerShortcuts {
   readonly next: () => void;
@@ -26,9 +27,14 @@ export const shortcutFor = (
   },
   actions: MessageActions,
   screener: ScreenerShortcuts | null = null,
+  search: SearchControls | null = null,
 ): (() => void) | null => {
   if (event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) return null;
   if (event.repeat === true && !REPEATABLE_KEYS.has(event.key)) return null;
+  if (search !== null) {
+    if (event.key === "/") return search.open;
+    if (event.key === "Escape" && search.active) return search.close;
+  }
   if (screener !== null) {
     switch (event.key) {
       case "j":
@@ -81,10 +87,14 @@ export const shortcutFor = (
   }
 };
 
-export function useMailShortcuts(actions: MessageActions, screener: ScreenerShortcuts | null) {
+export function useMailShortcuts(
+  actions: MessageActions,
+  screener: ScreenerShortcuts | null,
+  search: SearchControls | null = null,
+) {
   const composing = useAtomValue(composeAtom) !== null;
   const handle = useEffectEvent((event: KeyboardEvent) => {
-    const run = shortcutFor(event, actions, screener);
+    const run = shortcutFor(event, actions, screener, search);
     if (run === null) return;
     event.preventDefault();
     run();

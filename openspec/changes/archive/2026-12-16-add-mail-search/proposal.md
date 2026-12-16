@@ -34,10 +34,12 @@ and only the inbox and opened folders are loaded at all.
 
 ## Impact
 
-- `packages/contracts`: a `search` scope in `MessageListScope` and the state of the server search in
-  `MessageListResult`. No new RPC.
+- `packages/contracts`: a `search` scope in `MessageListScope`, the state of the server search in
+  `MessageListResult` and a `SearchChanged` mail event. No new RPC.
 - `apps/server`: `mail/MailSearch.ts` (new), `mail/MailStore.ts`, `mail/SenderStore.ts`,
-  `mail/MailProvider.ts`, `mail/imap/ImapAdapter.ts`, `mail/MailSync.ts`, `rpc/handlers.ts`; a
-  migration adding `messages.found`.
-- `apps/web`: `components/mail/SearchBar.tsx` (new), `MessageList.tsx`, `Sidebar.tsx`,
-  `state/mail.ts`, `hooks/useMailShortcuts.ts`, `lib/accounts.ts`.
+  `mail/ReplyLaterStore.ts`, `mail/MailProvider.ts`, `mail/imap/ImapAdapter.ts`, `mail/MailSync.ts`,
+  `mail/MailDestinations.ts`, `mail/MailLayer.ts`, `rpc/handlers.ts`; a migration adding
+  `messages.found`.
+- `apps/web`: `components/mail/SearchBar.tsx`, `hooks/useSearch.ts` and `lib/search.ts` (new),
+  `MessageList.tsx`, `Sidebar.tsx`, `App.tsx`, `state/mail.ts`, `hooks/useMailShortcuts.ts`,
+  `lib/accounts.ts`.

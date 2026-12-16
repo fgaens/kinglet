@@ -2,10 +2,11 @@
 
 ### Requirement: Messages found by a search
 The system SHALL store messages found on the mail server outside the loaded part of a folder, and
-SHALL keep them out of everything but search results, Snoozed and Reply Later until the folder is
-loaded that far back. Until then they SHALL NOT be listed or counted in a folder or inbox, triaged,
-notified about, or used to decide on a sender, and SHALL NOT change which older messages are loaded
-next. Searching again SHALL refresh their flags and remove those that no longer exist.
+SHALL keep them out of everything but search results (also the assistant's), Snoozed, Reply Later
+and the lists of muted and watched conversations until the folder is loaded that far back. Until
+then they SHALL NOT be listed or counted in a folder or inbox, triaged, notified about, or used to
+decide on a sender, and SHALL NOT change which older messages are loaded next. Searching again SHALL
+refresh their flags and remove those that no longer exist.
 
 #### Scenario: No gap in the folder
 - **WHEN** a folder holds its newest 500 messages, a search finds message 3 000, and the user loads
@@ -26,4 +27,5 @@ next. Searching again SHALL refresh their flags and remove those that no longer 
 
 #### Scenario: Folder was rebuilt on the server
 - **WHEN** the UIDVALIDITY of a folder with found messages changed
-- **THEN** those messages are discarded before anything is opened or changed with their old numbers
+- **THEN** opening or moving those messages fails without touching another message, and the next
+  server search discards them and finds the messages anew

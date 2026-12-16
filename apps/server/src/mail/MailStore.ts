@@ -15,6 +15,7 @@ import {
   type MessageId,
   type MessageListScope,
   type MessageSummary,
+  type SearchScope,
   type MessageTriage,
   type FollowUp,
   type FollowUpId,
@@ -24,6 +25,7 @@ import {
   type SenderBundle,
   type SenderDestination,
   normalizeSender,
+  searchWords,
 } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient, type Statement } from "effect/sql";
@@ -97,6 +99,7 @@ interface MessageRow {
   readonly size: number;
   readonly has_attachments: number;
   readonly snippet: string;
+  readonly found: number;
 }
 
 interface BodyRow {
@@ -130,6 +133,7 @@ export interface StoredMessage {
   readonly messageIdHeader: string | null;
   readonly inReplyTo: string | null;
   readonly replyTo: ReadonlyArray<Address>;
+  readonly found: boolean;
 }
 
 export interface SearchPosition {
@@ -137,6 +141,8 @@ export interface SearchPosition {
   readonly uid: number;
   readonly id: MessageId;
 }
+
+export type ListScope = Exclude<MessageListScope, SearchScope>;
 
 export interface MessageSearch {
   readonly query?: string | undefined;
@@ -146,6 +152,11 @@ export interface MessageSearch {
   readonly since?: IsoDateTime | undefined;
   readonly until?: IsoDateTime | undefined;
   readonly after?: SearchPosition | undefined;
+  readonly attachmentsOnly?: boolean | undefined;
+  readonly skipTrashAndJunk?: boolean | undefined;
+  readonly alsoIds?: ReadonlyArray<MessageId> | undefined;
+  readonly onlyIds?: ReadonlyArray<MessageId> | undefined;
+  readonly oncePerMessage?: boolean | undefined;
   readonly limit: number;
 }
 
@@ -217,6 +228,7 @@ const toMessage = (row: MessageRow): StoredMessage => ({
   messageIdHeader: row.message_id,
   inReplyTo: row.in_reply_to,
   replyTo: decodeAddresses(row.reply_to_json),
+  found: row.found === 1,
   summary: {
     id: row.id as MessageId,
     accountId: row.account_id as AccountId,
@@ -249,6 +261,18 @@ const roleOrder: Record<MailboxRole, number> = {
   trash: 7,
   other: 8,
 };
+
+const hasNonAscii = (text: string) => [...text].some((char) => (char.codePointAt(0) ?? 0) > 127);
+
+export const likeVariants = (term: string) => {
+  if (!hasNonAscii(term)) return [term];
+  const lower = term.toLowerCase();
+  return [
+    ...new Set([term, lower, term.toUpperCase(), lower.charAt(0).toUpperCase() + lower.slice(1)]),
+  ];
+};
+
+const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
 export const sortMailboxes = <M extends Pick<Mailbox, "role" | "name">>(
   mailboxes: ReadonlyArray<M>,
@@ -482,7 +506,8 @@ const make = Effect.gen(function* () {
 
   const uidBounds = (mailboxId: MailboxId) =>
     sql<{ readonly min_uid: number | null; readonly max_uid: number | null; readonly n: number }>`
-      SELECT min(uid) AS min_uid, max(uid) AS max_uid, count(*) AS n FROM messages WHERE mailbox_id = ${mailboxId}
+      SELECT min(uid) AS min_uid, max(uid) AS max_uid, count(*) AS n FROM messages
+      WHERE mailbox_id = ${mailboxId} AND found = 0
     `.pipe(
       Effect.map((rows) => ({
         min: rows[0]?.min_uid ?? null,
@@ -525,11 +550,75 @@ const make = Effect.gen(function* () {
             })}
             ON CONFLICT (mailbox_id, uid) DO UPDATE SET
               seen = excluded.seen, flagged = excluded.flagged,
-              answered = excluded.answered, draft = excluded.draft`,
+              answered = excluded.answered, draft = excluded.draft, found = 0`,
           { discard: true },
         ),
       )
       .pipe(orDie);
+
+  const storeFound = (
+    accountId: AccountId,
+    mailboxId: MailboxId,
+    headers: ReadonlyArray<RemoteHeader>,
+  ) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const bounds = yield* uidBounds(mailboxId);
+          const loaded = (uid: number) =>
+            bounds.min !== null && bounds.max !== null && uid >= bounds.min && uid <= bounds.max;
+          for (const header of headers) {
+            yield* sql`INSERT INTO messages ${sql.insert({
+              id: NodeCrypto.randomUUID(),
+              account_id: accountId,
+              mailbox_id: mailboxId,
+              uid: header.uid,
+              sender: normalizeSender(header.from[0]?.address ?? ""),
+              message_id: header.messageId,
+              in_reply_to: header.inReplyTo,
+              subject: header.subject,
+              from_json: JSON.stringify(header.from),
+              to_json: JSON.stringify(header.to),
+              cc_json: JSON.stringify(header.cc),
+              reply_to_json: JSON.stringify(header.replyTo),
+              date: header.date.toISOString(),
+              seen: header.flags.seen ? 1 : 0,
+              flagged: header.flags.flagged ? 1 : 0,
+              answered: header.flags.answered ? 1 : 0,
+              draft: header.flags.draft ? 1 : 0,
+              size: header.size,
+              has_attachments: header.hasAttachments ? 1 : 0,
+              found: loaded(header.uid) ? 0 : 1,
+            })}
+            ON CONFLICT (mailbox_id, uid) DO UPDATE SET
+              seen = excluded.seen, flagged = excluded.flagged,
+              answered = excluded.answered, draft = excluded.draft`;
+          }
+        }),
+      )
+      .pipe(orDie);
+
+  const messagesAt = (mailboxId: MailboxId, uids: ReadonlyArray<number>) =>
+    uids.length === 0
+      ? Effect.succeed([] as ReadonlyArray<StoredMessage>)
+      : sql<MessageRow>`
+          SELECT * FROM messages WHERE mailbox_id = ${mailboxId} AND ${sql.in("uid", uids)}
+        `.pipe(
+          Effect.map((rows) => rows.map(toMessage)),
+          orDie,
+        );
+
+  const foundIn = (mailboxId: MailboxId) =>
+    sql<MessageRow>`SELECT * FROM messages WHERE mailbox_id = ${mailboxId} AND found = 1`.pipe(
+      Effect.map((rows) => rows.map(toMessage)),
+      orDie,
+    );
+
+  const setUidValidity = (id: MailboxId, uidValidity: string) =>
+    sql`UPDATE mailboxes SET uid_validity = ${uidValidity} WHERE id = ${id}`.pipe(
+      Effect.asVoid,
+      orDie,
+    );
 
   const reconcileFlags = (
     mailboxId: MailboxId,
@@ -585,7 +674,7 @@ const make = Effect.gen(function* () {
       yield* sql`UPDATE messages SET ${sql.update(updates)} WHERE id = ${messageId}`;
     }).pipe(orDie);
 
-  const inboxFilter = sql`m.mailbox_id IN (SELECT id FROM mailboxes WHERE role = 'inbox')`;
+  const inboxFilter = sql`m.found = 0 AND m.mailbox_id IN (SELECT id FROM mailboxes WHERE role = 'inbox')`;
 
   const destinationOf = sql`coalesce((SELECT d.destination FROM senders d WHERE d.address = m.sender), 'imbox')`;
 
@@ -602,10 +691,10 @@ const make = Effect.gen(function* () {
     FROM reply_later r
   `;
 
-  const scopeFilter = (scope: MessageListScope) => {
+  const scopeFilter = (scope: ListScope) => {
     switch (scope._tag) {
       case "mailbox":
-        return sql`m.mailbox_id = ${scope.mailboxId}`;
+        return sql`m.mailbox_id = ${scope.mailboxId} AND m.found = 0`;
       case "allInboxes":
         return sql`${inboxFilter} AND ${destinationOf} = 'imbox'`;
       case "destination":
@@ -619,7 +708,7 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const localFilter = (scope: MessageListScope) =>
+  const localFilter = (scope: ListScope) =>
     scope._tag === "mailbox" || scope._tag === "snoozed" || scope._tag === "replyLater"
       ? scopeFilter(scope)
       : inboxFilter;
@@ -627,7 +716,7 @@ const make = Effect.gen(function* () {
   const screenedFilter = sql`(m.sender = '' OR m.mailbox_id NOT IN (SELECT id FROM mailboxes WHERE role = 'inbox')
     OR EXISTS (SELECT 1 FROM senders s WHERE s.address = m.sender AND s.decision = 'allowed'))`;
 
-  const visibleFilter = (scope: MessageListScope, options: ListOptions) => {
+  const visibleFilter = (scope: ListScope, options: ListOptions) => {
     const base =
       scope._tag === "snoozed"
         ? scopeFilter(scope)
@@ -635,7 +724,7 @@ const make = Effect.gen(function* () {
     return options.hideScreened === true ? sql`${base} AND ${screenedFilter}` : base;
   };
 
-  const listMessages = (scope: MessageListScope, limit: number, options: ListOptions = {}) =>
+  const listMessages = (scope: ListScope, limit: number, options: ListOptions = {}) =>
     (scope._tag === "replyLater"
       ? sql<MessageRow>`
           SELECT m.* FROM (${replyLaterTargets}) rl JOIN messages m ON m.id = rl.target
@@ -649,7 +738,7 @@ const make = Effect.gen(function* () {
       orDie,
     );
 
-  const unreadIds = (scope: MessageListScope, options: ListOptions = {}) =>
+  const unreadIds = (scope: ListScope, options: ListOptions = {}) =>
     sql<{ readonly id: string }>`
       SELECT m.id FROM messages m WHERE ${visibleFilter(scope, options)} AND m.seen = 0
     `.pipe(
@@ -711,48 +800,76 @@ const make = Effect.gen(function* () {
       orDie,
     );
 
+  const addressMatches = (column: string, patterns: ReadonlyArray<string>) =>
+    sql`EXISTS (
+      SELECT 1 FROM json_each(${sql.literal(column)}) a
+      WHERE ${sql.or(
+        patterns.flatMap((pattern) => [
+          sql`a.value ->> 'name' LIKE ${pattern} ESCAPE '\\'`,
+          sql`a.value ->> 'address' LIKE ${pattern} ESCAPE '\\'`,
+        ]),
+      )}
+    )`;
+
+  const termMatches = (term: string) => {
+    const patterns = likeVariants(term).map(likePattern);
+    const like = (column: string) =>
+      patterns.map((pattern) => sql`${sql.literal(column)} LIKE ${pattern} ESCAPE '\\'`);
+    return sql.or([
+      ...like("m.subject"),
+      ...like("m.snippet"),
+      ...like("b.text"),
+      addressMatches("m.from_json", patterns),
+      addressMatches("m.to_json", patterns),
+      addressMatches("m.cc_json", patterns),
+    ]);
+  };
+
   const searchMessages = (filter: MessageSearch) => {
     const conditions = [sql`1 = 1`];
     if (filter.accountId !== undefined) conditions.push(sql`m.account_id = ${filter.accountId}`);
     if (filter.mailboxId !== undefined) conditions.push(sql`m.mailbox_id = ${filter.mailboxId}`);
-    if (filter.unreadOnly) conditions.push(sql`m.seen = 0`);
+    if (filter.skipTrashAndJunk === true) conditions.push(sql`f.role NOT IN ('trash', 'junk')`);
+    if (filter.unreadOnly === true) conditions.push(sql`m.seen = 0`);
+    if (filter.attachmentsOnly === true) conditions.push(sql`m.has_attachments = 1`);
+    if (filter.onlyIds !== undefined) conditions.push(sql`${sql.in("m.id", filter.onlyIds)}`);
     if (filter.since !== undefined) conditions.push(sql`m.date >= ${filter.since}`);
     if (filter.until !== undefined) conditions.push(sql`m.date <= ${filter.until}`);
     if (filter.after !== undefined)
       conditions.push(
         sql`(m.date, m.uid, m.id) < (${filter.after.date}, ${filter.after.uid}, ${filter.after.id})`,
       );
-    const terms = (filter.query ?? "")
-      .trim()
-      .split(/\s+/)
-      .filter((term) => term.length > 0);
-    for (const term of terms) {
-      const pattern = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-      conditions.push(
-        sql`(m.subject LIKE ${pattern} ESCAPE '\\' OR m.snippet LIKE ${pattern} ESCAPE '\\'
-          OR b.text LIKE ${pattern} ESCAPE '\\'
-          OR EXISTS (
-            SELECT 1 FROM json_each(m.from_json) a
-            WHERE a.value ->> 'name' LIKE ${pattern} ESCAPE '\\'
-              OR a.value ->> 'address' LIKE ${pattern} ESCAPE '\\'
-          )
-          OR EXISTS (
-            SELECT 1 FROM json_each(m.to_json) a
-            WHERE a.value ->> 'name' LIKE ${pattern} ESCAPE '\\'
-              OR a.value ->> 'address' LIKE ${pattern} ESCAPE '\\'
-          ))`,
-      );
-    }
-    return sql<MessageRow>`
-      SELECT m.* FROM messages m LEFT JOIN message_bodies b ON b.message_id = m.id
-      WHERE ${sql.and(conditions)} ORDER BY m.date DESC, m.uid DESC, m.id DESC LIMIT ${filter.limit}
-    `.pipe(
+    const terms = searchWords(filter.query ?? "").map(termMatches);
+    const text = terms.length === 0 ? sql`1 = 1` : sql`${sql.and(terms)}`;
+    const alsoIds = filter.alsoIds ?? [];
+    conditions.push(alsoIds.length === 0 ? text : sql`(${text} OR ${sql.in("m.id", alsoIds)})`);
+    const matching = sql`
+      FROM messages m JOIN mailboxes f ON f.id = m.mailbox_id
+      LEFT JOIN message_bodies b ON b.message_id = m.id
+      WHERE ${sql.and(conditions)}
+    `;
+    return (
+      filter.oncePerMessage === true
+        ? sql<MessageRow>`
+            SELECT * FROM (
+              SELECT m.*, row_number() OVER (
+                PARTITION BY m.account_id, coalesce(m.message_id, m.id)
+                ORDER BY CASE f.role WHEN 'inbox' THEN 0 WHEN 'all' THEN 2 WHEN 'flagged' THEN 2 ELSE 1 END,
+                  m.date DESC, m.uid DESC, m.id DESC
+              ) AS copy
+              ${matching}
+            ) WHERE copy = 1 ORDER BY date DESC, uid DESC, id DESC LIMIT ${filter.limit}
+          `
+        : sql<MessageRow>`
+            SELECT m.* ${matching} ORDER BY m.date DESC, m.uid DESC, m.id DESC LIMIT ${filter.limit}
+          `
+    ).pipe(
       Effect.map((rows) => rows.map(toMessage)),
       orDie,
     );
   };
 
-  const countMessages = (scope: MessageListScope) =>
+  const countMessages = (scope: ListScope) =>
     sql<{
       readonly n: number;
     }>`SELECT count(*) AS n FROM messages m WHERE ${localFilter(scope)}`.pipe(
@@ -805,7 +922,7 @@ const make = Effect.gen(function* () {
   const messagesWithoutBody = (mailboxId: MailboxId, limit: number) =>
     sql<MessageRow>`
       SELECT m.* FROM messages m LEFT JOIN message_bodies b ON b.message_id = m.id
-      WHERE m.mailbox_id = ${mailboxId} AND b.message_id IS NULL
+      WHERE m.mailbox_id = ${mailboxId} AND m.found = 0 AND b.message_id IS NULL
       ORDER BY m.date DESC LIMIT ${limit}
     `.pipe(
       Effect.map((rows) => rows.map(toMessage)),
@@ -831,7 +948,7 @@ const make = Effect.gen(function* () {
     readonly max_uid: number | null;
   }>`
     SELECT b.id, b.uid_validity, max(m.uid) AS max_uid FROM mailboxes b
-    LEFT JOIN messages m ON m.mailbox_id = b.id
+    LEFT JOIN messages m ON m.mailbox_id = b.id AND m.found = 0
     WHERE b.role = 'inbox' GROUP BY b.id
   `.pipe(
     Effect.map(
@@ -851,7 +968,7 @@ const make = Effect.gen(function* () {
 
   const inboxMessagesAbove = (mailboxId: MailboxId, uid: number) =>
     sql<MessageRow>`
-      SELECT * FROM messages WHERE mailbox_id = ${mailboxId} AND uid > ${uid} ORDER BY uid
+      SELECT * FROM messages WHERE mailbox_id = ${mailboxId} AND found = 0 AND uid > ${uid} ORDER BY uid
     `.pipe(
       Effect.map((rows) => rows.map(toMessage)),
       orDie,
@@ -1088,7 +1205,7 @@ const make = Effect.gen(function* () {
           const rows = yield* sql<{ readonly id: string }>`
             SELECT f.id FROM follow_ups f WHERE f.status = 'waiting' AND EXISTS (
               ${repliesTo(sql.literal("f.account_id"), sql.literal("f.message_id_header"))}
-                AND (f.added_at IS NULL OR m.date > f.added_at)
+                AND m.found = 0 AND (f.added_at IS NULL OR m.date > f.added_at)
             )
           `;
           const ids = rows.map((row) => row.id);
@@ -1231,7 +1348,7 @@ const make = Effect.gen(function* () {
     JOIN mailboxes b ON b.id = m.mailbox_id AND b.role = 'inbox'
     JOIN muted_conversations c ON c.account_id = m.account_id
     LEFT JOIN message_bodies mb ON mb.message_id = m.id
-    WHERE EXISTS (
+    WHERE m.found = 0 AND EXISTS (
       SELECT 1 FROM muted_message_ids x
       WHERE x.conversation_id = c.id AND (
         x.message_id_header = m.message_id
@@ -1464,6 +1581,10 @@ const make = Effect.gen(function* () {
     senderHasMailIn,
     sendersIn,
     upsertHeaders,
+    storeFound,
+    messagesAt,
+    foundIn,
+    setUidValidity,
     reconcileFlags,
     setLocalFlags,
     listMessages,

@@ -27,7 +27,19 @@ work unchanged. A separate RPC and result list would need its own copy of all of
 
 All search scopes share one reactivity key, `messages:search`, invalidated with the other message
 lists. `messageListAtom` splits its key on `|`, which a search text can contain; it has to split on
-the last one.
+the last one. A `SearchChanged` mail event invalidates only that key when a server search starts,
+adds mail or ends.
+
+`messages.loadOlder` on a search tries the failed accounts again when there are any, otherwise
+fetches the next step when folders hold more, otherwise starts the search anew. Enter, "Search the
+mail server", "Find more" and "Try again" all call it, so the view shows "Find more" only when no
+account failed. `messages.markAllRead` does nothing on a search.
+
+The client keeps the typed text in the field and puts it in the scope 250 ms after the last key.
+Opening search remembers the scope, view and message the user came from; closing it returns there,
+or to all inboxes when that folder is gone. The search filters, `/` and Escape live in
+`SearchBar.tsx`, `useSearch` and `useMailShortcuts`; `/` and Escape are handled before the Screener
+keys and ignored while typing.
 
 ### Keep `LIKE`
 
@@ -49,16 +61,31 @@ row that is already loaded. Rows with `found = 1` are left out of:
 | `messagesWithoutBody` | fetching inbox texts ahead |
 | `mutedInboxMessages` | a search must not archive mail |
 | `undecidedInboxMessages`, `grandfather` in `SenderStore` | a search must not decide on senders |
+| `listSenders`, `knownSenders`, `mailStats` in `SenderStore` | the Screener's samples and the sender list |
+
+The same rule applies, without a test of its own, to what the user wrote and answered
+(`sentRecipients`, `sentMessageIds`, `markNewInboxes`, `markRepliedFollowUps`,
+`removeRepliedInSent`), the Screener's counts and hidden mail (`summary`, `hiddenUnreadByInbox`,
+`deniedInboxMessages`, `screenedOutMessagesOf`) and sender suggestions (`unsuggested`,
+`suggestionInputs`, `destinationCandidates`).
+
+Found rows stay in Snoozed, in Reply Later (`targets`, `members`, `extendHeaders`), in the muted and
+watched conversation lists, and in the assistant's `search_messages`, which keeps listing every copy
+and Trash and Junk as before. A search that finds a UID inside the loaded range stores it with
+`found = 0`, as sync would.
 
 Alternative: load the folder back to the oldest match. That could mean tens of thousands of headers
 for one result.
 
 A folder that was never synced has no stored UIDVALIDITY, so the search stores it, and discards the
-folder's messages when it differs, as a sync does.
+folder's messages when it differs, as a sync does. Until the next search, reading or changing a
+found message of such a folder fails with the existing "folder changed" error, because every IMAP
+command checks the stored UIDVALIDITY.
 
 ### What the server search does
 
-`MailConnection.search(path, words, unread)` returns matching UIDs. imapflow compiles
+`MailConnection.search(path, words, unread)` returns matching UIDs, and
+`MailConnection.fetchHeaders(path, uids, uidValidity)` fetches the headers of given UIDs. imapflow compiles
 `{ text: ["a", "b"] }` to `TEXT a b`, which is not valid IMAP, so the adapter searches per word and
 keeps the UIDs found for all. A refused search returns `false`, which becomes an error instead of "no
 results".
@@ -71,7 +98,11 @@ results".
 - "Attachments" has no IMAP equivalent and is applied to the stored rows. Fewer than 100 results can
   so be added per step.
 - `MailSearch` remembers the found ids of the last 20 searches in memory, because the server can match
-  text that Kinglet has not stored. After a restart the user presses Enter again.
+  text that Kinglet has not stored. After a restart the user presses Enter again. A search is
+  remembered by its words, place and "Unread"; "Attachments" only filters stored rows, so it is not
+  part of the key. A new search for the same key starts with no found ids.
+- One row per message is chosen per stored copy, so a copy whose text was never fetched only
+  matches on its headers.
 
 ### A connection of its own
 

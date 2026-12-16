@@ -97,6 +97,17 @@ Kinglet has a built-in Microsoft client id (`MICROSOFT_CLIENT_ID` in
 Work or school accounts may need an administrator to consent to these permissions and to allow IMAP
 and SMTP AUTH for the mailbox.
 
+## Search
+
+Press `/` or click **Search mail** in the sidebar, and type. Kinglet lists the mail it has stored
+whose subject, sender, recipients or text contain every word, newest first. Choose where to search
+(**All mail**, an account, or the folder you came from) and narrow it with **Unread** and
+**Attachments**. All mail and an account leave out Trash and Junk.
+
+Press Enter, or **Search the mail server**, to also search older mail on the server; **Find more**
+fetches the next 100 matches per folder. Press the down arrow to open the first result, and Escape
+to return to where you were.
+
 ## Mail for your own agents
 
 Claude Code and Codex on the same computer can use your mail through Kinglet's MCP endpoint.

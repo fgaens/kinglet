@@ -17,6 +17,7 @@ import { useDesktopNotifications } from "./hooks/useDesktopNotifications.ts";
 import { useMailShortcuts } from "./hooks/useMailShortcuts.ts";
 import { useMessageActions } from "./hooks/useMessageActions.ts";
 import { useScreenerActions } from "./hooks/useScreenerActions.ts";
+import { useSearch } from "./hooks/useSearch.ts";
 import { agentEventsAtom, assistantOpenAtom } from "./state/agents.ts";
 import { listViewAtom, mailEventsAtom, selectedScopeAtom } from "./state/mail.ts";
 import { settingsEventsAtom } from "./state/settings.ts";
@@ -33,7 +34,8 @@ export function App() {
   const scope = useAtomValue(selectedScopeAtom);
   const destination =
     listView === "messages" && scope._tag === "destination" ? scope.destination : null;
-  useMailShortcuts(actions, screener);
+  const search = useSearch();
+  useMailShortcuts(actions, screener, search);
   return (
     <>
       <AppShell

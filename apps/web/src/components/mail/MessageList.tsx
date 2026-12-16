@@ -1,9 +1,11 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   DESTINATION_LABELS,
+  searchWords,
   type Account,
   type AccountColor,
   type MessageListScope,
+  type SearchScope,
   type MessageSummary,
   type MessageTriage,
   type ReplyLaterDraft,
@@ -21,6 +23,7 @@ import {
 import { useState } from "react";
 import { accountColorClass, visibleAccountColors } from "../../lib/accountColors.ts";
 import { displayName, formatListDate } from "../../lib/format.ts";
+import { folderLabel, searchPlaces } from "../../lib/search.ts";
 import { visibleMessages } from "../../lib/visibleMessages.ts";
 import {
   accountsAtom,
@@ -31,6 +34,9 @@ import {
   messageListKey,
   scopeKey,
   scopeKeys,
+  searchFocusAtom,
+  searchKey,
+  searchOriginAtom,
   selectedMessageIdAtom,
   selectedScopeAtom,
   snoozesAtom,
@@ -38,9 +44,11 @@ import {
   triageFilterAtom,
 } from "../../state/mail.ts";
 import { useReplyLater } from "../../hooks/useReplyLater.ts";
+import { useSearch } from "../../hooks/useSearch.ts";
 import { rowReplyLater, waitingEntries, type RowReplyLater } from "../../state/replyLater.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { ReplyLaterBar } from "./ReplyLaterBar.tsx";
+import { SearchBar, SearchHint, ServerSearchStatus } from "./SearchBar.tsx";
 import { TriageBadge, TriageBar } from "./TriageBar.tsx";
 
 export function ReplyLaterToggle(props: {
@@ -111,6 +119,7 @@ export function MessageRow(props: {
   readonly replyLater?: RowReplyLater | undefined;
   readonly draft?: ReplyLaterDraft | null | undefined;
   readonly onToggleReplyLater?: (() => void) | undefined;
+  readonly folder?: string | undefined;
   readonly onOpen: () => void;
 }) {
   const { message } = props;
@@ -160,6 +169,11 @@ export function MessageRow(props: {
           >
             {message.subject || "(no subject)"}
           </span>
+          {props.folder === undefined ? null : (
+            <span className="max-w-32 shrink-0 truncate rounded bg-surface px-1.5 py-px text-[11px] text-muted">
+              {props.folder}
+            </span>
+          )}
           {props.draft === undefined ? null : <DraftBadge draft={props.draft} />}
           {props.triage === undefined ? null : <TriageBadge triage={props.triage} />}
         </div>
@@ -196,7 +210,9 @@ export function ReplyLaterStrip(props: { readonly count: number; readonly onFocu
   );
 }
 
-export const scopeTitle = (scope: Exclude<MessageListScope, { readonly _tag: "mailbox" }>) => {
+export const scopeTitle = (
+  scope: Exclude<MessageListScope, { readonly _tag: "mailbox" } | SearchScope>,
+) => {
   switch (scope._tag) {
     case "allInboxes":
       return DESTINATION_LABELS.imbox;
@@ -216,7 +232,7 @@ export function MessageList(props: {
   readonly onOpenMessage: () => void;
   readonly onCompose: () => void;
 }) {
-  const scope = useAtomValue(selectedScopeAtom);
+  const [scope, setScope] = useAtom(selectedScopeAtom);
   const [limit, setLimit] = useAtom(listLimitAtom(scopeKey(scope)));
   const result = useAtomValue(messageListAtom(messageListKey(scope, limit)));
   const [selectedId, setSelectedId] = useAtom(selectedMessageIdAtom);
@@ -228,6 +244,11 @@ export function MessageList(props: {
   const snoozes = AsyncResult.getOrElse(useAtomValue(snoozesAtom), () => []);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const replyLater = useReplyLater();
+  const search = useSearch();
+  const origin = useAtomValue(searchOriginAtom);
+  const focusRequest = useAtomValue(searchFocusAtom);
+  const searching = scope._tag === "search" ? scope : null;
+  const noSearchText = searching !== null && searchWords(searching.query).length === 0;
   const pileView = scope._tag === "replyLater";
   const drafts = new Map(
     replyLater.entries.map((entry) => [entry.messageId as string, entry.draft]),
@@ -236,7 +257,10 @@ export function MessageList(props: {
   const title =
     scope._tag === "mailbox"
       ? (mailboxes.find((m) => m.id === scope.mailboxId)?.name ?? "Folder")
-      : scopeTitle(scope);
+      : scope._tag === "search"
+        ? "Search"
+        : scopeTitle(scope);
+  const folders = new Map(mailboxes.map((mailbox) => [mailbox.id as string, folderLabel(mailbox)]));
   const colors = visibleAccountColors(accounts);
   const colorFor = (accountId: Account["id"]) =>
     scope._tag === "mailbox" ? null : (colors.get(accountId) ?? null);
@@ -252,9 +276,25 @@ export function MessageList(props: {
   const activeFilter = inboxView ? filter : null;
   const visible = list === null ? [] : visibleMessages(list.messages, scope, filter, triageList);
 
+  const changeSearch = (next: SearchScope) => {
+    if (searching !== null && next.query !== searching.query) setLimit(100);
+    setScope(next);
+  };
+
+  const searchServer = (target: SearchScope) =>
+    void loadOlder({ payload: { scope: target }, reactivityKeys: [searchKey] });
+
+  const openFirst = () => {
+    const first = visible[0];
+    if (first === undefined) return false;
+    setSelectedId(first.id);
+    props.onOpenMessage();
+    return true;
+  };
+
   const more = async () => {
     if (list === null) return;
-    if (list.hasMoreLocal) {
+    if (list.hasMoreLocal || searching !== null) {
       setLimit(limit + 100);
       return;
     }
@@ -266,27 +306,41 @@ export function MessageList(props: {
 
   return (
     <>
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
-        <IconButton
-          aria-label="Show folders"
-          className="-ml-2 md:hidden"
-          onClick={props.onShowFolders}
-        >
-          <Menu className="size-5" />
-        </IconButton>
-        <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">
-          {title === "INBOX" ? "Inbox" : title}
-        </h1>
-        {result.waiting ? <span className="text-xs text-muted">Updating…</span> : null}
-        <IconButton
-          aria-label="New message (c)"
-          title="New message (c)"
-          className="-mr-2"
-          onClick={props.onCompose}
-        >
-          <SquarePen className="size-4" />
-        </IconButton>
-      </header>
+      {searching !== null ? (
+        <SearchBar
+          scope={searching}
+          places={searchPlaces(accounts, mailboxes, origin)}
+          focusRequest={focusRequest}
+          updating={result.waiting}
+          onChange={changeSearch}
+          onSearchServer={searchServer}
+          onFirstResult={openFirst}
+          onClose={search.close}
+          onShowFolders={props.onShowFolders}
+        />
+      ) : (
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+          <IconButton
+            aria-label="Show folders"
+            className="-ml-2 md:hidden"
+            onClick={props.onShowFolders}
+          >
+            <Menu className="size-5" />
+          </IconButton>
+          <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">
+            {title === "INBOX" ? "Inbox" : title}
+          </h1>
+          {result.waiting ? <span className="text-xs text-muted">Updating…</span> : null}
+          <IconButton
+            aria-label="New message (c)"
+            title="New message (c)"
+            className="-mr-2"
+            onClick={props.onCompose}
+          >
+            <SquarePen className="size-4" />
+          </IconButton>
+        </header>
+      )}
       {inboxView ? (
         <ReplyLaterStrip
           count={waitingEntries(replyLater.entries).length}
@@ -298,11 +352,13 @@ export function MessageList(props: {
         <TriageBar messages={list.messages} triage={triage} replyLater={replyLater} />
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {list === null ? (
+        {noSearchText ? (
+          <SearchHint />
+        ) : list === null ? (
           <p className="p-6 text-center text-sm text-muted">
             {AsyncResult.isFailure(result) ? "Could not load messages." : "Loading…"}
           </p>
-        ) : visible.length === 0 ? (
+        ) : visible.length === 0 && searching !== null ? null : visible.length === 0 ? (
           <p className="p-6 text-center text-sm text-muted">
             {accounts.length === 0
               ? "Add an account to see your mail."
@@ -324,6 +380,7 @@ export function MessageList(props: {
                 snoozedUntil={snoozeTimes.get(message.id)}
                 replyLater={rowReplyLater(message.id, replyLater.inPile, triage.get(message.id))}
                 draft={pileView ? (drafts.get(message.id) ?? null) : undefined}
+                folder={searching === null ? undefined : folders.get(message.mailboxId)}
                 onToggleReplyLater={() => void replyLater.toggle(message.id)}
                 onOpen={() => {
                   setSelectedId(message.id);
@@ -333,12 +390,20 @@ export function MessageList(props: {
             ))}
           </ul>
         )}
-        {list !== null && (list.hasMoreLocal || list.hasMoreRemote) ? (
+        {list !== null && !noSearchText && (list.hasMoreLocal || list.hasMoreRemote) ? (
           <div className="flex justify-center p-3">
             <Button variant="ghost" onClick={more} disabled={loadingOlder}>
-              {loadingOlder ? "Loading…" : "Load older messages"}
+              {searching !== null ? "Show more" : loadingOlder ? "Loading…" : "Load older messages"}
             </Button>
           </div>
+        ) : null}
+        {searching !== null && list !== null && !noSearchText ? (
+          <ServerSearchStatus
+            query={searching.query}
+            state={list.search}
+            empty={visible.length === 0}
+            onSearch={() => searchServer(searching)}
+          />
         ) : null}
       </div>
     </>

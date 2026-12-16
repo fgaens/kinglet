@@ -64,6 +64,13 @@ export class FakeMailServer {
   unreachable = false;
   failSource = false;
   connects = 0;
+  readonly unreachableUsers = new Set<string>();
+  readonly searches: Array<{
+    readonly path: string;
+    readonly words: ReadonlyArray<string>;
+    readonly unread: boolean;
+  }> = [];
+  beforeSearch: (path: string) => Effect.Effect<void> = () => Effect.void;
   readonly seenFlagsSet: Array<number> = [];
   readonly olderRequests: Array<string> = [];
   readonly sent: Array<SentMessage> = [];
@@ -93,6 +100,8 @@ export class FakeMailServer {
       readonly inReplyTo?: string;
       readonly from?: { readonly name: string; readonly address: string };
       readonly to?: ReadonlyArray<{ readonly name: string; readonly address: string }>;
+      readonly cc?: ReadonlyArray<{ readonly name: string; readonly address: string }>;
+      readonly hasAttachments?: boolean;
       readonly messageId?: string | null;
       readonly references?: ReadonlyArray<string>;
       readonly body?: string;
@@ -119,12 +128,12 @@ export class FakeMailServer {
         subject,
         from: [from],
         to: options.to ?? [{ name: "", address: "jane@example.com" }],
-        cc: [],
+        cc: options.cc ?? [],
         replyTo: [],
         date: options.date ?? new Date(Date.UTC(2026, 0, 1, 0, uid)),
         flags: { ...noFlags, ...options.flags },
         size: 100,
-        hasAttachments: false,
+        hasAttachments: options.hasAttachments ?? false,
       },
     });
     return uid;
@@ -171,6 +180,21 @@ export class FakeMailServer {
       delimiter: "/",
       role: folder.role,
     }));
+  }
+
+  private matches(message: FakeMessage, word: string) {
+    const { header } = message;
+    const text = [
+      header.subject,
+      ...[...header.from, ...header.to, ...header.cc].flatMap((entry) => [
+        entry.name,
+        entry.address,
+      ]),
+      message.source,
+    ]
+      .join("\n")
+      .toLowerCase();
+    return text.includes(word.toLowerCase());
   }
 
   private connection(): MailConnection {
@@ -222,6 +246,17 @@ export class FakeMailServer {
           Effect.map((folder) => {
             this.olderRequests.push(`headers ${uids.length}`);
             return headers(folder.messages.filter((m) => uids.includes(m.uid)));
+          }),
+        ),
+      search: (path, words, unread) =>
+        this.beforeSearch(path).pipe(
+          Effect.andThen(this.folder(path)),
+          Effect.map((folder) => {
+            this.searches.push({ path, words, unread });
+            return folder.messages
+              .filter((m) => !unread || !m.header.flags.seen)
+              .filter((m) => words.every((word) => this.matches(m, word)))
+              .map((m) => m.uid);
           }),
         ),
       fetchFlags: (path, fromUid) =>
@@ -331,7 +366,7 @@ export class FakeMailServer {
     kind: "imap",
     connect: (target) =>
       Effect.suspend(() => {
-        if (this.unreachable) {
+        if (this.unreachable || this.unreachableUsers.has(target.config.username)) {
           return Effect.fail(
             new MailProviderError({
               reason: "unreachable",

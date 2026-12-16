@@ -1,4 +1,4 @@
-import { KingletRpcs, type MessageListScope } from "@kinglet/contracts";
+import { KingletRpcs, type MessageListScope, type SearchScope } from "@kinglet/contracts";
 import { Effect, Layer, ManagedRuntime, Schedule } from "effect";
 import { RpcTest } from "effect/rpc";
 import { ImapFlow } from "imapflow";
@@ -12,7 +12,7 @@ describe.skipIf(!integrationEnabled)("mail flow against GreenMail", () => {
   let runtime: ManagedRuntime.ManagedRuntime<never, never>;
 
   beforeAll(async () => {
-    server = await startGreenMail(["bob:secret@example.com"]);
+    server = await startGreenMail(["bob:secret@example.com", "carol:secret@example.com"]);
     runtime = ManagedRuntime.make(Layer.empty);
   }, 60_000);
 
@@ -84,5 +84,65 @@ describe.skipIf(!integrationEnabled)("mail flow against GreenMail", () => {
     expect(detail.text?.trim()).toBe("Body of Welcome");
     expect(detail.summary.flags.seen).toBe(true);
     expect(fresh.flags.seen).toBe(false);
+  }, 60_000);
+
+  it("finds mail of a folder that was never opened on the mail server", async () => {
+    const client = new ImapFlow({
+      host: "127.0.0.1",
+      port: server.imapPort,
+      secure: false,
+      doSTARTTLS: false,
+      auth: { user: "carol", pass: "secret" },
+      logger: false,
+    });
+    await client.connect();
+    await client.append("INBOX", rawMessage("Hello", "Body of Hello"));
+    await client.mailboxCreate("Archive");
+    await client.append("Archive", rawMessage("Rental agreement", "Signed by both parties"));
+    await client.append("Archive", rawMessage("Holiday photos", "From the trip"));
+    await client.logout();
+    const program = Effect.gen(function* () {
+      const rpc = yield* RpcTest.makeClient(KingletRpcs);
+      yield* rpc["accounts.addImap"]({
+        preset: "custom",
+        email: "carol@example.com",
+        displayName: "Carol",
+        username: "carol",
+        password: "secret",
+        imap: { host: "127.0.0.1", port: server.imapPort, security: "none" },
+        smtp: { host: "127.0.0.1", port: server.smtpPort, security: "none" },
+      });
+      const scope: SearchScope = {
+        _tag: "search",
+        query: "signed parties",
+        accountId: null,
+        mailboxId: null,
+        unread: false,
+        attachments: false,
+      };
+      yield* eventually(
+        rpc["mailboxes.list"]().pipe(
+          Effect.map((list) =>
+            list.some((mailbox) => mailbox.path === "Archive") ? true : undefined,
+          ),
+        ),
+      );
+      const local = yield* rpc["messages.list"]({ scope, limit: 20 });
+      yield* rpc["messages.loadOlder"]({ scope });
+      const found = yield* eventually(
+        rpc["messages.list"]({ scope, limit: 20 }).pipe(
+          Effect.map((result) => (result.search?.status === "done" ? result : undefined)),
+        ),
+      );
+      const message = found.messages[0];
+      const detail =
+        message === undefined ? null : yield* rpc["messages.get"]({ messageId: message.id });
+      return { local, found, detail };
+    }).pipe(Effect.scoped, Effect.provide(makeTestApp({ realProviders: true })));
+    const { local, found, detail } = await runtime.runPromise(program);
+    expect(local.messages).toEqual([]);
+    expect(found.messages.map((message) => message.subject)).toEqual(["Rental agreement"]);
+    expect(found.search?.failed).toEqual([]);
+    expect(detail?.text?.trim()).toBe("Signed by both parties");
   }, 60_000);
 });

@@ -132,6 +132,30 @@ describe("mail MCP tools", () => {
     ),
   );
 
+  it.live("finds copied recipients and accented capitals with search_messages", () =>
+    withMcp(({ client, fake, start }) =>
+      Effect.gen(function* () {
+        fake.deliver("INBOX", "CAFÉ MENU", {
+          cc: [{ name: "Sam Roe", address: "sam@example.net" }],
+        });
+        fake.signal();
+        const scope = yield* inboxScope(client);
+        yield* eventually(
+          client["messages.list"]({ scope, limit: 10 }).pipe(
+            Effect.map((result) => (result.messages.length === 3 ? true : undefined)),
+          ),
+        );
+        const { endpoint } = yield* start("approval-required");
+        const mcp = yield* connect(endpoint);
+        for (const query of ["sam@example.net", "café"]) {
+          const search = yield* call(mcp, "search_messages", { query });
+          const found = search.data["messages"] as ReadonlyArray<{ subject: string }>;
+          expect(found.map((message) => message.subject)).toEqual(["CAFÉ MENU"]);
+        }
+      }),
+    ),
+  );
+
   it.live("rejects calls without a valid token and after the turn ends", () =>
     withMcp(({ client, start }) =>
       Effect.gen(function* () {

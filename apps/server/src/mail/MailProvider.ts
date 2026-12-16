@@ -100,6 +100,11 @@ export interface MailConnection {
     uids: ReadonlyArray<number>,
     uidValidity?: ExpectedUidValidity,
   ) => Effect.Effect<ReadonlyArray<RemoteHeader>, MailProviderError>;
+  readonly search: (
+    path: string,
+    words: ReadonlyArray<string>,
+    unread: boolean,
+  ) => Effect.Effect<ReadonlyArray<number>, MailProviderError>;
   readonly fetchFlags: (
     path: string,
     fromUid: number,

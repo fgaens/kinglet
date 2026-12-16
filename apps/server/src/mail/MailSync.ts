@@ -7,7 +7,6 @@ import {
   type MailboxId,
   type MessageDetail,
   type MessageId,
-  type MessageListScope,
 } from "@kinglet/contracts";
 import {
   Context,
@@ -32,7 +31,7 @@ import {
   type MailProviderAdapter,
 } from "./MailProvider.ts";
 import { MailProviders } from "./MailProviders.ts";
-import { MailStore, type StoredMailbox } from "./MailStore.ts";
+import { MailStore, type ListScope, type StoredMailbox } from "./MailStore.ts";
 import { parseMessage } from "./parseMessage.ts";
 
 export const INITIAL_WINDOW = 500;
@@ -502,7 +501,7 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const loadOlder = Effect.fn("MailSync.loadOlder")(function* (scope: MessageListScope) {
+  const loadOlder = Effect.fn("MailSync.loadOlder")(function* (scope: ListScope) {
     if (scope._tag === "snoozed" || scope._tag === "replyLater") return;
     if (scope._tag === "mailbox") {
       yield* loadOlderIn(yield* requireMailbox(scope.mailboxId));

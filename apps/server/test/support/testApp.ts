@@ -12,6 +12,7 @@ import { DiscoveryTransport } from "../../src/mail/DiscoveryTransport.ts";
 import { MailAccounts } from "../../src/mail/MailAccounts.ts";
 import { MailCore, MailFeatures } from "../../src/mail/MailLayer.ts";
 import { MailProviders } from "../../src/mail/MailProviders.ts";
+import { MailSearch, SEARCH_TIMEOUT } from "../../src/mail/MailSearch.ts";
 import { UnsubscribeTransport } from "../../src/mail/UnsubscribeTransport.ts";
 import { Notifier } from "../../src/notifications/Notifier.ts";
 import { OAuthClients } from "../../src/oauth/OAuthClients.ts";
@@ -51,6 +52,7 @@ export interface TestAppOptions {
   readonly smartTimeout?: Duration.Input;
   readonly automationRecheck?: Duration.Input;
   readonly shutdownSignal?: Layer.Layer<never>;
+  readonly searchTimeout?: Duration.Input;
   readonly oauthEnv?: OAuthEnv;
   readonly unsubscribe?: Layer.Layer<UnsubscribeTransport>;
   readonly discovery?: Layer.Layer<DiscoveryTransport>;
@@ -91,6 +93,7 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
     ),
     Layer.provideMerge(options.shutdownSignal ?? Layer.empty),
     Layer.provideMerge(options.oauthLogins ?? OAuthLogins.layer),
+    Layer.provideMerge(MailSearch.layerWith({ timeout: options.searchTimeout ?? SEARCH_TIMEOUT })),
     Layer.provideMerge(MailFeatures),
     Layer.provideMerge(MailCore),
     Layer.provideMerge(options.oauthClients ?? OAuthClients.layer),

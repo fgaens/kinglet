@@ -3,6 +3,7 @@ import type {
   MailEvent,
   MessageId,
   MessageListScope,
+  SearchScope,
   TriageCategory,
 } from "@kinglet/contracts";
 import { Effect } from "effect";
@@ -11,6 +12,7 @@ import { KingletClient } from "../rpc/client.ts";
 import { subscribe } from "../rpc/subscribe.ts";
 
 export const senderViewsKey = "messages:senderViews";
+export const searchKey = "messages:search";
 
 export const scopeKey = (scope: MessageListScope) => {
   switch (scope._tag) {
@@ -24,11 +26,16 @@ export const scopeKey = (scope: MessageListScope) => {
     case "snoozed":
     case "replyLater":
       return `messages:${scope._tag}`;
+    case "search":
+      return searchKey;
   }
 };
 
 export const scopeKeys = (scope: MessageListScope) =>
-  scope._tag === "mailbox" || scope._tag === "snoozed" || scope._tag === "replyLater"
+  scope._tag === "mailbox" ||
+  scope._tag === "snoozed" ||
+  scope._tag === "replyLater" ||
+  scope._tag === "search"
     ? [scopeKey(scope)]
     : [scopeKey(scope), senderViewsKey];
 
@@ -49,17 +56,45 @@ export const selectedScopeAtom = Atom.make<MessageListScope>({ _tag: "allInboxes
 
 export const selectedMessageIdAtom = Atom.make<MessageId | null>(null).pipe(Atom.keepAlive);
 
+export type ListView = "messages" | "followUps" | "screener" | "screenedOut";
+
+export interface SearchOrigin {
+  readonly scope: MessageListScope;
+  readonly listView: ListView;
+  readonly messageId: MessageId | null;
+}
+
+export const searchOriginAtom = Atom.make<SearchOrigin | null>(null).pipe(Atom.keepAlive);
+
+export const searchFocusAtom = Atom.make(0).pipe(Atom.keepAlive);
+
+export const emptySearch = (): SearchScope => ({
+  _tag: "search",
+  query: "",
+  accountId: null,
+  mailboxId: null,
+  unread: false,
+  attachments: false,
+});
+
 export const listLimitAtom = Atom.family((_key: string) => Atom.make(100));
 
 const openedKeys = new Set<string>();
 
+export const parseMessageListKey = (key: string) => {
+  const at = key.lastIndexOf("|");
+  return {
+    scope: JSON.parse(key.slice(0, at)) as MessageListScope,
+    limit: Number(key.slice(at + 1)),
+  };
+};
+
 export const messageListAtom = Atom.family((key: string) => {
-  const [scopeJson, limit] = key.split("|");
-  const scope = JSON.parse(scopeJson ?? "{}") as MessageListScope;
+  const { scope, limit } = parseMessageListKey(key);
   for (const opened of scopeKeys(scope)) openedKeys.add(opened);
   return KingletClient.query(
     "messages.list",
-    { scope, limit: Number(limit) },
+    { scope, limit },
     { reactivityKeys: scopeKeys(scope) },
   );
 });
@@ -95,6 +130,7 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
         "messages:allInboxes",
         "messages:snoozed",
         "messages:replyLater",
+        searchKey,
         "replyLater",
         senderViewsKey,
         "snoozes",
@@ -104,6 +140,8 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
         "screener",
         "senders",
       ];
+    case "SearchChanged":
+      return [searchKey];
     case "TriageChanged":
       return ["triage"];
     case "FollowUpsChanged":
@@ -133,6 +171,7 @@ const sharedKeys = [
   "messages:allInboxes",
   "messages:snoozed",
   "messages:replyLater",
+  searchKey,
   "replyLater",
   senderViewsKey,
   "snoozes",
@@ -216,8 +255,6 @@ export const followUpsAtom = KingletClient.query("followUps.list", undefined, {
 });
 
 export const dismissFollowUpAtom = KingletClient.mutation("followUps.dismiss");
-
-export type ListView = "messages" | "followUps" | "screener" | "screenedOut";
 
 export const listViewAtom = Atom.make<ListView>("messages").pipe(Atom.keepAlive);
 
