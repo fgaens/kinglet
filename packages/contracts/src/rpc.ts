@@ -80,6 +80,7 @@ import {
   AgentAccess,
   AgentAccessError,
 } from "./agentAccess.ts";
+import { RuleError, RuleRunResult, RuleScope, MailRuleId } from "./rules.ts";
 import { UnsubscribeError, UnsubscribeResult } from "./unsubscribe.ts";
 import { WritingStyleError, WritingStyleInput, WritingStyleResult } from "./writingStyle.ts";
 
@@ -263,6 +264,11 @@ export class KingletRpcs extends RpcGroup.make(
   }),
   Rpc.make("threads.delete", { payload: { threadId: ThreadId }, error: AgentError }),
   Rpc.make("agent.events", { success: AgentEvent, stream: true }),
+  Rpc.make("rules.run", {
+    payload: { ruleId: MailRuleId, scope: RuleScope },
+    success: RuleRunResult,
+    error: RuleError,
+  }),
   Rpc.make("writingStyle.learn", {
     payload: WritingStyleInput,
     success: WritingStyleResult,

@@ -129,6 +129,8 @@ export interface MessageSearch {
   readonly accountId?: AccountId | undefined;
   readonly mailboxId?: MailboxId | undefined;
   readonly unreadOnly?: boolean | undefined;
+  readonly since?: IsoDateTime | undefined;
+  readonly until?: IsoDateTime | undefined;
   readonly limit: number;
 }
 
@@ -376,6 +378,27 @@ const make = Effect.gen(function* () {
   const markSynced = (id: MailboxId) =>
     sql`UPDATE mailboxes SET synced = 1 WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
 
+  const senderHasMailIn = (address: string, mailboxIds: ReadonlyArray<MailboxId>, since: string) =>
+    mailboxIds.length === 0
+      ? Effect.succeed(false)
+      : sql<{ readonly n: number }>`
+          SELECT count(*) AS n FROM messages
+          WHERE sender = ${address} AND date >= ${since} AND ${sql.in("mailbox_id", mailboxIds)}
+        `.pipe(
+          Effect.map((rows) => (rows[0]?.n ?? 0) > 0),
+          orDie,
+        );
+
+  const oldestPageReaches = (mailboxId: MailboxId, since: IsoDateTime, size: number) =>
+    sql<{ readonly n: number }>`
+      SELECT count(*) AS n FROM (
+        SELECT date FROM messages WHERE mailbox_id = ${mailboxId} ORDER BY uid ASC LIMIT ${size}
+      ) WHERE date >= ${since}
+    `.pipe(
+      Effect.map((rows) => (rows[0]?.n ?? 0) > 0),
+      orDie,
+    );
+
   const clearMessages = (mailboxId: MailboxId) =>
     sql
       .withTransaction(
@@ -622,6 +645,8 @@ const make = Effect.gen(function* () {
     if (filter.accountId !== undefined) conditions.push(sql`m.account_id = ${filter.accountId}`);
     if (filter.mailboxId !== undefined) conditions.push(sql`m.mailbox_id = ${filter.mailboxId}`);
     if (filter.unreadOnly) conditions.push(sql`m.seen = 0`);
+    if (filter.since !== undefined) conditions.push(sql`m.date >= ${filter.since}`);
+    if (filter.until !== undefined) conditions.push(sql`m.date <= ${filter.until}`);
     const terms = (filter.query ?? "")
       .trim()
       .split(/\s+/)
@@ -1342,6 +1367,8 @@ const make = Effect.gen(function* () {
     markSynced,
     clearMessages,
     uidBounds,
+    oldestPageReaches,
+    senderHasMailIn,
     upsertHeaders,
     reconcileFlags,
     setLocalFlags,

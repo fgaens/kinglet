@@ -70,6 +70,7 @@ const detail: ThreadDetail = {
     mode: "approval-required",
     title: "Reply to Linus about lunch",
     contextMessageId: null,
+    ruleId: null,
     status: { _tag: "idle" },
     usage: { inputTokens: 18_000, outputTokens: 400, costUsd: 0.0612, turns: 1 },
     queued: [],

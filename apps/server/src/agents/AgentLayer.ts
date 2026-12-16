@@ -7,6 +7,7 @@ import { AgentMcp } from "./AgentMcp.ts";
 import { AgentThreads } from "./AgentThreads.ts";
 import { AgentUsage } from "./AgentUsage.ts";
 import { MailAutomation } from "./MailAutomation.ts";
+import { MailRules } from "./MailRules.ts";
 import { MailTriage } from "./MailTriage.ts";
 import { OneShotTurns } from "./OneShotTurns.ts";
 import { ReplyDrafts } from "./ReplyDrafts.ts";
@@ -17,7 +18,7 @@ export const agentLayer = <R>(
   providers: Layer.Layer<AgentProviders>,
   mcp: Layer.Layer<AgentMcp, never, R>,
 ) =>
-  MailAutomation.layer.pipe(
+  Layer.mergeAll(MailAutomation.layer, MailRules.layer).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         AgentThreads.layer,

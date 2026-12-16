@@ -4,6 +4,9 @@ import {
   ASSISTANT_WRITING_STYLE_MAX,
   automationPause,
   type AssistantSettings,
+  type MailRule,
+  type MailRuleId,
+  type RuleScope,
   type ServerSettingsPatch,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
@@ -12,9 +15,17 @@ import { Sparkles } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useNow } from "../../hooks/useNow.ts";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
-import { usageAtom } from "../../state/agents.ts";
-import { learnWritingStyleAtom, settingsAtom, updateSettingsAtom } from "../../state/settings.ts";
+import { closeSettings } from "../../lib/settingsRoute.ts";
+import { assistantOpenAtom, selectedThreadIdAtom, usageAtom } from "../../state/agents.ts";
+import { accountsAtom, mailboxesAtom } from "../../state/mail.ts";
+import {
+  learnWritingStyleAtom,
+  runRuleAtom,
+  settingsAtom,
+  updateSettingsAtom,
+} from "../../state/settings.ts";
 import { Button } from "../ui/Button.tsx";
+import { RulesForm } from "./RulesSection.tsx";
 import { SettingRow } from "./ScreenerSection.tsx";
 
 type AssistantPatch = NonNullable<ServerSettingsPatch["assistant"]>;
@@ -30,6 +41,7 @@ export function AutomationForm(props: {
   readonly saving: boolean;
   readonly error: string | null;
   readonly onChange: (patch: AssistantPatch) => void;
+  readonly children?: ReactNode;
 }) {
   if (props.settings === null) return <p className="text-sm text-muted">Loading…</p>;
   const { autoTriage, autoDraft } = props.settings;
@@ -74,6 +86,7 @@ export function AutomationForm(props: {
           {props.error}
         </p>
       )}
+      {props.children}
     </section>
   );
 }
@@ -278,6 +291,11 @@ export function AssistantSection() {
   const settings = AsyncResult.getOrElse(useAtomValue(settingsAtom), () => null);
   const update = useAtomSet(updateSettingsAtom, { mode: "promiseExit" });
   const learn = useAtomSet(learnWritingStyleAtom, { mode: "promiseExit" });
+  const runRule = useAtomSet(runRuleAtom, { mode: "promiseExit" });
+  const setSelectedThread = useAtomSet(selectedThreadIdAtom);
+  const setAssistantOpen = useAtomSet(assistantOpenAtom);
+  const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);
+  const mailboxes = AsyncResult.getOrElse(useAtomValue(mailboxesAtom), () => []);
   const provider = useDefaultProvider();
 
   const usage = AsyncResult.getOrElse(useAtomValue(usageAtom), () => []);
@@ -297,6 +315,17 @@ export function AssistantSection() {
     setSaving(true);
     setAutomationError(await save(patch, "Could not save the setting"));
     setSaving(false);
+  };
+
+  const saveRules = (rules: ReadonlyArray<MailRule>) => save({ rules }, "Could not save the rules");
+
+  const startRun = async (ruleId: MailRuleId, scope: RuleScope) => {
+    const exit = await runRule({ payload: { ruleId, scope }, reactivityKeys: ["threads"] });
+    if (Exit.isFailure(exit)) return messageOf(exit.cause, "Could not start the rule");
+    setSelectedThread(exit.value.threadId);
+    setAssistantOpen(true);
+    closeSettings();
+    return null;
   };
 
   const learnStyle = async (): Promise<GenerateResult> => {
@@ -326,7 +355,18 @@ export function AssistantSection() {
         saving={saving}
         error={automationError}
         onChange={(patch) => void changeAutomation(patch)}
-      />
+      >
+        <RulesForm
+          rules={settings?.assistant.rules ?? null}
+          accounts={accounts}
+          mailboxes={mailboxes}
+          agentAvailable={provider !== null}
+          today={now}
+          newId={() => crypto.randomUUID() as MailRuleId}
+          onSave={saveRules}
+          onRun={startRun}
+        />
+      </AutomationForm>
       <AssistantInstructionsForm
         saved={settings?.assistant.instructions ?? null}
         onSave={(instructions) => save({ instructions }, "Could not save the instructions")}

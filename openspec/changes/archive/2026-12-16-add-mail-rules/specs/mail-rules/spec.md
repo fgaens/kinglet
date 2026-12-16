@@ -10,7 +10,8 @@ mail a run was started for and to the access level the user gave the rule.
 date. Every folder SHALL belong to an account the rule covers. Before the agent starts, the server
 SHALL sync each folder and load its older mail back to the start date; when that fails, the run
 SHALL NOT start and the call SHALL say which folder failed. A run started while the rule is busy
-SHALL wait for its turn.
+SHALL wait for its turn. A waiting run SHALL NOT start when, by then, one of its folders no longer
+exists or the rule no longer covers its account; the conversation SHALL say why.
 
 #### Scenario: Run over an archive
 - **WHEN** the user runs "Newsletters" on the iCloud Archive from 1 January and the folder was never

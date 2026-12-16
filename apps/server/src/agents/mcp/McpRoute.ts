@@ -25,8 +25,12 @@ export const McpAuth = McpServer.middleware<{ provides: McpCaller }>()(
       const token = bearer(headers["authorization"]);
       if (token === undefined) return refused;
       return Option.match(mcp.verify(token), {
-        onSome: (threadId) =>
-          Effect.provideService(effect, McpCaller, { _tag: "thread", threadId }),
+        onSome: ({ threadId, run }) =>
+          Effect.provideService(
+            effect,
+            McpCaller,
+            run === null ? { _tag: "thread", threadId } : { _tag: "rule", threadId, ...run },
+          ),
         onNone: () =>
           Effect.flatMap(
             accessTokens.verify(token),

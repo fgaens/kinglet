@@ -1,4 +1,4 @@
-import type { ThreadId } from "@kinglet/contracts";
+import type { AccessLevel, RuleScope, ThreadId } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, type Scope } from "effect";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
@@ -8,11 +8,22 @@ import type { McpEndpoint } from "./AgentProvider.ts";
 export const MCP_SERVER_NAME = "kinglet";
 export const MCP_PATH = "/mcp";
 
+export interface RunGrant {
+  readonly level: AccessLevel;
+  readonly scope: RuleScope;
+}
+
+export interface TurnGrant {
+  readonly threadId: ThreadId;
+  readonly run: RunGrant | null;
+}
+
 export interface AgentMcpShape {
   readonly endpointFor: (
     threadId: ThreadId,
+    run?: RunGrant | null,
   ) => Effect.Effect<McpEndpoint | null, never, Scope.Scope>;
-  readonly verify: (token: string) => Option.Option<ThreadId>;
+  readonly verify: (token: string) => Option.Option<TurnGrant>;
   readonly url: Effect.Effect<string | null>;
 }
 
@@ -29,15 +40,15 @@ export const mcpBaseUrl = (address: NetAddress.SocketAddress) => {
 };
 
 export const makeAgentMcp = (baseUrl: Effect.Effect<string | null>): AgentMcpShape => {
-  const tokens = new Map<string, ThreadId>();
+  const tokens = new Map<string, TurnGrant>();
   return {
-    endpointFor: (threadId) =>
+    endpointFor: (threadId, run = null) =>
       Effect.gen(function* () {
         const base = yield* baseUrl;
         if (base === null) return null;
         const token = NodeCrypto.randomBytes(32).toString("base64url");
         const key = hash(token);
-        tokens.set(key, threadId);
+        tokens.set(key, { threadId, run });
         yield* Effect.addFinalizer(() => Effect.sync(() => tokens.delete(key)));
         return {
           name: MCP_SERVER_NAME,

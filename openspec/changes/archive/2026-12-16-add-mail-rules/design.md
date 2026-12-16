@@ -23,8 +23,10 @@
 
 A pending approval keeps the conversation busy, so one unanswered card would hold up every later run
 of that rule. A third kind of `McpCaller`, `rule { threadId, level, scope }`, therefore takes the
-same path through `approved(request, needs)` as an access token. Approval requests that the agent
-CLI itself raises during a run are declined at once for the same reason.
+same path through `approved(request, needs)` as an access token. The refusal texts are worded for a
+rule ("this rule needs the Clean up level") instead of for a token. Approval requests that the agent
+CLI itself raises during a run are declined at once for the same reason, with a notice in the
+conversation.
 
 Alternative: ask only before sending. Rejected: it blocks in the same way, and Reply Later and
 Waiting already hold mail until the user sends it.
@@ -34,7 +36,12 @@ Waiting already hold mail until the user sends it.
 `threads.rule_id` links the conversation to its rule, and its title comes from the rule. Each run
 clears the provider session first, so the agent gets at most 20,000 characters of history instead of
 resuming a session that grows with every run. That is enough to see recent decisions. A message the
-user types resumes the session as usual.
+user types resumes the session as usual. When the conversation's provider is no longer signed in, a
+run continues with the first one that is, and says so in the conversation.
+
+The rule's name and existence reach the conversation through `settings.events` and once at startup:
+a rename renames the conversation, and a deleted rule clears `threads.rule_id`, which makes it an
+ordinary conversation.
 
 Alternative: one conversation per run. Rejected: it needs a run table, a list of waiting runs and a
 filter in the panel, and later runs would not see earlier ones.
@@ -42,8 +49,10 @@ filter in the panel, and later runs would not see earlier ones.
 ### Runs travel through the existing queue
 
 `QueuedMessage` and the `UserMessage` item gain an optional `run: { ruleId, scope }`. The shown text
-is short ("Run on iCloud · Archive from 1 January"). The prompt is built when the turn starts, from
-the rule as it is then, so edits also reach waiting runs and a deleted rule is noticed. The marker on
+is short ("Run on iCloud · Archive from 1 January 2026"). The prompt is built when the turn starts,
+from the rule as it is then, so edits also reach waiting runs. A waiting run whose rule was deleted,
+whose folder no longer exists or whose account the rule no longer covers does not start; the
+conversation shows a notice saying why. The marker on
 the item is what lets Retry repeat the limits. Queue and item are JSON, so only `threads.rule_id`
 needs a migration.
 
@@ -60,8 +69,8 @@ atomically. A patch carries the whole list, like any other value in the settings
 
 ### Load first, then start
 
-`MailSync.loadBackTo(mailboxId, since)` opens the folder, waits for the first sync and fetches older
-pages until one holds no message dated on or after `since`. The run starts only after that, so the
+`MailSync.loadBackTo(mailboxId, since)` syncs the folder, also when it was synced before, and fetches
+older pages while the 100 oldest stored messages still hold one dated on or after `since`. The run starts only after that, so the
 agent never works on half a folder without knowing.
 
 ### The prompt
@@ -76,7 +85,10 @@ rule's prompt and the folders with their ids and start date.
 - [The agent trashes mail the rule was not meant for] → only within the run's folders and dates, only
   to Trash, and the conversation lists every call.
 - [Mail moved into a folder gets a new position with an old date, so loading by page can stop early]
-  → accepted: the dialog shows the date loading reached, and a run from an earlier date loads more.
+  → accepted: a run from an earlier date loads more. `rules.run` only returns the conversation, so
+  the dialog does not show how far loading reached.
+- [More messages share one date than the page holds, so paging by `until` returns the same page]
+  → the tool description tells the agent to search again with a higher limit.
 - [A long run uses much of the agent's limit] → the user started it and can stop it.
 
 ## Migration Plan

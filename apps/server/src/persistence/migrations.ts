@@ -318,4 +318,9 @@ export const migrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE follow_ups ADD COLUMN added_at TEXT`;
   }),
+  "0021_thread_rule": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE threads ADD COLUMN rule_id TEXT`;
+    yield* sql`CREATE INDEX threads_rule ON threads (rule_id)`;
+  }),
 };

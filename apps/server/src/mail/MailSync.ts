@@ -417,43 +417,48 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const syncNow = (mailbox: StoredMailbox) =>
+    Effect.gen(function* () {
+      if (!mailbox.synced) yield* store.markSynced(mailbox.id);
+      const result = yield* withConnection(mailbox.accountId, (connection) =>
+        Effect.gen(function* () {
+          const synced = yield* syncMailbox(connection, mailbox);
+          const missing = yield* store.messagesWithoutBody(mailbox.id, BODY_PREFETCH);
+          const saved = yield* fetchBodies(
+            connection,
+            mailbox,
+            missing.map((message) => ({
+              id: message.summary.id,
+              uid: message.uid,
+              size: message.summary.size,
+            })),
+            { skipUnreadable: true },
+          );
+          return { ...synced, changed: synced.changed || saved > 0 };
+        }),
+      ).pipe(Effect.mapError(toMailError));
+      if (result.changed) {
+        yield* events.publish({
+          _tag: "MessagesChanged",
+          accountId: mailbox.accountId,
+          mailboxIds: [mailbox.id],
+        });
+      }
+      if (result.countsChanged) {
+        yield* events.publish({ _tag: "MailboxesChanged", accountId: mailbox.accountId });
+      }
+    });
+
   const syncFolder = Effect.fn("MailSync.syncFolder")(function* (mailboxId: MailboxId) {
     const mailbox = yield* requireMailbox(mailboxId);
     if (mailbox.synced && mailbox.uidValidity !== null) return;
-    if (!mailbox.synced) yield* store.markSynced(mailbox.id);
-    const result = yield* withConnection(mailbox.accountId, (connection) =>
-      Effect.gen(function* () {
-        const synced = yield* syncMailbox(connection, mailbox);
-        const missing = yield* store.messagesWithoutBody(mailbox.id, BODY_PREFETCH);
-        const saved = yield* fetchBodies(
-          connection,
-          mailbox,
-          missing.map((message) => ({
-            id: message.summary.id,
-            uid: message.uid,
-            size: message.summary.size,
-          })),
-          { skipUnreadable: true },
-        );
-        return { ...synced, changed: synced.changed || saved > 0 };
-      }),
-    ).pipe(Effect.mapError(toMailError));
-    if (result.changed) {
-      yield* events.publish({
-        _tag: "MessagesChanged",
-        accountId: mailbox.accountId,
-        mailboxIds: [mailbox.id],
-      });
-    }
-    if (result.countsChanged) {
-      yield* events.publish({ _tag: "MailboxesChanged", accountId: mailbox.accountId });
-    }
+    yield* syncNow(mailbox);
   });
 
   const loadOlderIn = (mailbox: StoredMailbox) =>
     Effect.gen(function* () {
       const bounds = yield* store.uidBounds(mailbox.id);
-      if (bounds.min === null) return;
+      if (bounds.min === null) return 0;
       const headers = yield* withConnection(mailbox.accountId, (connection) =>
         connection.fetchOlder(mailbox.path, bounds.min ?? 1, OLDER_PAGE, mailbox.uidValidity),
       ).pipe(Effect.mapError(toMailError));
@@ -465,12 +470,25 @@ const make = Effect.gen(function* () {
           mailboxIds: [mailbox.id],
         });
       }
+      return headers.length;
     });
+
+  const loadBackTo = Effect.fn("MailSync.loadBackTo")(function* (
+    mailboxId: MailboxId,
+    since: IsoDateTime,
+  ) {
+    yield* syncNow(yield* requireMailbox(mailboxId));
+    const mailbox = yield* requireMailbox(mailboxId);
+    while (yield* store.oldestPageReaches(mailboxId, since, OLDER_PAGE)) {
+      if ((yield* loadOlderIn(mailbox)) === 0) return;
+    }
+  });
 
   const loadOlder = Effect.fn("MailSync.loadOlder")(function* (scope: MessageListScope) {
     if (scope._tag === "snoozed" || scope._tag === "replyLater") return;
     if (scope._tag === "mailbox") {
-      return yield* loadOlderIn(yield* requireMailbox(scope.mailboxId));
+      yield* loadOlderIn(yield* requireMailbox(scope.mailboxId));
+      return;
     }
     const inboxes = (yield* store.listMailboxes()).filter((mailbox) => mailbox.role === "inbox");
     yield* Effect.forEach(inboxes, loadOlderIn, { concurrency: 4, discard: true });
@@ -535,6 +553,7 @@ const make = Effect.gen(function* () {
     trigger,
     openMailbox,
     syncFolder,
+    loadBackTo,
     loadOlder,
     getDetail,
     withConnection,

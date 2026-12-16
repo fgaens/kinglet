@@ -130,6 +130,26 @@ A token's level limits what an agent can do through Kinglet. An agent that runs 
 without a sandbox can read `~/.kinglet` itself, mail passwords included; keep such agents
 sandboxed and out of that folder.
 
+## Rules
+
+A rule is a prompt in your own words that the signed-in agent (Claude or Codex) carries out on the
+folders you choose. Add one under **Settings → Assistant → Automation → Rules**:
+
+| Field    | Example                                                                                     |
+| -------- | ------------------------------------------------------------------------------------------- |
+| Name     | Newsletters                                                                                 |
+| Prompt   | Move newsletters I have not opened to Trash. Keep receipts and mail from people I wrote to. |
+| Accounts | All accounts                                                                                |
+| Level    | Clean up                                                                                    |
+
+Press **Run…**, choose folders and a start date (30 days ago by default). Kinglet loads the folders
+back to that date and opens the rule's conversation, where the agent reports what it did. Each rule
+keeps one conversation; a run that starts while another is busy waits in its queue.
+
+The levels are the ones of Agent access: Read only, Triage and Clean up. A run only changes mail in
+the folders and dates it was started on. It never sends mail and never asks you anything: it skips
+what is unclear and leaves mail to answer in Reply later or Waiting.
+
 ## Mac app
 
 Install: download `Kinglet-<version>-universal.dmg` from

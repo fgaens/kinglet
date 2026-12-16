@@ -916,3 +916,46 @@ describe("search_messages in a folder that is not synced", () => {
     }),
   );
 });
+
+describe("search_messages with a date range", () => {
+  it.live("pages through a folder without losing messages with equal dates", () =>
+    withMcp(({ fake, start }) =>
+      Effect.gen(function* () {
+        const at = (day: number, hour = 9) => new Date(Date.UTC(2026, 2, day, hour));
+        fake.deliver("Sent", "Older", { from: jane, to: [privacy], date: at(2) });
+        fake.deliver("Sent", "Equal one", { from: jane, to: [privacy], date: at(4, 10) });
+        fake.deliver("Sent", "Equal two", { from: jane, to: [privacy], date: at(4, 10) });
+        fake.deliver("Sent", "Newer", { from: jane, to: [privacy], date: at(5) });
+        fake.deliver("Sent", "Newest", { from: jane, to: [privacy], date: at(6) });
+        const { endpoint } = yield* start("full-access");
+        const mcp = yield* connect(endpoint);
+        const folderId = yield* sentFolderId(mcp);
+        const page = (args: Record<string, unknown>) =>
+          call(mcp, "search_messages", { folderId, limit: 3, ...args }).pipe(
+            Effect.map(
+              (result) =>
+                result.data["messages"] as ReadonlyArray<{ subject: string; date: string }>,
+            ),
+          );
+
+        const first = yield* page({});
+        expect(first.map((message) => message.subject)).toEqual(["Newest", "Newer", "Equal two"]);
+        const second = yield* page({ until: first.at(-1)?.date });
+        expect(second.map((message) => message.subject)).toEqual([
+          "Equal two",
+          "Equal one",
+          "Older",
+        ]);
+        const third = yield* page({ until: second.at(-1)?.date });
+        expect(third.map((message) => message.subject)).toEqual(["Older"]);
+
+        const fromStart = yield* page({ since: "2026-03-04T00:00:00Z", until: second[0]?.date });
+        expect(fromStart.map((message) => message.subject)).toEqual(["Equal two", "Equal one"]);
+        const invalid = yield* call(mcp, "search_messages", { folderId, since: "last week" }).pipe(
+          Effect.flip,
+        );
+        expect(invalid.message).toContain("Expected a date with a time");
+      }),
+    ),
+  );
+});

@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { AgentUsage } from "../agents/AgentUsage.ts";
 import { AgentEvents } from "../agents/AgentEvents.ts";
 import { AgentThreads } from "../agents/AgentThreads.ts";
+import { MailRules } from "../agents/MailRules.ts";
 import { MailTriage } from "../agents/MailTriage.ts";
 import { ReplyDrafts } from "../agents/ReplyDrafts.ts";
 import { SenderSuggestions } from "../agents/SenderSuggestions.ts";
@@ -59,6 +60,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const unsubscriber = yield* MailUnsubscribe;
     const discovery = yield* AccountDiscovery;
     const accessTokens = yield* AccessTokens;
+    const rules = yield* MailRules;
 
     return KingletRpcs.of({
       "server.getInfo": () =>
@@ -183,6 +185,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "threads.unqueue": ({ threadId, queuedId }) => threads.unqueue(threadId, queuedId),
       "threads.sendQueued": ({ threadId, queuedId }) => threads.sendQueued(threadId, queuedId),
       "threads.delete": ({ threadId }) => threads.delete(threadId),
+      "rules.run": ({ ruleId, scope }) => rules.run(ruleId, scope),
       "agent.events": () => agentEvents.stream,
       "usage.get": () => usage.snapshot,
       "usage.refresh": () => usage.refresh,

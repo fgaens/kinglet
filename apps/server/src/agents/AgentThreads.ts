@@ -1,15 +1,18 @@
 import {
   AgentError,
+  ruleCovers,
+  toolLabel,
   type AgentProviderKind,
   type AgentQuestion,
   type ApprovalDecision,
   type CreateThreadInput,
+  type MailRule,
+  type RuleRun,
   type ThreadDetail,
   type ThreadId,
   type ThreadItem,
   type ThreadItemId,
   type QuestionAnswers,
-  type QueuedMessage,
 } from "@kinglet/contracts";
 import {
   Cause,
@@ -36,6 +39,7 @@ import { AgentProviders } from "./AgentProviders.ts";
 import { AgentUsage } from "./AgentUsage.ts";
 import { AgentStore, newItemId, now, type StoredThread } from "./AgentStore.ts";
 import { accumulateUsage } from "./threadUsage.ts";
+import { ruleRunPrompt, withRuleRun, type RunFolder } from "./rulePrompt.ts";
 import {
   conversationHistory,
   messageContext,
@@ -56,6 +60,29 @@ interface PendingQuestion {
   readonly item: Extract<ThreadItem, { _tag: "Question" }>;
   readonly deferred: Deferred.Deferred<QuestionAnswers | null>;
 }
+
+interface ReadyRun {
+  readonly run: RuleRun;
+  readonly rule: MailRule;
+  readonly folders: ReadonlyArray<RunFolder>;
+}
+
+interface Turn {
+  readonly text: string;
+  readonly run: ReadyRun | null;
+}
+
+type Prepared =
+  | { readonly _tag: "ready"; readonly turn: Turn }
+  | { readonly _tag: "skipped"; readonly reason: string; readonly ruleGone: boolean };
+
+const ready = (turn: Turn): Prepared => ({ _tag: "ready", turn });
+
+const skipped = (reason: string, ruleGone = false): Prepared => ({
+  _tag: "skipped",
+  reason,
+  ruleGone,
+});
 
 export const TOOL_OUTPUT_MAX = 8_000;
 
@@ -187,19 +214,77 @@ const make = Effect.gen(function* () {
     return tag === "running" || tag === "awaitingApproval" || tag === "awaitingAnswer";
   };
 
-  const recordUserMessage = (threadId: ThreadId, text: string) =>
-    store.putItem(threadId, { _tag: "UserMessage", id: newItemId(), text, createdAt: now() });
+  const recordUserMessage = (threadId: ThreadId, turn: Turn) =>
+    store.putItem(threadId, {
+      _tag: "UserMessage",
+      id: newItemId(),
+      text: turn.text,
+      ...(turn.run === null ? {} : { run: turn.run.run }),
+      createdAt: now(),
+    });
+
+  const usable = (status: { readonly installed: boolean; readonly authenticated: boolean }) =>
+    status.installed && status.authenticated;
+
+  const prepare = (message: { readonly text: string; readonly run?: RuleRun | undefined }) =>
+    Effect.gen(function* () {
+      const { text, run } = message;
+      if (run === undefined) return ready({ text, run: null });
+      const rule = (yield* settings.get).assistant.rules.find((entry) => entry.id === run.ruleId);
+      if (rule === undefined) return skipped("the rule was deleted", true);
+      const folders: Array<RunFolder> = [];
+      for (const mailboxId of run.scope.mailboxIds) {
+        const mailbox = yield* mail.getMailbox(mailboxId);
+        const account = Option.isNone(mailbox)
+          ? Option.none()
+          : yield* mail.getAccount(mailbox.value.accountId);
+        if (Option.isNone(mailbox) || Option.isNone(account))
+          return skipped("one of its folders no longer exists");
+        if (!ruleCovers(rule, account.value.id))
+          return skipped(`${rule.name} no longer covers ${account.value.email}`);
+        folders.push({
+          id: mailbox.value.id,
+          name: mailbox.value.name,
+          accountName: account.value.displayName,
+          accountEmail: account.value.email,
+        });
+      }
+      return ready({ text, run: { run, rule, folders } });
+    });
+
+  const skip = (
+    threadId: ThreadId,
+    text: string,
+    skipped: Extract<Prepared, { _tag: "skipped" }>,
+  ) =>
+    Effect.gen(function* () {
+      yield* store.putItem(threadId, {
+        _tag: "Notice",
+        id: newItemId(),
+        level: "info",
+        text: `"${text}" did not start: ${skipped.reason}.`,
+        createdAt: now(),
+      });
+      if (skipped.ruleGone) yield* store.setRule(threadId, null);
+    });
 
   const takeNext = (threadId: ThreadId) =>
     turnLock.withPermits(1)(
       Effect.gen(function* () {
-        const next = yield* store.popQueued(threadId);
-        if (Option.isNone(next)) {
-          yield* store.setStatus(threadId, { _tag: "idle" });
-        } else {
-          yield* recordUserMessage(threadId, next.value.text);
+        while (true) {
+          const next = yield* store.popQueued(threadId);
+          if (Option.isNone(next)) {
+            yield* store.setStatus(threadId, { _tag: "idle" });
+            return Option.none<Turn>();
+          }
+          const prepared = yield* prepare(next.value);
+          if (prepared._tag === "skipped") {
+            yield* skip(threadId, next.value.text, prepared);
+            continue;
+          }
+          yield* recordUserMessage(threadId, prepared.turn);
+          return Option.some(prepared.turn);
         }
-        return next;
       }),
     );
 
@@ -219,27 +304,37 @@ const make = Effect.gen(function* () {
       yield* events.publish({ _tag: "ThreadsChanged" });
     });
 
-  const runTurns = (stored: StoredThread, prompt: string): Effect.Effect<void> =>
+  const runTurns = (stored: StoredThread, turn: Turn, prompt: string): Effect.Effect<void> =>
     Effect.gen(function* () {
       const threadId = stored.thread.id;
-      const next = yield* runTurn(stored, prompt);
+      const next = yield* runTurn(stored, turn, prompt);
       if (Option.isNone(next)) return;
       const following = yield* Effect.gen(function* () {
         const fresh = yield* store.getThread(threadId);
         if (Option.isNone(fresh)) return Option.none();
+        const current = yield* freshFor(fresh.value, next.value);
         const items = yield* store.listItems(threadId);
-        const nextPrompt = yield* promptFor(fresh.value, next.value.text, items.slice(0, -1));
-        return Option.some({ stored: fresh.value, prompt: nextPrompt });
+        const nextPrompt = yield* promptFor(current, next.value, items.slice(0, -1));
+        return Option.some({ stored: current, prompt: nextPrompt });
       }).pipe(
         Effect.onExit((exit) =>
           Exit.isFailure(exit) ? release(threadId, "Stopped") : Effect.void,
         ),
       );
       if (Option.isNone(following)) return;
-      yield* runTurns(following.value.stored, following.value.prompt);
+      yield* runTurns(following.value.stored, next.value, following.value.prompt);
     });
 
-  const runTurn = (stored: StoredThread, prompt: string) =>
+  const declineInRun = (threadId: ThreadId) => (request: ApprovalRequest) =>
+    put(threadId, {
+      _tag: "Notice",
+      id: newItemId(),
+      level: "info",
+      text: `Declined ${toolLabel(request.toolName)}: a rule run cannot ask for approval.`,
+      createdAt: now(),
+    }).pipe(Effect.as<ApprovalDecision>("decline"));
+
+  const runTurn = (stored: StoredThread, turn: Turn, prompt: string) =>
     Effect.scoped(
       Effect.gen(function* () {
         const threadId = stored.thread.id;
@@ -369,21 +464,23 @@ const make = Effect.gen(function* () {
             yield* events.publish({ _tag: "ThreadsChanged" });
           });
 
-        const mcpEndpoint = yield* mcp.endpointFor(threadId);
+        const run = turn.run;
+        const mcpEndpoint = yield* mcp.endpointFor(
+          threadId,
+          run === null ? null : { level: run.rule.level, scope: run.run.scope },
+        );
         const { instructions, writingStyle } = (yield* settings.get).assistant;
+        const usual = withInstructions(withWritingStyle(systemPrompt, writingStyle), instructions);
 
         return yield* adapter
           .runTurn({
             text: prompt,
             cwd: workspace,
             mode: stored.thread.mode,
-            systemPrompt: withInstructions(
-              withWritingStyle(systemPrompt, writingStyle),
-              instructions,
-            ),
+            systemPrompt: run === null ? usual : withRuleRun(usual),
             resumeSessionId: stored.providerSessionId,
             mcp: mcpEndpoint,
-            requestApproval: requestApproval(threadId),
+            requestApproval: run === null ? requestApproval(threadId) : declineInRun(threadId),
           })
           .pipe(
             Stream.runForEach(handle),
@@ -407,7 +504,7 @@ const make = Effect.gen(function* () {
                         createdAt: now(),
                       });
                       yield* settle({ _tag: "idle" });
-                      return Option.none<QueuedMessage>();
+                      return Option.none<Turn>();
                     })
                   : Effect.gen(function* () {
                       const error = Cause.findErrorOption(cause);
@@ -424,7 +521,7 @@ const make = Effect.gen(function* () {
                         createdAt: now(),
                       });
                       yield* settle({ _tag: "error", message });
-                      return Option.none<QueuedMessage>();
+                      return Option.none<Turn>();
                     }),
             }),
             Effect.onInterrupt(() =>
@@ -459,15 +556,26 @@ const make = Effect.gen(function* () {
       });
     });
 
-  const promptFor = (stored: StoredThread, text: string, previous: ReadonlyArray<ThreadItem>) =>
+  const promptFor = (stored: StoredThread, turn: Turn, previous: ReadonlyArray<ThreadItem>) =>
     Effect.gen(function* () {
-      if (stored.providerSessionId !== null) return text;
-      return `${yield* contextFor(stored)}${conversationHistory(previous)}${text}`;
+      if (turn.run !== null) {
+        const { rule, folders, run } = turn.run;
+        return `${conversationHistory(previous)}${ruleRunPrompt(rule, folders, run.scope.since)}`;
+      }
+      if (stored.providerSessionId !== null) return turn.text;
+      return `${yield* contextFor(stored)}${conversationHistory(previous)}${turn.text}`;
+    });
+
+  const freshFor = (stored: StoredThread, turn: Turn) =>
+    Effect.gen(function* () {
+      if (turn.run === null || stored.providerSessionId === null) return stored;
+      yield* store.clearProviderSession(stored.thread.id);
+      return { ...stored, providerSessionId: null };
     });
 
   const startTurn = (
     stored: StoredThread,
-    text: string,
+    turn: Turn,
     previous: ReadonlyArray<ThreadItem>,
     options: { readonly record: boolean },
   ) =>
@@ -475,12 +583,13 @@ const make = Effect.gen(function* () {
       const threadId = stored.thread.id;
       const finishing = yield* FiberMap.get(running, threadId);
       if (Option.isSome(finishing)) yield* Fiber.await(finishing.value);
-      const prompt = yield* promptFor(stored, text, previous);
-      if (options.record) yield* recordUserMessage(threadId, text);
+      const current = yield* freshFor(stored, turn);
+      const prompt = yield* promptFor(current, turn, previous);
+      if (options.record) yield* recordUserMessage(threadId, turn);
       yield* store.setStatus(threadId, { _tag: "running" });
       yield* changed(threadId);
       yield* events.publish({ _tag: "ThreadsChanged" });
-      yield* FiberMap.run(running, threadId)(runTurns(stored, prompt));
+      yield* FiberMap.run(running, threadId)(runTurns(current, turn, prompt));
     });
 
   const create = Effect.fn("AgentThreads.create")(function* (input: CreateThreadInput) {
@@ -498,7 +607,9 @@ const make = Effect.gen(function* () {
       title: threadTitle(input.text, subject),
       contextMessageId: input.contextMessageId,
     });
-    yield* startTurn({ thread, providerSessionId: null }, input.text, [], { record: true });
+    yield* startTurn({ thread, providerSessionId: null }, { text: input.text, run: null }, [], {
+      record: true,
+    });
     return Option.getOrElse(
       Option.map(yield* store.getThread(thread.id), (s) => s.thread),
       () => thread,
@@ -520,7 +631,9 @@ const make = Effect.gen(function* () {
           return yield* queueChanged(threadId);
         }
         yield* requireAvailable(stored.thread.provider);
-        yield* startTurn(stored, text, yield* store.listItems(threadId), { record: true });
+        yield* startTurn(stored, { text, run: null }, yield* store.listItems(threadId), {
+          record: true,
+        });
       }),
     );
   });
@@ -558,7 +671,12 @@ const make = Effect.gen(function* () {
             message: "This message is not queued",
           });
         }
-        yield* startTurn(stored, removed.value.text, yield* store.listItems(threadId), {
+        const prepared = yield* prepare(removed.value);
+        if (prepared._tag === "skipped") {
+          yield* skip(threadId, removed.value.text, prepared);
+          return yield* queueChanged(threadId);
+        }
+        yield* startTurn(stored, prepared.turn, yield* store.listItems(threadId), {
           record: true,
         });
       }),
@@ -580,6 +698,13 @@ const make = Effect.gen(function* () {
     if (message === undefined || message._tag !== "UserMessage") {
       return yield* new AgentError({ reason: "notFound", message: "There is nothing to retry" });
     }
+    const prepared = yield* prepare(message);
+    if (prepared._tag === "skipped") {
+      return yield* new AgentError({
+        reason: "notFound",
+        message: `This run cannot be repeated: ${prepared.reason}`,
+      });
+    }
     let current = stored;
     if (provider !== stored.thread.provider) {
       yield* store.setProvider(threadId, provider);
@@ -596,11 +721,97 @@ const make = Effect.gen(function* () {
       yield* store.clearProviderSession(threadId);
       current = { ...stored, providerSessionId: null };
     }
-    yield* startTurn(current, message.text, items.slice(0, last), { record: false });
+    yield* startTurn(current, prepared.turn, items.slice(0, last), { record: false });
   });
 
   const retry = (threadId: ThreadId, provider: AgentProviderKind) =>
     turnLock.withPermits(1)(retryLocked(threadId, provider));
+
+  const startRun = Effect.fn("AgentThreads.startRun")(function* (input: {
+    readonly rule: MailRule;
+    readonly run: RuleRun;
+    readonly text: string;
+  }) {
+    return yield* turnLock.withPermits(1)(
+      Effect.gen(function* () {
+        const { rule, run, text } = input;
+        const available = (yield* providerStatuses).filter(usable).map((status) => status.kind);
+        const found = yield* store.findRuleThread(rule.id);
+        let stored: StoredThread;
+        if (Option.isNone(found)) {
+          const [provider] = available;
+          if (provider === undefined) {
+            return yield* new AgentError({
+              reason: "unavailable",
+              message: "Sign in to Claude or Codex to run rules",
+            });
+          }
+          const thread = yield* store.insertThread({
+            provider,
+            mode: "approval-required",
+            title: rule.name,
+            contextMessageId: null,
+            ruleId: rule.id,
+          });
+          stored = { thread, providerSessionId: null };
+        } else {
+          stored = found.value;
+          if (stored.thread.title !== rule.name)
+            yield* store.setRule(stored.thread.id, rule.id, rule.name);
+        }
+        const threadId = stored.thread.id;
+        if (busy(stored)) {
+          yield* store.enqueue(threadId, text, run);
+          yield* queueChanged(threadId);
+          return threadId;
+        }
+        if (!available.includes(stored.thread.provider)) {
+          const [provider] = available;
+          if (provider === undefined) {
+            return yield* new AgentError({
+              reason: "unavailable",
+              message: "Sign in to Claude or Codex to run rules",
+            });
+          }
+          yield* store.setProvider(threadId, provider);
+          yield* store.putItem(threadId, {
+            _tag: "Notice",
+            id: newItemId(),
+            level: "info",
+            text: `Continued with ${(yield* providers.forKind(provider).status).label}`,
+            createdAt: now(),
+          });
+          stored = yield* requireThread(threadId);
+        }
+        const prepared = yield* prepare({ text, run });
+        if (prepared._tag === "skipped") {
+          return yield* new AgentError({
+            reason: "notFound",
+            message: `This run cannot start: ${prepared.reason}`,
+          });
+        }
+        yield* startTurn(stored, prepared.turn, yield* store.listItems(threadId), {
+          record: true,
+        });
+        return threadId;
+      }),
+    );
+  });
+
+  const syncRules = Effect.fn("AgentThreads.syncRules")(function* (rules: ReadonlyArray<MailRule>) {
+    let touched = false;
+    for (const stored of yield* store.ruleThreads) {
+      const rule = rules.find((entry) => entry.id === stored.thread.ruleId);
+      if (rule === undefined) {
+        yield* store.setRule(stored.thread.id, null);
+        touched = true;
+      } else if (rule.name !== stored.thread.title) {
+        yield* store.setRule(stored.thread.id, rule.id, rule.name);
+        touched = true;
+      }
+    }
+    if (touched) yield* events.publish({ _tag: "ThreadsChanged" });
+  });
 
   const interrupt = Effect.fn("AgentThreads.interrupt")(function* (threadId: ThreadId) {
     yield* requireThread(threadId);
@@ -680,6 +891,8 @@ const make = Effect.gen(function* () {
     approve,
     ask,
     answer,
+    startRun,
+    syncRules,
     delete: remove,
     get,
   };
