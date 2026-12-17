@@ -336,4 +336,8 @@ export const migrations = {
       )
     `;
   }),
+  "0023_message_found": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE messages ADD COLUMN found INTEGER NOT NULL DEFAULT 0`;
+  }),
 };

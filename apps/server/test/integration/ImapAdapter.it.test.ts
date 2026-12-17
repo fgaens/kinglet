@@ -127,6 +127,43 @@ describe.skipIf(!integrationEnabled)("ImapAdapter against GreenMail", () => {
     ]);
   });
 
+  it("searches per word, with accents and for unread mail only", async () => {
+    await withClient("jane", async (client) => {
+      await client.mailboxCreate("Search");
+      await client.append("Search", rawMessage("Lunch menu", "Invoice for lunch at the café"));
+      await client.append("Search", rawMessage("Invoice 42", "Payment due Friday"), ["\\Seen"]);
+      await client.append("Search", rawMessage("Rental agreement", "Signed copy attached"));
+    });
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const connection = yield* ImapAdapter.connect(target());
+          const subjectsOf = (uids: ReadonlyArray<number>) =>
+            connection
+              .fetchHeaders("Search", uids)
+              .pipe(Effect.map((headers) => headers.map((header) => header.subject)));
+          const twoWords = yield* connection.search("Search", ["invoice", "payment"], false);
+          const anyOrder = yield* connection.search("Search", ["friday", "invoice"], false);
+          const accented = yield* connection.search("Search", ["café"], false);
+          const unread = yield* connection.search("Search", ["invoice"], true);
+          const none = yield* connection.search("Search", ["invoice", "rental"], false);
+          return {
+            twoWords: yield* subjectsOf(twoWords),
+            anyOrder: yield* subjectsOf(anyOrder),
+            accented: yield* subjectsOf(accented),
+            unread: yield* subjectsOf(unread),
+            none,
+          };
+        }),
+      ),
+    );
+    expect(result.twoWords).toEqual(["Invoice 42"]);
+    expect(result.anyOrder).toEqual(["Invoice 42"]);
+    expect(result.accented).toEqual(["Lunch menu"]);
+    expect(result.unread).toEqual(["Lunch menu"]);
+    expect(result.none).toEqual([]);
+  });
+
   it("signals new inbox mail over IDLE", async () => {
     const fiber = Effect.runFork(
       ImapAdapter.watchInbox(target()).pipe(Stream.take(1), Stream.runDrain),

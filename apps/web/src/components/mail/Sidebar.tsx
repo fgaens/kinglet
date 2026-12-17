@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useOAuthSignIn } from "../../hooks/useOAuthSignIn.ts";
+import { useSearch } from "../../hooks/useSearch.ts";
 import { accountColorClass, visibleAccountColors } from "../../lib/accountColors.ts";
 import {
   accountsAtom,
@@ -49,6 +50,7 @@ import { settingsAtom } from "../../state/settings.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { AddAccountDialog } from "./AddAccountDialog.tsx";
 import { ProviderIcon } from "./ProviderIcon.tsx";
+import { SearchField } from "./SearchBar.tsx";
 
 const roleIcons: Record<MailboxRole, LucideIcon> = {
   inbox: Inbox,
@@ -70,6 +72,15 @@ export const sameScope = (a: MessageListScope, b: MessageListScope) => {
       return b._tag === "destination" && a.destination === b.destination;
     case "sender":
       return b._tag === "sender" && a.address === b.address;
+    case "search":
+      return (
+        b._tag === "search" &&
+        a.query === b.query &&
+        a.accountId === b.accountId &&
+        a.mailboxId === b.mailboxId &&
+        a.unread === b.unread &&
+        a.attachments === b.attachments
+      );
     case "allInboxes":
     case "snoozed":
     case "replyLater":
@@ -194,6 +205,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
   const setSelectedMessage = useAtomSet(selectedMessageIdAtom);
   const openMailbox = useAtomSet(openMailboxAtom);
   const [adding, setAdding] = useState(false);
+  const search = useSearch();
   const snoozed = AsyncResult.getOrElse(useAtomValue(snoozesAtom), () => []).length;
   const due = AsyncResult.getOrElse(useAtomValue(followUpsAtom), () => []).filter(
     (followUp) => followUp.due,
@@ -227,6 +239,13 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
 
   return (
     <nav className="px-2 pb-4">
+      <SearchField
+        active={search.active}
+        onOpen={() => {
+          search.open();
+          props.onNavigate();
+        }}
+      />
       <NavItem
         icon={Inbox}
         label="Inbox"

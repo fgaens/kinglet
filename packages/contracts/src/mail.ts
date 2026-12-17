@@ -143,8 +143,42 @@ export const MessageListScope = Schema.Union([
   Schema.TaggedStruct("destination", { destination: SideDestination }),
   Schema.TaggedStruct("sender", { address: Schema.String }),
   Schema.TaggedStruct("replyLater", {}),
+  Schema.TaggedStruct("search", {
+    query: Schema.String,
+    accountId: Schema.NullOr(AccountId),
+    mailboxId: Schema.NullOr(MailboxId),
+    unread: Schema.Boolean,
+    attachments: Schema.Boolean,
+  }),
 ]);
 export type MessageListScope = typeof MessageListScope.Type;
+
+export type SearchScope = Extract<MessageListScope, { readonly _tag: "search" }>;
+
+export const SERVER_SEARCH_MIN_LENGTH = 2;
+
+export const searchWords = (query: string) =>
+  query
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 0);
+
+export const canSearchServer = (query: string) =>
+  searchWords(query).join(" ").length >= SERVER_SEARCH_MIN_LENGTH;
+
+export const ServerSearchFailure = Schema.Struct({
+  accountId: AccountId,
+  email: Schema.String,
+  message: Schema.String,
+});
+export type ServerSearchFailure = typeof ServerSearchFailure.Type;
+
+export const ServerSearchState = Schema.Struct({
+  status: Schema.Literals(["none", "running", "done"]),
+  hasMore: Schema.Boolean,
+  failed: Schema.Array(ServerSearchFailure),
+});
+export type ServerSearchState = typeof ServerSearchState.Type;
 
 export const MessageListInput = Schema.Struct({
   scope: MessageListScope,
@@ -156,6 +190,7 @@ export const MessageListResult = Schema.Struct({
   messages: Schema.Array(MessageSummary),
   hasMoreLocal: Schema.Boolean,
   hasMoreRemote: Schema.Boolean,
+  search: Schema.optionalKey(ServerSearchState),
 });
 export type MessageListResult = typeof MessageListResult.Type;
 
@@ -172,6 +207,7 @@ export const MailEvent = Schema.Union([
   Schema.TaggedStruct("SendersChanged", {}),
   Schema.TaggedStruct("ReplyLaterChanged", {}),
   Schema.TaggedStruct("WatchedChanged", {}),
+  Schema.TaggedStruct("SearchChanged", {}),
 ]);
 export type MailEvent = typeof MailEvent.Type;
 

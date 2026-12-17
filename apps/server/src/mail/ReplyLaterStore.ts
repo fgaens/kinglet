@@ -270,7 +270,7 @@ const make = Effect.gen(function* () {
           JOIN messages m ON m.account_id = r.account_id
           JOIN mailboxes b ON b.id = m.mailbox_id AND b.role = 'sent'
           LEFT JOIN message_bodies mb ON mb.message_id = m.id
-          WHERE m.date > r.added_at AND ${refersToEntry}
+          WHERE m.date > r.added_at AND m.found = 0 AND ${refersToEntry}
         `;
         if (found.length > 0) {
           yield* sql`DELETE FROM reply_later WHERE ${sql.in(

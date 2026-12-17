@@ -79,12 +79,14 @@ export const selectionAfterRemoval = (input: {
   readonly mailboxes: ReadonlyArray<Mailbox>;
   readonly selectedMessage: MessageSummary | undefined;
 }) => {
-  const mailboxId = input.scope._tag === "mailbox" ? input.scope.mailboxId : null;
+  const mailboxId =
+    input.scope._tag === "mailbox" || input.scope._tag === "search" ? input.scope.mailboxId : null;
   const scopeRemoved =
-    mailboxId !== null &&
-    input.mailboxes.some(
-      (mailbox) => mailbox.id === mailboxId && mailbox.accountId === input.accountId,
-    );
+    (input.scope._tag === "search" && input.scope.accountId === input.accountId) ||
+    (mailboxId !== null &&
+      input.mailboxes.some(
+        (mailbox) => mailbox.id === mailboxId && mailbox.accountId === input.accountId,
+      ));
   const scope: MessageListScope = scopeRemoved ? { _tag: "allInboxes" } : input.scope;
   return {
     scope,

@@ -1,4 +1,4 @@
-import { Cause, Effect, Queue, Redacted, Stream } from "effect";
+import { Cause, Effect, Exit, Queue, Redacted, Stream } from "effect";
 import { ImapFlow, type FetchMessageObject, type ImapFlowOptions } from "imapflow";
 import {
   MailProviderError,
@@ -132,14 +132,16 @@ const openClient = (target: ConnectTarget) =>
       await client.connect();
       return client;
     }),
-    (client) =>
-      Effect.promise(async () => {
-        try {
-          await client.logout();
-        } catch {
-          client.close();
-        }
-      }),
+    (client, exit) =>
+      Exit.hasInterrupts(exit)
+        ? Effect.sync(() => client.close())
+        : Effect.promise(async () => {
+            try {
+              await client.logout();
+            } catch {
+              client.close();
+            }
+          }),
   );
 
 const withLock = <A>(
@@ -259,13 +261,31 @@ const makeConnection = (client: ImapFlow): MailConnection => ({
       client,
       path,
       async () => {
-        if (uids.length === 0) return [];
-        return (await collect(client.fetch(uids.join(","), headerQuery, { uid: true }))).map(
-          toHeader,
-        );
+        const headers: Array<RemoteHeader> = [];
+        for (const range of uidRanges(uids)) {
+          for (const message of await collect(client.fetch(range, headerQuery, { uid: true }))) {
+            headers.push(toHeader(message));
+          }
+        }
+        return headers;
       },
       uidValidity,
     ),
+
+  search: (path, words, unread) =>
+    withLock(client, path, async () => {
+      let found: ReadonlyArray<number> | undefined;
+      for (const word of words) {
+        const uids = await client.search(unread ? { text: word, seen: false } : { text: word }, {
+          uid: true,
+        });
+        if (!Array.isArray(uids)) throw new Error(`The mail server refused to search ${path}`);
+        const matched = new Set(uids);
+        found = found === undefined ? uids : found.filter((uid) => matched.has(uid));
+        if (found.length === 0) break;
+      }
+      return (found ?? []).toSorted((a, b) => a - b);
+    }),
 
   fetchFlags: (path, fromUid) =>
     withLock(client, path, async () => {

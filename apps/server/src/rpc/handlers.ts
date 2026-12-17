@@ -19,6 +19,7 @@ import { MailFollowUps } from "../mail/MailFollowUps.ts";
 import { MailMute } from "../mail/MailMute.ts";
 import { MailWatch } from "../mail/MailWatch.ts";
 import { MailScreener } from "../mail/MailScreener.ts";
+import { MailSearch } from "../mail/MailSearch.ts";
 import { MailSnooze } from "../mail/MailSnooze.ts";
 import { MailStore, sortMailboxes } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
@@ -61,6 +62,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const discovery = yield* AccountDiscovery;
     const accessTokens = yield* AccessTokens;
     const rules = yield* MailRules;
+    const search = yield* MailSearch;
 
     return KingletRpcs.of({
       "server.getInfo": () =>
@@ -105,6 +107,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "mailboxes.open": ({ mailboxId }) => sync.openMailbox(mailboxId),
       "messages.list": ({ scope, limit }) =>
         Effect.gen(function* () {
+          if (scope._tag === "search") return yield* search.list(scope, limit);
           const hideScreened = yield* screener.isEnabled;
           const messages = yield* store.listMessages(scope, limit + 1, { hideScreened });
           const localCount = yield* store.countMessages(scope);
@@ -124,12 +127,14 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
             hasMoreRemote: remoteTotal > localCount,
           };
         }),
-      "messages.loadOlder": ({ scope }) => sync.loadOlder(scope),
+      "messages.loadOlder": ({ scope }) =>
+        scope._tag === "search" ? Effect.asVoid(search.run(scope)) : sync.loadOlder(scope),
       "messages.get": ({ messageId }) => sync.getDetail(messageId),
       "messages.unsubscribe": ({ messageId }) => unsubscriber.unsubscribe(messageId),
       "messages.setFlags": ({ messageIds, flags }) => actions.setFlags(messageIds, flags),
       "messages.move": ({ messageIds, target }) => actions.move(messageIds, target),
-      "messages.markAllRead": ({ scope }) => destinations.markAllRead(scope),
+      "messages.markAllRead": ({ scope }) =>
+        scope._tag === "search" ? Effect.void : destinations.markAllRead(scope),
       "messages.delete": ({ messageIds }) => actions.delete(messageIds),
       "messages.snooze": ({ messageIds, until }) => snoozes.snooze(messageIds, until),
       "messages.unsnooze": ({ messageIds }) => snoozes.unsnooze(messageIds),

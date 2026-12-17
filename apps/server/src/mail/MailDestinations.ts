@@ -3,7 +3,6 @@ import {
   normalizeSender,
   type DestinationSummary,
   type IsoDateTime,
-  type MessageListScope,
   type SenderDestination,
   type SenderNotify,
   type SideDestination,
@@ -12,7 +11,7 @@ import { Context, Effect, Layer } from "effect";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 import { MailActions } from "./MailActions.ts";
 import { MailEvents } from "./MailEvents.ts";
-import { MailStore } from "./MailStore.ts";
+import { MailStore, type ListScope } from "./MailStore.ts";
 import { SenderStore } from "./SenderStore.ts";
 
 const make = Effect.gen(function* () {
@@ -87,9 +86,7 @@ const make = Effect.gen(function* () {
     return applied;
   });
 
-  const markAllRead = Effect.fn("MailDestinations.markAllRead")(function* (
-    scope: MessageListScope,
-  ) {
+  const markAllRead = Effect.fn("MailDestinations.markAllRead")(function* (scope: ListScope) {
     const ids = yield* store.unreadIds(scope, yield* listOptions);
     if (ids.length > 0) yield* actions.setFlags(ids, { seen: true });
   });
