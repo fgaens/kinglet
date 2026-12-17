@@ -99,6 +99,11 @@ SHALL search a folder anew when its UIDVALIDITY changed since the previous step.
 - **WHEN** a search found one message in a folder that was never opened and the user opens that folder
 - **THEN** its newest 500 messages are loaded
 
+#### Scenario: Gap left by a rule run
+- **WHEN** a rule run loaded the inbox back to 1 March and a search finds a message dated last year
+  whose UID lies among the loaded ones
+- **THEN** it is listed in the search results and not in the inbox
+
 #### Scenario: Search changes nothing else
 - **WHEN** a search finds an old inbox message from a sender without a Screener decision
 - **THEN** the sender gets no decision, no notification is shown and no agent turn starts

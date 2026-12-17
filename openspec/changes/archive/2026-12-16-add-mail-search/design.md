@@ -75,8 +75,9 @@ The same rule applies, without a test of its own, to what the user wrote and ans
 
 Found rows stay in Snoozed, in Reply Later (`targets`, `members`, `extendHeaders`), in the muted and
 watched conversation lists, and in the assistant's `search_messages`, which keeps listing every copy
-and Trash and Junk as before. A search that finds a UID inside the loaded range stores it with
-`found = 0`, as sync would.
+and Trash and Junk as before. A search stores every message it adds with `found = 1`, also when its
+UID lies inside the loaded range: such a UID is a gap that loading a folder back to a date left, and
+sync never fills it.
 
 Alternative: load the folder back to the oldest match. That could mean tens of thousands of headers
 for one result.
@@ -149,4 +150,5 @@ its connection at once.
 One column, `messages.found INTEGER NOT NULL DEFAULT 0`. Existing rows are synced mail, so 0 is right.
 
 `add-mail-rules` loads folders back to a date and `add-waiting-tools` waits for a folder's first sync.
-Both use the loaded range and work in either order with this change.
+Both use the loaded range and work in either order with this change. Loading back to a date clears
+`found` on the UIDs it loads and leaves found mail dated before that date found.

@@ -564,9 +564,6 @@ const make = Effect.gen(function* () {
     sql
       .withTransaction(
         Effect.gen(function* () {
-          const bounds = yield* uidBounds(mailboxId);
-          const loaded = (uid: number) =>
-            bounds.min !== null && bounds.max !== null && uid >= bounds.min && uid <= bounds.max;
           for (const header of headers) {
             yield* sql`INSERT INTO messages ${sql.insert({
               id: NodeCrypto.randomUUID(),
@@ -588,7 +585,7 @@ const make = Effect.gen(function* () {
               draft: header.flags.draft ? 1 : 0,
               size: header.size,
               has_attachments: header.hasAttachments ? 1 : 0,
-              found: loaded(header.uid) ? 0 : 1,
+              found: 1,
             })}
             ON CONFLICT (mailbox_id, uid) DO UPDATE SET
               seen = excluded.seen, flagged = excluded.flagged,

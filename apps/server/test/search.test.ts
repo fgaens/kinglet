@@ -11,6 +11,7 @@ import { Effect, Option, type Scope, Stream } from "effect";
 import { describe, expect } from "vitest";
 import { MailProviderError } from "../src/mail/MailProvider.ts";
 import { MailStore } from "../src/mail/MailStore.ts";
+import { MailSync } from "../src/mail/MailSync.ts";
 import { SenderStore } from "../src/mail/SenderStore.ts";
 import { FakeAgent, reply } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
@@ -97,7 +98,7 @@ const withSearch = <A, E>(
   body: (
     client: Client,
     inbox: MessageListScope,
-  ) => Effect.Effect<A, E, Scope.Scope | MailStore | SenderStore>,
+  ) => Effect.Effect<A, E, Scope.Scope | MailStore | MailSync | SenderStore>,
   options: Omit<TestAppOptions, "fake"> = {},
 ) =>
   Effect.gen(function* () {
@@ -370,6 +371,54 @@ describe("found messages", () => {
         expect(yield* titles(client, imbox)).not.toContain("Rental agreement");
         const untriaged = yield* store.untriagedInbox(1000);
         expect(untriaged.some((message) => message.found)).toBe(false);
+      }),
+    );
+  });
+
+  it.live("stay found in the gaps that loading back to a date leaves, in either order", () => {
+    const fake = new FakeMailServer();
+    const start = Date.UTC(2026, 0, 1);
+    const old = new Date(Date.UTC(2025, 5, 1));
+    const subjects = new Map([
+      [40, "Rental deposit"],
+      [60, "Rental agreement"],
+      [70, "Rental inventory"],
+    ]);
+    for (let uid = 1; uid <= 600; uid++) {
+      fake.deliver("INBOX", subjects.get(uid) ?? `Message ${uid}`, {
+        from: subjects.has(uid) ? landlord : jane,
+        date: uid === 60 || uid === 70 ? old : new Date(start + uid * 60 * 60 * 1000),
+      });
+    }
+    return withSearch(fake, (client, inbox) =>
+      Effect.gen(function* () {
+        const store = yield* MailStore;
+        const inboxId = inbox._tag === "mailbox" ? inbox.mailboxId : ("" as MailboxId);
+        yield* searchServer(client, search("deposit"));
+        yield* searchServer(client, search("agreement"));
+        const deposit = fake.folders.get("INBOX")!.messages.find((message) => message.uid === 40)!;
+        deposit.header = { ...deposit.header, flags: { ...deposit.header.flags, seen: true } };
+
+        const since = new Date(start + 30 * 60 * 60 * 1000).toISOString() as IsoDateTime;
+        yield* (yield* MailSync).loadBackTo(inboxId, since);
+        expect(yield* store.uidBounds(inboxId)).toEqual({ min: 30, max: 600, count: 569 });
+        const result = yield* searchServer(client, search("inventory"));
+        expect(result.messages.map((message) => message.subject)).toEqual(["Rental inventory"]);
+
+        const rows = yield* store.messagesAt(inboxId, [40, 60, 70]);
+        expect(
+          rows
+            .map((row) => [row.uid, row.found, row.summary.flags.seen] as const)
+            .toSorted(([a], [b]) => a - b),
+        ).toEqual([
+          [40, false, true],
+          [60, true, false],
+          [70, true, false],
+        ]);
+        const inInbox = yield* titles(client, inbox);
+        expect(inInbox).toContain("Rental deposit");
+        expect(inInbox).not.toContain("Rental agreement");
+        expect(inInbox).not.toContain("Rental inventory");
       }),
     );
   });
