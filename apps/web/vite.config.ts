@@ -8,6 +8,18 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: Number(process.env.KINGLET_WEB_PORT ?? 5173),
+    strictPort: true,
+    fs: {
+      deny: [
+        ".env",
+        ".env.*",
+        "*.{crt,pem,key,p12,pfx,cer,der}",
+        ".npmrc",
+        ".yarnrc.yml",
+        "**/.git/**",
+        "**/.kinglet-dev/**",
+      ],
+    },
     proxy: {
       "/ws": { target: `ws://127.0.0.1:${serverPort}`, ws: true },
       "/api": { target: `http://127.0.0.1:${serverPort}` },

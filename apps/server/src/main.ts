@@ -5,7 +5,8 @@ import { createServer } from "node:http";
 import { AgentLive } from "./agents/AgentLayer.ts";
 import { McpRoute } from "./agents/mcp/McpRoute.ts";
 import { ServerConfig } from "./config/ServerConfig.ts";
-import { HostGuard, RpcRoute, StaticRoute } from "./http/HttpApp.ts";
+import { AppKey } from "./http/AppKey.ts";
+import { HostGuard, RpcRoute, SessionRoute, StaticRoute } from "./http/HttpApp.ts";
 import { isLoopbackHost } from "./http/origin.ts";
 import { MailLive } from "./mail/MailLayer.ts";
 import { OAuthRoute } from "./oauth/OAuthRoute.ts";
@@ -20,9 +21,14 @@ const AppServices = RpcHandlersLive.pipe(
   Layer.provideMerge(SqlLive),
 );
 
-const Routes = Layer.mergeAll(HostGuard, RpcRoute, McpRoute, OAuthRoute, StaticRoute).pipe(
-  Layer.provide(AppServices),
-);
+const Routes = Layer.mergeAll(
+  HostGuard,
+  RpcRoute,
+  SessionRoute,
+  McpRoute,
+  OAuthRoute,
+  StaticRoute,
+).pipe(Layer.provide(AppKey.layer), Layer.provide(AppServices));
 
 const HttpServerLive = Layer.unwrap(
   Effect.gen(function* () {
@@ -39,7 +45,7 @@ const StartupLog = Layer.effectDiscard(
     );
     if (!isLoopbackHost(config.host)) {
       yield* Effect.logWarning(
-        `KINGLET_HOST=${config.host} exposes Kinglet beyond this computer. Its mail and agent API has no sign-in; anyone who can reach this address can read and send mail.`,
+        `KINGLET_HOST=${config.host} exposes Kinglet beyond this computer over plain HTTP. Anyone who can reach this address and sees the sign-in link can read and send mail.`,
       );
     }
   }),

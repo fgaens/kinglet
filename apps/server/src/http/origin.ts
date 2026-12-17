@@ -18,6 +18,12 @@ export const allowedHostnames = (listenHost: string): ReadonlySet<string> => {
   return names;
 };
 
+export const linkHost = (listenHost: string): string => {
+  const trimmed = listenHost.trim();
+  if (UNSPECIFIED_HOSTS.has(trimmed)) return "127.0.0.1";
+  return trimmed.includes(":") && !trimmed.startsWith("[") ? `[${trimmed}]` : trimmed;
+};
+
 export const isLoopbackHost = (listenHost: string): boolean =>
   allowedHostnames(listenHost).size === LOOPBACK_HOSTNAMES.length &&
   !UNSPECIFIED_HOSTS.has(listenHost.trim());

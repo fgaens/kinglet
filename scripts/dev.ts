@@ -7,6 +7,10 @@ const env = {
   KINGLET_HOME: process.env.KINGLET_HOME ?? NodePath.join(root, ".kinglet-dev"),
 };
 
+const webPort = process.env.KINGLET_WEB_PORT ?? "5173";
+const throughWebServer = (line: string) =>
+  line.replace(/http:\/\/[^\s"/]+(\/sign-in#key=)/, `http://localhost:${webPort}$1`);
+
 const run = (name: string, color: number, cwd: string, args: ReadonlyArray<string>) => {
   const child = spawn("pnpm", args, {
     cwd: NodePath.join(root, cwd),
@@ -20,7 +24,7 @@ const run = (name: string, color: number, cwd: string, args: ReadonlyArray<strin
       buffer += chunk.toString();
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
-      for (const line of lines) out.write(`${prefix}${line}\n`);
+      for (const line of lines) out.write(`${prefix}${throughWebServer(line)}\n`);
     });
   };
   if (child.stdout) pipe(child.stdout, process.stdout);

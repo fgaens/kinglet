@@ -9,7 +9,8 @@ import * as NodeFs from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
-import { HostGuard, RpcRoute, StaticRoute } from "../src/http/HttpApp.ts";
+import { AppKey } from "../src/http/AppKey.ts";
+import { HostGuard, RpcRoute, SessionRoute, StaticRoute } from "../src/http/HttpApp.ts";
 import { OAuthRoute } from "../src/oauth/OAuthRoute.ts";
 import { makeTestApp } from "./support/testApp.ts";
 
@@ -17,8 +18,9 @@ const root = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-web-"));
 NodeFs.writeFileSync(NodePath.join(root, "index.html"), "<!doctype html><title>Kinglet</title>");
 
 const TestServer = HttpRouter.serve(
-  Layer.mergeAll(HostGuard, OAuthRoute, StaticRoute, RpcRoute),
+  Layer.mergeAll(HostGuard, OAuthRoute, StaticRoute, RpcRoute, SessionRoute),
 ).pipe(
+  Layer.provideMerge(AppKey.layer),
   Layer.provide(makeTestApp({ home: root, webDistDir: root })),
   Layer.provideMerge(NodeHttpServer.layerTest),
 );
@@ -27,7 +29,11 @@ const rawGet = (path: string, headers: Record<string, string>) =>
   HttpServer.addressFormattedWith((address) =>
     Effect.promise(
       () =>
-        new Promise<{ readonly status: number; readonly body: string }>((resolve, reject) => {
+        new Promise<{
+          readonly status: number;
+          readonly body: string;
+          readonly headers: NodeHttp.IncomingHttpHeaders;
+        }>((resolve, reject) => {
           const request = NodeHttp.request(
             `${address}${path}`,
             { headers, setHost: false },
@@ -35,7 +41,9 @@ const rawGet = (path: string, headers: Record<string, string>) =>
               let body = "";
               response.setEncoding("utf8");
               response.on("data", (chunk: string) => (body += chunk));
-              response.on("end", () => resolve({ status: response.statusCode ?? 0, body }));
+              response.on("end", () =>
+                resolve({ status: response.statusCode ?? 0, body, headers: response.headers }),
+              );
             },
           );
           request.on("error", reject);
@@ -109,12 +117,82 @@ it.layer(TestServer)("HttpApp", (it) => {
   );
 });
 
+const signInKey = Effect.map(
+  AppKey,
+  (appKey) => new URLSearchParams(new URL(appKey.signInUrl).hash.slice(1)).get("key") ?? "",
+);
+
+it.layer(TestServer)("Sign-in key", (it) => {
+  it.effect("refuses a websocket upgrade without the key", () =>
+    Effect.gen(function* () {
+      const response = yield* rawGet("/ws", { host: "localhost:4870" });
+      expect(response.status).toBe(401);
+    }),
+  );
+
+  it.effect("refuses a websocket upgrade with a wrong key", () =>
+    Effect.gen(function* () {
+      const response = yield* rawGet("/ws", {
+        host: "localhost:4870",
+        "sec-websocket-protocol": "kinglet, kinglet-key.guess",
+      });
+      expect(response.status).toBe(401);
+    }),
+  );
+
+  it.effect("ignores a key sent as a cookie", () =>
+    Effect.gen(function* () {
+      const key = yield* signInKey;
+      const response = yield* rawGet("/ws", {
+        host: "localhost:4870",
+        cookie: `kinglet_key_0=${key}; kinglet-key=${key}`,
+      });
+      expect(response.status).toBe(401);
+    }),
+  );
+
+  it.effect("reports whether a key is valid", () =>
+    Effect.gen(function* () {
+      const key = yield* signInKey;
+      const missing = yield* rawGet("/api/session", { host: "localhost:4870" });
+      expect(missing.status).toBe(401);
+      const wrong = yield* rawGet("/api/session", {
+        host: "localhost:4870",
+        authorization: "Bearer guess",
+      });
+      expect(wrong.status).toBe(401);
+      const valid = yield* rawGet("/api/session", {
+        host: "localhost:4870",
+        authorization: `Bearer ${key}`,
+      });
+      expect(valid.status).toBe(204);
+    }),
+  );
+
+  it.effect("serves the client for the sign-in link without setting a cookie", () =>
+    Effect.gen(function* () {
+      const response = yield* rawGet("/sign-in", { host: "localhost:4870", accept: "text/html" });
+      expect(response.status).toBe(200);
+      expect(response.body).toContain("<title>Kinglet</title>");
+      expect(response.headers["set-cookie"]).toBeUndefined();
+    }),
+  );
+
+  it.effect("keeps the key after # in the link", () =>
+    Effect.gen(function* () {
+      const appKey = yield* AppKey;
+      expect(appKey.signInUrl).toMatch(/^http:\/\/127\.0\.0\.1:0\/sign-in#key=[A-Za-z0-9_-]{43}$/);
+    }),
+  );
+});
+
 it.layer(TestServer)("RPC over WebSocket", (it) => {
   it.effect("answers server.getInfo on /ws", () =>
     Effect.gen(function* () {
       const url = yield* HttpServer.addressFormattedWith((address) =>
         Effect.succeed(`${address.replace(/^http/, "ws")}/ws`),
       );
+      const key = yield* signInKey;
       const info = yield* Effect.gen(function* () {
         const client = yield* RpcClient.make(KingletRpcs);
         return yield* client["server.getInfo"]();
@@ -122,7 +200,9 @@ it.layer(TestServer)("RPC over WebSocket", (it) => {
         Effect.scoped,
         Effect.provide(
           RpcClient.layerProtocolSocket().pipe(
-            Layer.provide(NodeSocket.layerWebSocket(url)),
+            Layer.provide(
+              NodeSocket.layerWebSocket(url, { protocols: ["kinglet", `kinglet-key.${key}`] }),
+            ),
             Layer.provide(RpcSerialization.layerJson),
           ),
         ),

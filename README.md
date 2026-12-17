@@ -18,6 +18,10 @@ pnpm test:it      # integration tests against GreenMail (needs Docker)
 
 `pnpm build && pnpm start` serves the built web app from the server at http://127.0.0.1:4870.
 
+The server prints a sign-in link when it starts (`pnpm dev` points it at the web dev server). Open
+it once in each browser; without it the app's socket refuses the browser. To sign every browser
+out, delete `~/.kinglet/secrets/app-key` (or the one under `$KINGLET_HOME`) and restart.
+
 | Path                 | What                                                            |
 | -------------------- | --------------------------------------------------------------- |
 | `apps/server`        | Effect 4 server: SQLite, WebSocket RPC, mail and agent adapters |
@@ -119,13 +123,17 @@ The endpoint only answers on `127.0.0.1` and while Kinglet is running. The Mac a
 between launches; if another program took it, Settings → Agent access shows the new URL. Revoke a
 token there to cut an agent off.
 
+A token's level limits what an agent can do through Kinglet. An agent that runs commands as you
+without a sandbox can read `~/.kinglet` itself, mail passwords included; keep such agents
+sandboxed and out of that folder.
+
 ## Mac app
 
 Install: download `Kinglet-<version>-universal.dmg` from
 [GitHub Releases](https://github.com/fgaens/kinglet/releases), open it and drag Kinglet to
-Applications. The app starts its own server on a free `127.0.0.1` port, keeps data in `~/.kinglet`
-(or `$KINGLET_HOME`) and updates itself from GitHub Releases. Agent CLIs (`claude`, `codex`) are
-found through your login shell's `PATH`.
+Applications. The app starts its own server on a free `127.0.0.1` port, signs in to it by itself,
+keeps data in `~/.kinglet` (or `$KINGLET_HOME`) and updates itself from GitHub Releases. Agent CLIs
+(`claude`, `codex`) are found through your login shell's `PATH`.
 
 Build locally:
 
