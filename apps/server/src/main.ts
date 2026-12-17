@@ -6,7 +6,7 @@ import { AgentLive } from "./agents/AgentLayer.ts";
 import { McpRoute } from "./agents/mcp/McpRoute.ts";
 import { ServerConfig } from "./config/ServerConfig.ts";
 import { AppKey } from "./http/AppKey.ts";
-import { HostGuard, RpcRoute, SignInRoute, StaticRoute } from "./http/HttpApp.ts";
+import { HostGuard, RpcRoute, SessionRoute, StaticRoute } from "./http/HttpApp.ts";
 import { isLoopbackHost } from "./http/origin.ts";
 import { MailLive } from "./mail/MailLayer.ts";
 import { OAuthRoute } from "./oauth/OAuthRoute.ts";
@@ -24,7 +24,7 @@ const AppServices = RpcHandlersLive.pipe(
 const Routes = Layer.mergeAll(
   HostGuard,
   RpcRoute,
-  SignInRoute,
+  SessionRoute,
   McpRoute,
   OAuthRoute,
   StaticRoute,

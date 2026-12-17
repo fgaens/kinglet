@@ -1,32 +1,67 @@
-import { Effect } from "effect";
-import { describe, expect, it, vi } from "vitest";
-import { signInWhenSignedOut } from "../src/rpc/session.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { isSignedOut, socketProtocols, storedKey, takeKeyFromUrl } from "../src/rpc/session.ts";
 
-const answering = (status: number) =>
-  vi.fn<typeof fetch>(() => Promise.resolve(new Response(null, { status })));
+const key = "qzRgvAnDIuGaubQst1xYodRon7Ys2SNkeeDoy7NK5do";
 
-describe("signInWhenSignedOut", () => {
-  it("opens the sign-in page when the server says the browser is signed out", async () => {
+afterEach(() => {
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
+});
+
+describe("takeKeyFromUrl", () => {
+  it("keeps the key from the sign-in link and drops it from the address", () => {
+    window.history.replaceState(null, "", `/sign-in#key=${key}`);
+    takeKeyFromUrl();
+    expect(storedKey()).toBe(key);
+    expect(window.location.pathname).toBe("/");
+    expect(window.location.hash).toBe("");
+  });
+
+  it("ignores a malformed key but still leaves the sign-in address", () => {
+    localStorage.setItem("kinglet-key", key);
+    window.history.replaceState(null, "", "/sign-in#key=guess");
+    takeKeyFromUrl();
+    expect(storedKey()).toBe(key);
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("leaves other addresses alone", () => {
+    window.history.replaceState(null, "", `/#key=${key}`);
+    takeKeyFromUrl();
+    expect(storedKey()).toBeNull();
+    expect(window.location.hash).toBe(`#key=${key}`);
+  });
+});
+
+describe("socketProtocols", () => {
+  it("offers the key as a second protocol", () => {
+    expect(socketProtocols(key)).toEqual(["kinglet", `kinglet-key.${key}`]);
+    expect(socketProtocols(null)).toEqual(["kinglet"]);
+  });
+});
+
+describe("isSignedOut", () => {
+  const answering = (status: number) =>
+    vi.fn<typeof fetch>(() => Promise.resolve(new Response(null, { status })));
+
+  it("is signed out without a key, without asking the server", async () => {
+    const request = answering(204);
+    expect(await isSignedOut(null, request)).toBe(true);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("asks the server with the key", async () => {
     const request = answering(401);
-    const open = vi.fn();
-    await Effect.runPromise(signInWhenSignedOut(request, open));
+    expect(await isSignedOut(key, request)).toBe(true);
     expect(request).toHaveBeenCalledWith(
       "/api/session",
-      expect.objectContaining({ cache: "no-store" }),
+      expect.objectContaining({ headers: { authorization: `Bearer ${key}` } }),
     );
-    expect(open).toHaveBeenCalledWith("/sign-in");
+    expect(await isSignedOut(key, answering(204))).toBe(false);
   });
 
-  it("stays when the browser is signed in", async () => {
-    const open = vi.fn();
-    await Effect.runPromise(signInWhenSignedOut(answering(204), open));
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it("stays when the server can't be reached", async () => {
-    const open = vi.fn();
+  it("is not signed out when the server can't be reached", async () => {
     const request = vi.fn<typeof fetch>(() => Promise.reject(new TypeError("Failed to fetch")));
-    await Effect.runPromise(signInWhenSignedOut(request, open));
-    expect(open).not.toHaveBeenCalled();
+    expect(await isSignedOut(key, request)).toBe(false);
   });
 });

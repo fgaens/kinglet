@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect";
 import { expect } from "vitest";
 import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
-import { AppKey, cookieValue } from "../src/http/AppKey.ts";
+import { AppKey, bearerKey, keysInProtocols } from "../src/http/AppKey.ts";
 import { linkHost } from "../src/http/origin.ts";
 import { SecretStore } from "../src/secrets/SecretStore.ts";
 import { makeTempHome, testConfig } from "./support/testApp.ts";
@@ -34,7 +34,7 @@ it.effect("replaces a malformed key file", () =>
     NodeFs.mkdirSync(NodePath.join(home, "secrets"), { recursive: true });
     NodeFs.writeFileSync(keyFile(home), "short");
     const link = yield* linkIn(home);
-    const key = new URL(link).searchParams.get("key") ?? "";
+    const key = new URLSearchParams(new URL(link).hash.slice(1)).get("key") ?? "";
     expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(NodeFs.readFileSync(keyFile(home), "utf8")).toBe(key);
   }),
@@ -46,15 +46,21 @@ it("matches only the exact key", () => {
   expect(appKey.matches("k".repeat(42))).toBe(false);
   expect(appKey.matches("")).toBe(false);
   expect(appKey.matches(null)).toBe(false);
-  expect(appKey.signedIn(`kinglet_key_4870=${"k".repeat(43)}`)).toBe(true);
-  expect(appKey.signedIn(`kinglet_key_4871=${"k".repeat(43)}`)).toBe(false);
-  expect(appKey.signedIn(undefined)).toBe(false);
+  expect(appKey.matches(undefined)).toBe(false);
 });
 
-it("reads one cookie from a cookie header", () => {
-  expect(cookieValue("a=1; kinglet_key_4870=abc ; b=2", "kinglet_key_4870")).toBe("abc");
-  expect(cookieValue("xkinglet_key_4870=abc", "kinglet_key_4870")).toBeUndefined();
-  expect(cookieValue(undefined, "kinglet_key_4870")).toBeUndefined();
+it("reads the keys a websocket handshake offers", () => {
+  expect(keysInProtocols("kinglet, kinglet-key.abc")).toEqual(["abc"]);
+  expect(keysInProtocols("kinglet-key.x,kinglet-key.y")).toEqual(["x", "y"]);
+  expect(keysInProtocols("kinglet")).toEqual([]);
+  expect(keysInProtocols(undefined)).toEqual([]);
+});
+
+it("reads a bearer key", () => {
+  expect(bearerKey("Bearer abc")).toBe("abc");
+  expect(bearerKey("bearer abc")).toBe("abc");
+  expect(bearerKey("Basic abc")).toBeUndefined();
+  expect(bearerKey(undefined)).toBeUndefined();
 });
 
 it("uses an address a browser can open in the link", () => {

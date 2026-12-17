@@ -56,25 +56,29 @@ routes) and the typed RPC protocol over WebSocket at `/ws`.
 
 ### Requirement: Sign-in key
 The server SHALL keep a random sign-in key in its data directory, create it on start when it is
-missing or malformed, and print a sign-in link `http://<host>:<port>/sign-in?key=<key>` when it
-starts. It SHALL answer a WebSocket upgrade at `/ws` with 401 unless the request carries the key in
-the cookie `kinglet_key_<port>`. `GET /sign-in` with the key SHALL set that cookie (`HttpOnly`,
-`SameSite=Strict`, `Path=/`) and redirect to `/`; without the key or with a wrong key it SHALL show
-a page that explains where to find the link and set no cookie. `GET /api/session` SHALL answer 204
-with the cookie and 401 without it. The OAuth callback and the MCP endpoint SHALL NOT require the
-cookie.
+missing or malformed, and print a sign-in link `http://<host>:<port>/sign-in#key=<key>` when it
+starts; the key SHALL follow `#` so it never reaches a server or a `Referer`. It SHALL answer a
+WebSocket upgrade at `/ws` with 401 unless the handshake offers the subprotocol
+`kinglet-key.<key>`, and SHALL NOT accept the key from a cookie. `GET /api/session` SHALL answer 204
+for the key in `Authorization: Bearer <key>` and 401 otherwise. The OAuth callback and the MCP
+endpoint SHALL NOT require the key.
 
 #### Scenario: Socket without the key
-- **WHEN** a program without the cookie opens `ws://127.0.0.1:4870/ws` without an `Origin`
+- **WHEN** a program opens `ws://127.0.0.1:4870/ws` without an `Origin` and without the key
 - **THEN** the upgrade is answered with 401
 
 #### Scenario: Sign in with the link
 - **WHEN** a browser opens the link the server printed
-- **THEN** it gets the cookie, lands on `/` and its WebSocket connects
+- **THEN** the client keeps the key for that address, the address bar shows `/` and the socket
+  connects
 
 #### Scenario: Wrong key
-- **WHEN** a browser opens `/sign-in?key=guess`
-- **THEN** it gets a 403 page and no cookie
+- **WHEN** a handshake offers `kinglet-key.guess`
+- **THEN** the upgrade is answered with 401
+
+#### Scenario: Other local server
+- **WHEN** a browser signed in at `http://127.0.0.1:4870` opens a page on `http://127.0.0.1:3000`
+- **THEN** that request carries nothing that grants access to Kinglet
 
 #### Scenario: Restart
 - **WHEN** the server restarts

@@ -12,6 +12,7 @@ import { Sidebar } from "./components/mail/Sidebar.tsx";
 import { SettingsOverlay } from "./components/settings/SettingsOverlay.tsx";
 import { AppShell } from "./components/shell/AppShell.tsx";
 import { Notice } from "./components/shell/Notice.tsx";
+import { SignInNotice } from "./components/shell/SignInNotice.tsx";
 import { useDesktopNotifications } from "./hooks/useDesktopNotifications.ts";
 import { useMailShortcuts } from "./hooks/useMailShortcuts.ts";
 import { useMessageActions } from "./hooks/useMessageActions.ts";
@@ -95,6 +96,7 @@ export function App() {
       <FocusReply />
       <SettingsOverlay />
       <Notice />
+      <SignInNotice />
     </>
   );
 }

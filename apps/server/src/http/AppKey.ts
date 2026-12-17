@@ -6,42 +6,36 @@ import { linkHost } from "./origin.ts";
 
 const SECRET_KEY = "app-key";
 const KEY_FORMAT = /^[A-Za-z0-9_-]{43}$/;
-const COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
 
 export const SIGN_IN_PATH = "/sign-in";
 export const SESSION_PATH = "/api/session";
+export const KEY_PROTOCOL_PREFIX = "kinglet-key.";
 
 const digest = (value: string) => NodeCrypto.createHash("sha256").update(value).digest();
 
-export const cookieValue = (header: string | undefined, name: string) => {
-  for (const part of (header ?? "").split(";")) {
-    const separator = part.indexOf("=");
-    if (separator !== -1 && part.slice(0, separator).trim() === name) {
-      return part.slice(separator + 1).trim();
-    }
-  }
-  return undefined;
-};
+export const keysInProtocols = (header: string | undefined) =>
+  (header ?? "")
+    .split(",")
+    .map((protocol) => protocol.trim())
+    .filter((protocol) => protocol.startsWith(KEY_PROTOCOL_PREFIX))
+    .map((protocol) => protocol.slice(KEY_PROTOCOL_PREFIX.length));
+
+export const bearerKey = (header: string | undefined) =>
+  /^Bearer\s+(\S+)$/i.exec(header ?? "")?.[1];
 
 export class AppKey extends Context.Service<
   AppKey,
   {
     readonly signInUrl: string;
     readonly matches: (candidate: string | null | undefined) => boolean;
-    readonly signedIn: (cookieHeader: string | undefined) => boolean;
-    readonly setCookie: string;
   }
 >()("kinglet/http/AppKey") {
   static readonly make = (key: string, host: string, port: number) => {
     const expected = digest(key);
-    const cookieName = `kinglet_key_${port}`;
-    const matches = (candidate: string | null | undefined) =>
-      typeof candidate === "string" && NodeCrypto.timingSafeEqual(digest(candidate), expected);
     return AppKey.of({
-      signInUrl: `http://${linkHost(host)}:${port}${SIGN_IN_PATH}?key=${key}`,
-      matches,
-      signedIn: (cookieHeader) => matches(cookieValue(cookieHeader, cookieName)),
-      setCookie: `${cookieName}=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${COOKIE_MAX_AGE_SECONDS}`,
+      signInUrl: `http://${linkHost(host)}:${port}${SIGN_IN_PATH}#key=${key}`,
+      matches: (candidate) =>
+        typeof candidate === "string" && NodeCrypto.timingSafeEqual(digest(candidate), expected),
     });
   };
 

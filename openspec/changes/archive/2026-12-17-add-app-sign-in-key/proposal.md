@@ -9,14 +9,16 @@ token with more rights than the one it was given.
 ## What Changes
 
 - The server keeps a random sign-in key in its data directory and creates it on first start.
-- `/ws` accepts only requests that carry the key in a cookie; other upgrades get 401.
-- `GET /sign-in?key=…` sets that cookie and redirects to the app. The server prints this link when
-  it starts.
-- `GET /api/session` answers 204 with a valid cookie and 401 without.
+- `/ws` accepts only handshakes that offer the key as the subprotocol `kinglet-key.<key>`; other
+  upgrades get 401.
+- The server prints `http://<host>:<port>/sign-in#key=…` when it starts. The web client keeps the
+  key from that link for that address and offers it on every connection.
+- `GET /api/session` answers 204 for a valid key in `Authorization: Bearer` and 401 otherwise.
 - The Mac app reads the link from its server and opens the window with it, so it signs in without
   showing the key.
-- `pnpm dev` prints the link with the web dev server's address.
-- The web client opens the sign-in page when it can't connect because it isn't signed in.
+- `pnpm dev` prints the link with the web dev server's address and stops when that port is taken.
+  Vite no longer serves `.kinglet-dev`, which holds the dev key and mail passwords.
+- The web client shows a sign-in screen when it has no key or the server rejects it.
 
 ## Non-goals
 
@@ -36,4 +38,4 @@ None.
 
 - `server-runtime`: the RPC socket requires the sign-in key.
 - `desktop-app`: the window signs in with the server's key.
-- `app-shell`: the client opens the sign-in page when it isn't signed in.
+- `app-shell`: the client shows a sign-in screen when it isn't signed in.

@@ -1,4 +1,4 @@
-const SIGN_IN_LINK = /http:\/\/[^\s"/]+\/sign-in\?key=[A-Za-z0-9_-]+/;
+const SIGN_IN_LINK = /http:\/\/[^\s"/]+\/sign-in#key=[A-Za-z0-9_-]+/;
 
 export const signInLink = (line: string) => SIGN_IN_LINK.exec(line)?.[0] ?? null;
 

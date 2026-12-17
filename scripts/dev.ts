@@ -9,7 +9,7 @@ const env = {
 
 const webPort = process.env.KINGLET_WEB_PORT ?? "5173";
 const throughWebServer = (line: string) =>
-  line.replace(/http:\/\/[^\s"/]+(\/sign-in\?key=)/, `http://localhost:${webPort}$1`);
+  line.replace(/http:\/\/[^\s"/]+(\/sign-in#key=)/, `http://localhost:${webPort}$1`);
 
 const run = (name: string, color: number, cwd: string, args: ReadonlyArray<string>) => {
   const child = spawn("pnpm", args, {

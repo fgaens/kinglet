@@ -9,20 +9,27 @@ the socket is the only way in for other accounts on the Mac and for other device
 - **One key, kept in the secret store.** `app-key` holds 32 random bytes in base64url, created when
   it is missing or malformed. A fixed key keeps a browser signed in across server restarts, which
   `pnpm dev` does on every saved file. Deleting the file and restarting signs every browser out.
-- **A cookie, not a header.** Browsers send cookies with the WebSocket handshake, so the web client
-  needs no change to connect. The cookie is `HttpOnly`, `SameSite=Strict`, `Path=/`, kept for 400
-  days, and named `kinglet_key_<port>` so servers on other ports don't overwrite each other.
-  Compared in constant time.
-- **The link is printed, not stored elsewhere.** The server logs
-  `Open http://<host>:<port>/sign-in?key=…` at start. The Mac app finds the key in that line,
-  leaves the line out of its own output and error dialogs, and loads the link in its window.
-  `scripts/dev.ts` rewrites the address to the Vite server, which proxies `/sign-in`.
-- **A probe for the web client.** A browser can't read why a WebSocket upgrade failed. After a failed
-  connection the client asks `/api/session`; on 401 it goes to `/sign-in`, which explains where to
-  find the link.
+- **Not a cookie.** Browsers send a cookie to every port of a host, so a page from another local
+  server I open, such as an agent's dev server on `localhost:3000`, would receive it. The client
+  keeps the key in `localStorage`, which is separate per address and port, and offers it as the
+  WebSocket subprotocol `kinglet-key.<key>` next to `kinglet`. The server's WebSocket library picks
+  the first offered protocol, `kinglet`. Compared in constant time on SHA-256 digests.
+- **The key after `#`.** The server logs `Sign in from a browser: http://<host>:<port>/sign-in#key=…`
+  at start. `/sign-in` is a client route: the client stores the key and replaces the address with
+  `/`. The fragment never reaches a server, a proxy log or a `Referer`.
+- **The Mac app reads the link from the log.** It leaves the line out of its own output and error
+  dialogs, accepts only a link for its own address and loads it in its window. `scripts/dev.ts`
+  rewrites the address to the Vite server; Vite has `strictPort` so that address is right.
+- **A probe for the sign-in screen.** A browser can't read why a WebSocket upgrade failed. After a
+  failed connection the client asks `/api/session` with its key; on 401, or without a key, it shows
+  the sign-in screen.
+- **Vite denies `.kinglet-dev`.** Vite serves any workspace file under `/@fs`, including the dev data
+  folder. The deny list repeats Vite's defaults, because setting it replaces them.
 
 ## Risks
 
-- The key is in the browser history through the link's query string. The redirect sets
-  `Referrer-Policy: no-referrer`. Anyone who can read the history can read the data directory too.
+- The link is in the browser history, which may sync to other devices. The key is useless without
+  network access to the server.
+- A script running in Kinglet's page can read the key. Such a script can already use the open
+  socket.
 - The key is a file next to the mail passwords. A program that can read it could already read those.

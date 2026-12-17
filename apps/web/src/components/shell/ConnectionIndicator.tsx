@@ -5,12 +5,14 @@ const labels: Record<ConnectionState, string> = {
   connecting: "Connecting",
   connected: "Connected",
   disconnected: "Reconnecting",
+  signedOut: "Not signed in",
 };
 
 const dotClass: Record<ConnectionState, string> = {
   connecting: "bg-warning",
   connected: "bg-success",
   disconnected: "bg-danger",
+  signedOut: "bg-danger",
 };
 
 export function ConnectionIndicator() {

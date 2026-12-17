@@ -3,9 +3,9 @@ import { KingletRpcs } from "@kinglet/contracts";
 import { Effect, Layer, Schedule } from "effect";
 import { Atom, AtomRpc } from "effect/reactivity";
 import { RpcClient, RpcSerialization } from "effect/rpc";
-import { signInWhenSignedOut } from "./session.ts";
+import { isSignedOut, socketProtocols, storedKey } from "./session.ts";
 
-export type ConnectionState = "connecting" | "connected" | "disconnected";
+export type ConnectionState = "connecting" | "connected" | "disconnected" | "signedOut";
 
 export const connectionStateAtom = Atom.make<ConnectionState>("connecting").pipe(Atom.keepAlive);
 
@@ -22,7 +22,11 @@ export class KingletClient extends AtomRpc.Service<KingletClient>()("KingletClie
     return RpcClient.layerProtocolSocket({
       retryTransientErrors: true,
       retryPolicy: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("5 seconds")]),
-      onTransientError: () => Effect.andThen(setState("disconnected"), signInWhenSignedOut()),
+      onTransientError: () =>
+        Effect.flatMap(
+          Effect.promise(() => isSignedOut(storedKey())),
+          (signedOut) => setState(signedOut ? "signedOut" : "disconnected"),
+        ),
     }).pipe(
       Layer.provide(
         Layer.succeed(RpcClient.ConnectionHooks, {
@@ -30,7 +34,9 @@ export class KingletClient extends AtomRpc.Service<KingletClient>()("KingletClie
           onDisconnect: setState("disconnected"),
         }),
       ),
-      Layer.provide(BrowserSocket.layerWebSocket(wsUrl())),
+      Layer.provide(
+        BrowserSocket.layerWebSocket(wsUrl(), { protocols: socketProtocols(storedKey()) }),
+      ),
       Layer.provide(RpcSerialization.layerJson),
     );
   },
