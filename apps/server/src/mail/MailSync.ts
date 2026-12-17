@@ -417,6 +417,39 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const syncFolder = Effect.fn("MailSync.syncFolder")(function* (mailboxId: MailboxId) {
+    const mailbox = yield* requireMailbox(mailboxId);
+    if (mailbox.synced && mailbox.uidValidity !== null) return;
+    if (!mailbox.synced) yield* store.markSynced(mailbox.id);
+    const result = yield* withConnection(mailbox.accountId, (connection) =>
+      Effect.gen(function* () {
+        const synced = yield* syncMailbox(connection, mailbox);
+        const missing = yield* store.messagesWithoutBody(mailbox.id, BODY_PREFETCH);
+        const saved = yield* fetchBodies(
+          connection,
+          mailbox,
+          missing.map((message) => ({
+            id: message.summary.id,
+            uid: message.uid,
+            size: message.summary.size,
+          })),
+          { skipUnreadable: true },
+        );
+        return { ...synced, changed: synced.changed || saved > 0 };
+      }),
+    ).pipe(Effect.mapError(toMailError));
+    if (result.changed) {
+      yield* events.publish({
+        _tag: "MessagesChanged",
+        accountId: mailbox.accountId,
+        mailboxIds: [mailbox.id],
+      });
+    }
+    if (result.countsChanged) {
+      yield* events.publish({ _tag: "MailboxesChanged", accountId: mailbox.accountId });
+    }
+  });
+
   const loadOlderIn = (mailbox: StoredMailbox) =>
     Effect.gen(function* () {
       const bounds = yield* store.uidBounds(mailbox.id);
@@ -501,6 +534,7 @@ const make = Effect.gen(function* () {
     stop,
     trigger,
     openMailbox,
+    syncFolder,
     loadOlder,
     getDetail,
     withConnection,

@@ -1,6 +1,8 @@
 import {
   AccountId,
   bodyAsText,
+  FollowUpDays,
+  FollowUpId,
   formatAddressInput,
   MailboxId,
   MessageId,
@@ -25,6 +27,7 @@ import { Tool, Toolkit } from "effect/ai";
 import { MailActions } from "../../mail/MailActions.ts";
 import { MailComposer } from "../../mail/MailComposer.ts";
 import { MailDestinations } from "../../mail/MailDestinations.ts";
+import { MailFollowUps } from "../../mail/MailFollowUps.ts";
 import { MailScreener } from "../../mail/MailScreener.ts";
 import { MailStore, type StoredMailbox, type StoredMessage } from "../../mail/MailStore.ts";
 import { MailSync } from "../../mail/MailSync.ts";
@@ -52,6 +55,8 @@ export const NO_ASK_REFUSAL =
 const ToolFailure = Schema.Struct({ error: Schema.String });
 
 const MAX_BODY_CHARS = 20_000;
+
+const FOLDER_SYNC_LIMIT = "30 seconds";
 
 const AccountInfo = Schema.Struct({
   id: Schema.String,
@@ -115,7 +120,7 @@ const ListFolders = Tool.make("list_folders", {
 
 const SearchMessages = Tool.make("search_messages", {
   description:
-    "Search the user's mail, newest first. Every word of the query must appear in the subject, sender, recipients or text. Without a query it lists the newest messages.",
+    "Search the user's mail, newest first. Every word of the query must appear in the subject, sender, recipients or text; the text is only known for messages Kinglet has downloaded, such as the newest 50 of a synced folder and messages that were opened or read. Without a query it lists the newest messages. A folder Kinglet does not sync yet, such as Sent, is synced first; that covers its newest 500 messages.",
   parameters: Schema.Struct({
     query: Schema.optional(Schema.String),
     accountId: Schema.optional(AccountId),
@@ -181,7 +186,7 @@ const DeleteMessages = Tool.make("delete_messages", {
 
 const SendEmail = Tool.make("send_email", {
   description:
-    "Send an email. The text is Markdown: it is sent as written for plain-text readers and rendered to HTML. Recipients are comma separated, e.g. `Jane Doe <jane@example.com>, bob@example.com`. Pass replyToMessageId to answer a message in its thread. The account's signature is added for you; do not write one. Asks the user first.",
+    "Send an email. The text is Markdown: it is sent as written for plain-text readers and rendered to HTML. Recipients are comma separated, e.g. `Jane Doe <jane@example.com>, bob@example.com`. Pass replyToMessageId to answer a message in its thread. Pass followUpDays (1 to 30) to put the sent message in Waiting and remind the user when nobody replies within that many days. The account's signature is added for you; do not write one. Asks the user first.",
   parameters: Schema.Struct({
     to: Schema.String,
     cc: Schema.optional(Schema.String),
@@ -190,6 +195,7 @@ const SendEmail = Tool.make("send_email", {
     text: Schema.String,
     accountId: Schema.optional(AccountId),
     replyToMessageId: Schema.optional(MessageId),
+    followUpDays: Schema.optional(FollowUpDays),
   }),
   success: Schema.Struct({
     sent: Schema.Boolean,
@@ -334,6 +340,50 @@ const RemoveFromReplyLater = Tool.make("remove_from_reply_later", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const WaitingInfo = Schema.Struct({
+  id: Schema.String,
+  accountId: Schema.String,
+  subject: Schema.String,
+  to: Schema.String,
+  sentAt: Schema.String,
+  remindAt: Schema.String,
+  due: Schema.Boolean,
+  messageId: Schema.NullOr(Schema.String),
+});
+
+const ListWaiting = Tool.make("list_waiting", {
+  description:
+    "List Waiting: sent mail the user expects a reply to, soonest reminder first, with the recipients, when it was sent, when the user is reminded, whether that reminder is due and the id of the sent message (messageId) when Kinglet has it. A reply that refers to the message removes it from Waiting.",
+  success: Schema.Struct({ entries: Schema.Array(WaitingInfo) }),
+  failure: ToolFailure,
+})
+  .annotate(Tool.Title, "List Waiting")
+  .annotate(Tool.Readonly, true);
+
+const AddToWaiting = Tool.make("add_to_waiting", {
+  description:
+    "Put a sent message in Waiting and remind the user when nobody replies within days (1 to 30). Works for mail sent from other apps too: find it with search_messages in the Sent folder. Only replies that arrive after it is added count; lastReplyAt is the date of the newest reply already received, if any, so read that reply before you decide. Adding a message that is already waiting moves its reminder. Asks the user first.",
+  parameters: Schema.Struct({ messageId: MessageId, days: FollowUpDays }),
+  success: Schema.Struct({ id: Schema.String, lastReplyAt: Schema.NullOr(Schema.String) }),
+  failure: ToolFailure,
+  dependencies: [McpCaller],
+})
+  .annotate(Tool.Title, "Add to Waiting")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const RemoveFromWaiting = Tool.make("remove_from_waiting", {
+  description:
+    "Remove a message from Waiting by its entry id from list_waiting, for example when it was answered in a mail that does not refer to it. Its mail is not changed. Asks the user first.",
+  parameters: Schema.Struct({ id: FollowUpId }),
+  success: Schema.Struct({ removed: Schema.Boolean }),
+  failure: ToolFailure,
+  dependencies: [McpCaller],
+})
+  .annotate(Tool.Title, "Remove from Waiting")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
 const AskOption = Schema.Struct({
   label: Schema.String.check(Schema.isMinLength(1)),
   description: Schema.String,
@@ -378,6 +428,9 @@ export const MailToolkit = Toolkit.make(
   ListReplyLater,
   AddToReplyLater,
   RemoveFromReplyLater,
+  ListWaiting,
+  AddToWaiting,
+  RemoveFromWaiting,
   AskUser,
 );
 
@@ -442,6 +495,22 @@ const describe = (messages: ReadonlyArray<StoredMessage>) =>
 
 const count = (n: number) => (n === 1 ? "1 message" : `${n} messages`);
 
+const reminder = (days: number) =>
+  `Reminder: in ${days === 1 ? "1 day" : `${days} days`} without a reply`;
+
+const waitingLine = (subject: string, to: ReadonlyArray<Address>) =>
+  `• "${subject || "(no subject)"}" to ${formatAddressInput(to) || "no recipients"}`;
+
+export const withinSyncLimit = <R>(syncing: Effect.Effect<void, { readonly message: string }, R>) =>
+  syncing.pipe(
+    Effect.mapError((error) => ({ error: `The folder could not be synced: ${error.message}` })),
+    Effect.timeoutOrElse({
+      duration: FOLDER_SYNC_LIMIT,
+      orElse: () =>
+        fail("The folder could not be synced within 30 seconds. Try again in a moment."),
+    }),
+  );
+
 const addresses = (field: string, input: string | undefined) => {
   const parsed = parseAddressList(input ?? "");
   return parsed.invalid.length > 0
@@ -459,6 +528,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
     const screener = yield* MailScreener;
     const destinations = yield* MailDestinations;
     const replyLater = yield* ReplyLater;
+    const followUps = yield* MailFollowUps;
 
     const approved = (request: ApprovalRequest, never?: string) =>
       Effect.gen(function* () {
@@ -537,15 +607,23 @@ export const MailToolHandlers = MailToolkit.toLayer(
           .listMailboxes(accountId)
           .pipe(Effect.map((mailboxes) => ({ folders: mailboxes.map(folderInfo) }))),
       search_messages: (input) =>
-        store
-          .searchMessages({
+        Effect.gen(function* () {
+          if (input.folderId !== undefined) {
+            const folder = yield* store.getMailbox(input.folderId);
+            if (Option.isNone(folder)) return yield* fail("Folder not found");
+            if (input.accountId !== undefined && folder.value.accountId !== input.accountId)
+              return yield* fail("This folder belongs to another account");
+            yield* withinSyncLimit(sync.syncFolder(input.folderId));
+          }
+          const messages = yield* store.searchMessages({
             query: input.query,
             accountId: input.accountId,
             mailboxId: input.folderId,
             unreadOnly: input.unreadOnly,
             limit: input.limit ?? 20,
-          })
-          .pipe(Effect.map((messages) => ({ messages: messages.map(messageInfo) }))),
+          });
+          return { messages: messages.map(messageInfo) };
+        }),
       read_message: ({ messageId }) =>
         Effect.gen(function* () {
           const detail = yield* sync
@@ -640,6 +718,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
             ...(cc.length > 0 ? [`Cc: ${formatAddressInput(cc)}`] : []),
             ...(bcc.length > 0 ? [`Bcc: ${formatAddressInput(bcc)}`] : []),
             `Subject: ${input.subject}`,
+            ...(input.followUpDays === undefined ? [] : [reminder(input.followUpDays)]),
             "",
             text,
           ];
@@ -653,6 +732,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
               subject: input.subject,
               text,
               replyToMessageId: input.replyToMessageId ?? null,
+              ...(input.followUpDays === undefined ? {} : { followUpDays: input.followUpDays }),
             })
             .pipe(Effect.mapError(failure));
           return {
@@ -782,6 +862,46 @@ export const MailToolHandlers = MailToolkit.toLayer(
             detail: `Remove from Reply later:\n• "${entry.subject || "(no subject)"}" from ${formatAddressInput(entry.from) || "unknown sender"}`,
           });
           yield* replyLater.remove([id]).pipe(Effect.mapError(failure));
+          return { removed: true };
+        }),
+      list_waiting: () =>
+        followUps.listWaiting.pipe(
+          Effect.map((entries) => ({
+            entries: entries.map((entry) => ({
+              id: entry.id,
+              accountId: entry.accountId,
+              subject: entry.subject,
+              to: formatAddressInput(entry.to),
+              sentAt: entry.sentAt,
+              remindAt: entry.remindAt,
+              due: entry.due,
+              messageId: entry.messageId,
+            })),
+          })),
+        ),
+      add_to_waiting: ({ messageId, days }) =>
+        Effect.gen(function* () {
+          const { message } = yield* followUps
+            .sentMessage(messageId)
+            .pipe(Effect.mapError(failure));
+          yield* approved({
+            toolName: "add_to_waiting",
+            detail: `Add to Waiting:\n${waitingLine(message.summary.subject, [
+              ...message.summary.to,
+              ...message.summary.cc,
+            ])}\n${reminder(days)}`,
+          });
+          return yield* followUps.add(messageId, days).pipe(Effect.mapError(failure));
+        }),
+      remove_from_waiting: ({ id }) =>
+        Effect.gen(function* () {
+          const entry = (yield* followUps.list).find((candidate) => candidate.id === id);
+          if (entry === undefined) return yield* fail("This message is not in Waiting");
+          yield* approved({
+            toolName: "remove_from_waiting",
+            detail: `Remove from Waiting:\n${waitingLine(entry.subject, entry.to)}`,
+          });
+          yield* followUps.dismiss(id).pipe(Effect.mapError(failure));
           return { removed: true };
         }),
       ask_user: (input) =>
