@@ -12,6 +12,7 @@ export default defineConfig({
       "/ws": { target: `ws://127.0.0.1:${serverPort}`, ws: true },
       "/api": { target: `http://127.0.0.1:${serverPort}` },
       "/oauth": { target: `http://127.0.0.1:${serverPort}` },
+      "/sign-in": { target: `http://127.0.0.1:${serverPort}` },
     },
   },
   build: { target: "es2024", chunkSizeWarningLimit: 800 },

@@ -91,7 +91,7 @@ const createWindow = (url: string) => {
 
 const focusWindow = () => {
   if (server === null) return;
-  const window = mainWindow ?? createWindow(server.url);
+  const window = mainWindow ?? createWindow(server.signInUrl);
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
@@ -150,7 +150,7 @@ const boot = async () => {
     app.exit(1);
   });
   restrictPermissions(server.url);
-  createWindow(server.url);
+  createWindow(server.signInUrl);
 };
 
 const shutdown = async () => {

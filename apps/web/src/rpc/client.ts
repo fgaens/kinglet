@@ -3,6 +3,7 @@ import { KingletRpcs } from "@kinglet/contracts";
 import { Effect, Layer, Schedule } from "effect";
 import { Atom, AtomRpc } from "effect/reactivity";
 import { RpcClient, RpcSerialization } from "effect/rpc";
+import { signInWhenSignedOut } from "./session.ts";
 
 export type ConnectionState = "connecting" | "connected" | "disconnected";
 
@@ -21,7 +22,7 @@ export class KingletClient extends AtomRpc.Service<KingletClient>()("KingletClie
     return RpcClient.layerProtocolSocket({
       retryTransientErrors: true,
       retryPolicy: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("5 seconds")]),
-      onTransientError: () => setState("disconnected"),
+      onTransientError: () => Effect.andThen(setState("disconnected"), signInWhenSignedOut()),
     }).pipe(
       Layer.provide(
         Layer.succeed(RpcClient.ConnectionHooks, {
