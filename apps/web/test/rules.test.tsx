@@ -6,14 +6,18 @@ import {
   type MailboxId,
   type MailRule,
   type MailRuleId,
-  type RuleScope,
+  type RuleFolderScope,
   type ThreadItemId,
 } from "@kinglet/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UserMessageView } from "../src/components/assistant/AssistantPanel.tsx";
-import { RUN_NEEDS_AGENT, RulesForm } from "../src/components/settings/RulesSection.tsx";
+import {
+  NEW_MAIL_NEEDS_TRIAGE,
+  RUN_NEEDS_AGENT,
+  RulesForm,
+} from "../src/components/settings/RulesSection.tsx";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -49,6 +53,7 @@ const newsletters: MailRule = {
   prompt: "Move newsletters from news@example.org to Trash.",
   accountIds: [],
   level: "cleanup",
+  onNewMail: false,
 };
 
 const today = new Date(2026, 11, 16, 9, 30);
@@ -62,6 +67,7 @@ const form = (
     accounts={accounts}
     mailboxes={mailboxes}
     agentAvailable
+    autoTriage
     today={today}
     newId={() => "r9" as MailRuleId}
     onSave={vi.fn(async () => null)}
@@ -103,6 +109,8 @@ const submit = async (label: string) => {
 
 const nameField = () => document.querySelector<HTMLInputElement>("#rule-name")!;
 const promptField = () => document.querySelector<HTMLTextAreaElement>("#rule-prompt")!;
+const newMailSwitch = () =>
+  document.querySelector<HTMLElement>('[role="switch"][aria-labelledby="rule-on-new-mail-label"]')!;
 
 describe("Rules list", () => {
   it("shows a loading note and an empty state", () => {
@@ -176,6 +184,59 @@ describe("Rules list", () => {
     expect(dialog()).toBeNull();
   });
 
+  it("lets a rule run on new mail while automatic triage is on", async () => {
+    const onSave = vi.fn(async (_rules: ReadonlyArray<MailRule>) => null);
+    render(form([newsletters], { onSave }));
+    click(buttonIn(container, "Edit Newsletters"));
+    const toggle = newMailSwitch();
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(toggle.getAttribute("aria-disabled")).not.toBe("true");
+    click(toggle);
+    await submit("Save");
+    expect(onSave).toHaveBeenCalledWith([{ ...newsletters, onNewMail: true }]);
+    render(form([{ ...newsletters, onNewMail: true }], { onSave }));
+    expect(container.querySelector("li span")?.textContent).toBe(
+      "Newsletters · Clean up · All accounts · New mail",
+    );
+    expect(container.textContent).not.toContain("does not run on new mail");
+  });
+
+  it("keeps the switch but says why it waits while automatic triage is off", async () => {
+    const onSave = vi.fn(async (_rules: ReadonlyArray<MailRule>) => null);
+    const receipts = {
+      ...newsletters,
+      id: "r2" as MailRuleId,
+      name: "Receipts",
+      onNewMail: true,
+    };
+    const archive = { ...newsletters, id: "r3" as MailRuleId, name: "Archive" };
+    render(form([{ ...newsletters, onNewMail: true }, archive], { autoTriage: false, onSave }));
+    expect(container.textContent).toContain(
+      "Newsletters does not run on new mail until automatic triage is on.",
+    );
+    render(
+      form([{ ...newsletters, onNewMail: true }, receipts, archive], {
+        autoTriage: false,
+        onSave,
+      }),
+    );
+    expect(container.textContent).toContain(
+      "Newsletters and Receipts do not run on new mail until automatic triage is on.",
+    );
+    click(buttonIn(container, "Edit Newsletters"));
+    const toggle = newMailSwitch();
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(toggle.getAttribute("aria-disabled")).toBe("true");
+    expect(dialog()?.textContent).toContain(NEW_MAIL_NEEDS_TRIAGE);
+    type(nameField(), "Weekly newsletters");
+    await submit("Save");
+    expect(onSave).toHaveBeenCalledWith([
+      { ...newsletters, name: "Weekly newsletters", onNewMail: true },
+      receipts,
+      archive,
+    ]);
+  });
+
   it("deletes a rule after confirmation", async () => {
     const onSave = vi.fn(async (_rules: ReadonlyArray<MailRule>) => null);
     render(form([newsletters], { onSave }));
@@ -215,7 +276,7 @@ describe("Run dialog", () => {
   const personalOnly = { ...newsletters, accountIds: [personal.id] };
 
   it("offers only the folders of covered accounts and starts on the chosen ones", async () => {
-    const onRun = vi.fn(async (_ruleId: MailRuleId, _scope: RuleScope) => null);
+    const onRun = vi.fn(async (_ruleId: MailRuleId, _scope: RuleFolderScope) => null);
     render(form([personalOnly], { onRun }));
     click(buttonIn(container, "Run Newsletters"));
     const offered = [...dialog()!.querySelectorAll("fieldset")].map((set) => set.textContent);

@@ -132,7 +132,21 @@ describe("rules setting", () => {
     prompt: "Move newsletters older than a week to Trash.",
     accountIds: [],
     level: "cleanup",
+    onNewMail: false,
   };
+
+  it.effect("reads a rule saved before it could run on new mail with the switch off", () =>
+    Effect.gen(function* () {
+      const file = tempFile();
+      const { onNewMail: _, ...saved } = newsletters;
+      NodeFs.writeFileSync(file, JSON.stringify({ assistant: { rules: [saved] } }));
+      const store = yield* makeServerSettingsStore(file);
+      expect((yield* store.get).assistant.rules).toEqual([newsletters]);
+      yield* store.update({ assistant: { rules: [{ ...newsletters, onNewMail: true }] } });
+      const reloaded = yield* makeServerSettingsStore(file);
+      expect((yield* reloaded.get).assistant.rules[0]?.onNewMail).toBe(true);
+    }),
+  );
 
   it.effect("stores rules next to the other assistant settings", () =>
     Effect.gen(function* () {

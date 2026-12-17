@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import { QueuedMessage, ThreadItem } from "../src/agents.ts";
 import type { AccountId, MailboxId } from "../src/ids.ts";
@@ -6,7 +6,10 @@ import {
   MAIL_RULE_LIMIT,
   MAIL_RULE_NAME_MAX,
   MAIL_RULE_PROMPT_MAX,
+  RULE_RUN_MESSAGE_MAX,
+  RuleFolderScope,
   RuleScope,
+  isMessageScope,
   coveredAccounts,
   ruleAccountsLabel,
   ruleCovers,
@@ -27,6 +30,7 @@ const rule = (name: string, overrides: Partial<MailRule> = {}): MailRule => ({
   prompt: "Move newsletters to Trash.",
   accountIds: [],
   level: "cleanup",
+  onNewMail: false,
   ...overrides,
 });
 
@@ -104,6 +108,19 @@ describe("rules setting", () => {
       rule("Newsletters"),
     ]);
   });
+
+  it("keeps rules saved before they could run on new mail off", () => {
+    const { onNewMail: _, ...stored } = rule("Newsletters");
+    const decode = Schema.decodeUnknownSync(ServerSettings);
+    expect(decode({ assistant: { rules: [stored] } }).assistant.rules).toEqual([
+      rule("Newsletters"),
+    ]);
+    expect(
+      Option.getOrThrow(decodePatch(rulesPatch([stored]))).assistant?.rules?.[0]?.onNewMail,
+    ).toBe(false);
+    const on = rule("Newsletters", { onNewMail: true });
+    expect(decode({ assistant: { rules: [on] } }).assistant.rules).toEqual([on]);
+  });
 });
 
 describe("rule accounts", () => {
@@ -133,7 +150,7 @@ describe("rule runs", () => {
   const scope = { mailboxIds: ["archive" as MailboxId], since: "2026-01-01T00:00:00.000Z" };
 
   it("needs one to twenty distinct folders", () => {
-    const decode = Schema.decodeUnknownOption(RuleScope);
+    const decode = Schema.decodeUnknownOption(RuleFolderScope);
     expect(decode(scope)._tag).toBe("Some");
     expect(decode({ ...scope, mailboxIds: [] })._tag).toBe("None");
     expect(decode({ ...scope, mailboxIds: ["a", "a"] })._tag).toBe("None");
@@ -156,5 +173,30 @@ describe("rule runs", () => {
     expect(queued(JSON.stringify([{ id: "q1", text: "Run", run, createdAt: at }]))).toEqual([
       { id: "q1", text: "Run", run, createdAt: at },
     ]);
+  });
+
+  it("decodes a run on a list of new messages", () => {
+    const decode = Schema.decodeUnknownOption(RuleScope);
+    const messages = { messageIds: ["m1", "m2"] };
+    expect(decode(messages)).toEqual(Option.some(messages));
+    expect(isMessageScope(Option.getOrThrow(decode(messages)))).toBe(true);
+    expect(isMessageScope(Option.getOrThrow(decode(scope)))).toBe(false);
+    expect(decode({ messageIds: [] })._tag).toBe("None");
+    expect(decode({ messageIds: ["m1", "m1"] })._tag).toBe("None");
+    expect(
+      decode({
+        messageIds: Array.from({ length: RULE_RUN_MESSAGE_MAX + 1 }, (_, i) => `m${i}`),
+      })._tag,
+    ).toBe("None");
+    const item = Schema.decodeUnknownSync(Schema.fromJsonString(ThreadItem));
+    const run = { ruleId: "rule-newsletters", scope: messages };
+    const message = {
+      _tag: "UserMessage",
+      id: "i2",
+      text: "Run on new mail",
+      run,
+      createdAt: "2026-12-16T09:00:00.000Z",
+    };
+    expect(item(JSON.stringify(message))).toEqual(message);
   });
 });

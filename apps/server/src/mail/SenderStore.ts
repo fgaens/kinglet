@@ -391,6 +391,17 @@ const make = Effect.gen(function* () {
           orDie,
         );
 
+  const deniedAmong = (ids: ReadonlyArray<MessageId>) =>
+    ids.length === 0
+      ? Effect.succeed(new Set<MessageId>())
+      : sql<{ readonly id: string }>`
+          SELECT m.id FROM messages m JOIN senders s ON s.address = m.sender
+          WHERE ${sql.in("m.id", ids)} AND m.sender <> '' AND s.decision = 'denied'
+        `.pipe(
+          Effect.map((rows) => new Set(rows.map((row) => row.id as MessageId))),
+          orDie,
+        );
+
   const toRefs = (
     rows: ReadonlyArray<{
       readonly id: string;
@@ -746,6 +757,7 @@ const make = Effect.gen(function* () {
     setNotify,
     notifyOf,
     routingAmong,
+    deniedAmong,
     sendersPerDestination,
     countProposals,
     applyProposals,

@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { MessageId, TriageError } from "@kinglet/contracts";
+import type { MailRuleId, MessageId, TriageError } from "@kinglet/contracts";
 import { Effect, Exit, type Scope } from "effect";
 import { describe, expect } from "vitest";
 import { parseTriage } from "../src/agents/triagePrompt.ts";
@@ -14,8 +14,8 @@ describe("parseTriage", () => {
   it("reads labels from an answer with prose around the JSON", () => {
     const text = `Sure:\n[{"id":"a","category":"Reply","reason":"Asks when you are free"},{"id":"b","category":"promotions"}]\nDone.`;
     expect(parseTriage(text, ids)).toEqual([
-      { messageId: "a", category: "reply", reason: "Asks when you are free" },
-      { messageId: "b", category: "promotions", reason: "" },
+      { messageId: "a", category: "reply", reason: "Asks when you are free", ruleId: null },
+      { messageId: "b", category: "promotions", reason: "", ruleId: null },
     ]);
   });
 
@@ -28,7 +28,7 @@ describe("parseTriage", () => {
       { id: "c" },
     ]);
     expect(parseTriage(text, ids)).toEqual([
-      { messageId: "b", category: "updates", reason: "Receipt" },
+      { messageId: "b", category: "updates", reason: "Receipt", ruleId: null },
     ]);
   });
 
@@ -41,10 +41,27 @@ describe("parseTriage", () => {
     expect(parseTriage("I cannot help with that [sic].", ids)).toEqual([]);
   });
 
+  it("keeps the label when the rule is not a text", () => {
+    const rules = {
+      rules: [{ id: "rule-news" as MailRuleId, name: "Newsletters", prompt: "Archive them." }],
+      allowed: new Map(ids.map((id) => [id, ["rule-news" as MailRuleId]] as const)),
+    };
+    const text = JSON.stringify([
+      { id: "a", category: "read", reason: "", rule: false },
+      { id: "b", category: "promotions", reason: "", rule: ["rule-news"] },
+      { id: "c", category: "promotions", reason: "", rule: "Newsletters" },
+    ]);
+    expect(parseTriage(text, ids, rules)).toEqual([
+      { messageId: "a", category: "read", reason: "", ruleId: null },
+      { messageId: "b", category: "promotions", reason: "", ruleId: null },
+      { messageId: "c", category: "promotions", reason: "", ruleId: "rule-news" },
+    ]);
+  });
+
   it("finds the labels between other bracketed text", () => {
     const text = `See [1] for the rules.\n[{"id":"a","category":"read","reason":"Weekly [digest]"}]\nThanks [bot]`;
     expect(parseTriage(text, ids)).toEqual([
-      { messageId: "a", category: "read", reason: "Weekly [digest]" },
+      { messageId: "a", category: "read", reason: "Weekly [digest]", ruleId: null },
     ]);
     expect(parseTriage(`${"[".repeat(5000)}${"]".repeat(5000)} [x`, ids)).toEqual([]);
   });

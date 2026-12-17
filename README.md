@@ -150,6 +150,22 @@ The levels are the ones of Agent access: Read only, Triage and Clean up. A run o
 the folders and dates it was started on. It never sends mail and never asks you anything: it skips
 what is unclear and leaves mail to answer in Reply later or Waiting.
 
+Switch on **Run on new mail** to let a rule work on new Inbox mail as well. This needs **Triage new
+mail automatically**: the triage turn that labels new mail also picks the rule that applies to each
+message, at most one per message. Kinglet then starts one run per rule on just those messages, and
+no automatic draft is made for them. Runs on new mail do not notify you when they finish, only when
+they fail.
+
+| New mail                                  | Triage picks | What happens                           |
+| ----------------------------------------- | ------------ | -------------------------------------- |
+| "This week in news" from news@example.org | Newsletters  | Run on new mail "This week in news"    |
+| "Lunch on Friday?" from jane@example.com  | no rule      | Labelled Needs reply, draft if enabled |
+
+Mail is not lost while automation waits. Unread Inbox mail that arrived while Kinglet was closed,
+while a usage limit paused automation, while no agent was signed in or while a triage turn failed is
+triaged afterwards, up to 7 days back, in batches of 40. A run that Kinglet was closed during starts
+again on the messages that are still there; a run you stopped yourself does not.
+
 ## Mac app
 
 Install: download `Kinglet-<version>-universal.dmg` from

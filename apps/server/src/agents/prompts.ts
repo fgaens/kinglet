@@ -13,7 +13,7 @@ export const systemPrompt = [
 
 export const withoutDelimiters = (text: string) =>
   text.replace(
-    /<(\/?)(emails?|conversation|signature|writing_style|user_instructions|rule)\b/gi,
+    /<(\/?)(emails?|conversation|signature|writing_style|user_instructions|rules?)\b/gi,
     "&lt;$1$2",
   );
 

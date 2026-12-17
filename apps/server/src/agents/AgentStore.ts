@@ -195,16 +195,32 @@ const make = Effect.gen(function* () {
       )
       .pipe(orDie);
 
+  const queuedMessage = (text: string, run?: RuleRun): QueuedMessage => ({
+    id: newItemId(),
+    text,
+    ...(run === undefined ? {} : { run }),
+    createdAt: now(),
+  });
+
   const enqueue = (id: ThreadId, text: string, run?: RuleRun) =>
     updateQueue(id, (queue) => {
-      const message: QueuedMessage = {
-        id: newItemId(),
-        text,
-        ...(run === undefined ? {} : { run }),
-        createdAt: now(),
-      };
+      const message = queuedMessage(text, run);
       return [message, [...queue, message]] as const;
     });
+
+  const enqueueFirst = (id: ThreadId, text: string, run?: RuleRun) =>
+    updateQueue(id, (queue) => {
+      const message = queuedMessage(text, run);
+      return [message, [message, ...queue]] as const;
+    });
+
+  const peekQueued = (id: ThreadId) =>
+    readQueue(id).pipe(
+      Effect.map((queue) => Option.fromNullishOr(queue[0])),
+      orDie,
+    );
+
+  const listQueued = (id: ThreadId) => readQueue(id).pipe(orDie);
 
   const unqueue = (id: ThreadId, queuedId: ThreadItemId) =>
     updateQueue(id, (queue) => {
@@ -214,12 +230,6 @@ const make = Effect.gen(function* () {
         queue.filter((message) => message.id !== queuedId),
       ] as const;
     });
-
-  const peekQueued = (id: ThreadId) =>
-    readQueue(id).pipe(
-      Effect.map((queue) => Option.fromNullishOr(queue[0])),
-      orDie,
-    );
 
   const deleteThread = (id: ThreadId) =>
     sql`DELETE FROM threads WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
@@ -304,7 +314,9 @@ const make = Effect.gen(function* () {
     getUsageState,
     setUsageState,
     enqueue,
+    enqueueFirst,
     peekQueued,
+    listQueued,
     unqueue,
     deleteThread,
     listItems,

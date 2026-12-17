@@ -17,17 +17,29 @@ import {
   type MailboxId,
   type MailRule,
   type MailRuleId,
-  type RuleScope,
+  type RuleFolderScope,
 } from "@kinglet/contracts";
 import { useState } from "react";
 import { Button } from "../ui/Button.tsx";
 import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { Input } from "../ui/Field.tsx";
+import { Switch } from "../ui/Switch.tsx";
 
 const LEVELS: ReadonlyArray<AccessLevel> = ["read", "triage", "cleanup"];
 
 export const RUN_NEEDS_AGENT = "Sign in to an agent to run rules.";
+
+export const NEW_MAIL_NEEDS_TRIAGE = "Needs automatic triage, which you can turn on above.";
+
+const newMailPaused = (rules: ReadonlyArray<MailRule>) => {
+  const names = rules.map((rule) => rule.name);
+  const list =
+    names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `${list} ${names.length === 1 ? "does" : "do"} not run on new mail until automatic triage is on.`;
+};
 
 type RuleAccount = Pick<Account, "id" | "email" | "displayName">;
 type RuleFolder = Pick<Mailbox, "id" | "accountId" | "name" | "role">;
@@ -56,6 +68,7 @@ export function RuleEditor(props: {
   readonly isNew: boolean;
   readonly others: ReadonlyArray<MailRule>;
   readonly accounts: ReadonlyArray<RuleAccount>;
+  readonly autoTriage: boolean;
   readonly onClose: () => void;
   readonly onSave: (rule: MailRule) => Promise<string | null>;
 }) {
@@ -64,6 +77,7 @@ export function RuleEditor(props: {
   const [allAccounts, setAllAccounts] = useState(props.rule.accountIds.length === 0);
   const [chosen, setChosen] = useState<ReadonlySet<AccountId>>(new Set(props.rule.accountIds));
   const [level, setLevel] = useState<AccessLevel>(props.rule.level);
+  const [onNewMail, setOnNewMail] = useState(props.rule.onNewMail);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -80,6 +94,7 @@ export function RuleEditor(props: {
       prompt: prompt.trim(),
       accountIds,
       level,
+      onNewMail,
     };
     const problem = ruleListProblem([...props.others, rule]);
     if (problem !== null) {
@@ -214,6 +229,26 @@ export function RuleEditor(props: {
         </div>
         <p className="text-muted">{RULE_NEVER_SENDS}</p>
       </div>
+      <div className="flex items-start gap-4 rounded-lg border border-border bg-surface px-3 py-2.5 text-sm">
+        <div className="min-w-0 flex-1">
+          <div id="rule-on-new-mail-label" className="font-medium">
+            Run on new mail
+          </div>
+          <p id="rule-on-new-mail-description" className="text-muted">
+            {props.autoTriage
+              ? "Automatic triage picks the new Inbox mail this rule applies to, and the rule runs on just those messages."
+              : NEW_MAIL_NEEDS_TRIAGE}
+          </p>
+        </div>
+        <Switch
+          id="rule-on-new-mail"
+          checked={onNewMail}
+          disabled={busy || !props.autoTriage}
+          aria-labelledby="rule-on-new-mail-label"
+          aria-describedby="rule-on-new-mail-description"
+          onCheckedChange={setOnNewMail}
+        />
+      </div>
       {error === null ? null : (
         <p role="alert" className="text-sm text-danger">
           {error}
@@ -237,7 +272,7 @@ export function RunRuleForm(props: {
   readonly mailboxes: ReadonlyArray<RuleFolder>;
   readonly today: Date;
   readonly onClose: () => void;
-  readonly onRun: (scope: RuleScope) => Promise<string | null>;
+  readonly onRun: (scope: RuleFolderScope) => Promise<string | null>;
 }) {
   const [selected, setSelected] = useState<ReadonlyArray<MailboxId>>([]);
   const [day, setDay] = useState(() => defaultRunDay(props.today));
@@ -249,7 +284,7 @@ export function RunRuleForm(props: {
   const tooMany = selected.length > RULE_RUN_FOLDER_MAX;
   const ready = selected.length > 0 && !tooMany && since !== null;
 
-  const run = async (scope: RuleScope) => {
+  const run = async (scope: RuleFolderScope) => {
     setBusy(true);
     setError(null);
     const failure = await props.onRun(scope);
@@ -339,10 +374,11 @@ export function RulesForm(props: {
   readonly accounts: ReadonlyArray<RuleAccount>;
   readonly mailboxes: ReadonlyArray<RuleFolder>;
   readonly agentAvailable: boolean;
+  readonly autoTriage: boolean;
   readonly today: Date;
   readonly newId: () => MailRuleId;
   readonly onSave: (rules: ReadonlyArray<MailRule>) => Promise<string | null>;
-  readonly onRun: (ruleId: MailRuleId, scope: RuleScope) => Promise<string | null>;
+  readonly onRun: (ruleId: MailRuleId, scope: RuleFolderScope) => Promise<string | null>;
 }) {
   const [editing, setEditing] = useState<Editing | null>(null);
   const [deleting, setDeleting] = useState<MailRule | null>(null);
@@ -352,10 +388,18 @@ export function RulesForm(props: {
   const { rules } = props;
   if (rules === null) return <p className="text-sm text-muted">Loading…</p>;
   const full = rules.length >= MAIL_RULE_LIMIT;
+  const waiting = props.autoTriage ? [] : rules.filter((rule) => rule.onNewMail);
 
   const add = () =>
     setEditing({
-      rule: { id: props.newId(), name: "", prompt: "", accountIds: [], level: "read" },
+      rule: {
+        id: props.newId(),
+        name: "",
+        prompt: "",
+        accountIds: [],
+        level: "read",
+        onNewMail: false,
+      },
       isNew: true,
     });
 
@@ -371,8 +415,8 @@ export function RulesForm(props: {
       </h4>
       <p className="text-sm text-muted">
         Describe in your own words what to do with mail, then run the rule on the folders you
-        choose. Each rule has its own conversation and level, and only changes mail in the folders
-        and dates of its run.
+        choose, or let it run on new mail that automatic triage picks for it. Each rule has its own
+        conversation and level, and only changes the mail of its run.
       </p>
       {rules.length === 0 ? (
         <p className="text-sm text-muted">No rules yet.</p>
@@ -385,6 +429,7 @@ export function RulesForm(props: {
                 <span className="text-muted">
                   {" · "}
                   {ACCESS_LEVEL_LABELS[rule.level]} · {ruleAccountsLabel(rule, props.accounts)}
+                  {rule.onNewMail ? " · New mail" : null}
                 </span>
               </span>
               <Button
@@ -416,6 +461,9 @@ export function RulesForm(props: {
       {props.agentAvailable || rules.length === 0 ? null : (
         <p className="text-sm text-muted">{RUN_NEEDS_AGENT}</p>
       )}
+      {waiting.length === 0 ? null : (
+        <p className="text-sm text-warning">{newMailPaused(waiting)}</p>
+      )}
       <div className="flex items-center gap-3">
         <Button disabled={full} onClick={add}>
           Add rule
@@ -439,6 +487,7 @@ export function RulesForm(props: {
             isNew={editing.isNew}
             others={rules.filter((entry) => entry.id !== editing.rule.id)}
             accounts={props.accounts}
+            autoTriage={props.autoTriage}
             onClose={() => setEditing(null)}
             onSave={(rule) => saveRule(rule, editing.isNew)}
           />

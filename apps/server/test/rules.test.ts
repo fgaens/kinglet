@@ -55,6 +55,7 @@ const newsletters = (overrides: Partial<MailRule> = {}): MailRule => ({
   prompt: "Move newsletters from news@example.org to Trash.",
   accountIds: [],
   level: "cleanup",
+  onNewMail: false,
   ...overrides,
 });
 
@@ -721,7 +722,7 @@ describe("one conversation per rule", () => {
         expect(again).toBe(threadId);
         const queued = (yield* harness.detail(threadId)).thread.queued;
         expect(queued).toHaveLength(1);
-        expect(queued[0]?.run?.scope.mailboxIds).toEqual([inbox]);
+        expect(queued[0]?.run?.scope).toMatchObject({ mailboxIds: [inbox] });
         expect(harness.agent.turns).toHaveLength(1);
 
         yield* harness.finish;
@@ -995,7 +996,7 @@ describe("rules that change while a run waits", () => {
 
 describe("after a restart", () => {
   it.live(
-    "starts the queue of a rule whose run was cut off by closing Kinglet",
+    "starts a run cut off by closing Kinglet again, then the rule's queue",
     () => {
       const home = makeTempHome();
       const fake = seeded();
@@ -1016,17 +1017,22 @@ describe("after a restart", () => {
         yield* withRules(
           (harness) =>
             Effect.gen(function* () {
+              const archive = yield* harness.folder("Archive");
               const inbox = yield* harness.folder("INBOX");
-              const next = yield* harness.turn(2);
-              expect(next.text).toContain(`folderId ${inbox}`);
+              const again = yield* harness.turn(2);
+              expect(again.text).toContain(`folderId ${archive}`);
               const detail = yield* harness.detail(threadId);
               expect(
                 detail.items.flatMap((item) => (item._tag === "Notice" ? [item.text] : [])),
-              ).toEqual(["Kinglet was closed during this run."]);
-              expect(detail.thread.queued).toEqual([]);
+              ).toEqual(["Kinglet was closed during this run, so it starts again."]);
+              expect(detail.thread.queued).toHaveLength(1);
               yield* gated.finishTurn(2);
-              yield* idle(harness, threadId);
-              expect(harness.agent.turns).toHaveLength(2);
+              const next = yield* harness.turn(3);
+              expect(next.text).toContain(`folderId ${inbox}`);
+              yield* gated.finishTurn(3);
+              const done = yield* idle(harness, threadId);
+              expect(done.thread.queued).toEqual([]);
+              expect(harness.agent.turns).toHaveLength(3);
             }),
           { home, fake, gated, setup: false },
         );
