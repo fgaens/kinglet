@@ -11,6 +11,8 @@ export const updateSettingsAtom = KingletClient.mutation("settings.update");
 
 export const learnWritingStyleAtom = KingletClient.mutation("writingStyle.learn");
 
+export const runRuleAtom = KingletClient.mutation("rules.run");
+
 export const agentAccessAtom = KingletClient.query("agentAccess.list", undefined, {
   reactivityKeys: ["agentAccess"],
 });

@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { IsoDateTime } from "./baseSchemas.ts";
 import { MessageId, ThreadId, ThreadItemId } from "./ids.ts";
+import { MailRuleId, RuleRun } from "./rules.ts";
 
 export const AgentProviderKind = Schema.Literals(["claude", "codex"]);
 export type AgentProviderKind = typeof AgentProviderKind.Type;
@@ -48,6 +49,7 @@ export const formatCost = (usd: number) =>
 export const QueuedMessage = Schema.Struct({
   id: ThreadItemId,
   text: Schema.String,
+  run: Schema.optionalKey(RuleRun),
   createdAt: IsoDateTime,
 });
 export type QueuedMessage = typeof QueuedMessage.Type;
@@ -58,6 +60,7 @@ export const AssistantThread = Schema.Struct({
   mode: RuntimeMode,
   title: Schema.String,
   contextMessageId: Schema.NullOr(MessageId),
+  ruleId: Schema.NullOr(MailRuleId),
   status: ThreadStatus,
   usage: ThreadUsage,
   queued: Schema.Array(QueuedMessage),
@@ -100,6 +103,7 @@ export const ThreadItem = Schema.Union([
   Schema.TaggedStruct("UserMessage", {
     id: ThreadItemId,
     text: Schema.String,
+    run: Schema.optionalKey(RuleRun),
     createdAt: IsoDateTime,
   }),
   Schema.TaggedStruct("AssistantMessage", {

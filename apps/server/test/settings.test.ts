@@ -1,5 +1,10 @@
 import { it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@kinglet/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type MailRule,
+  type MailRuleId,
+  type ServerSettings,
+} from "@kinglet/contracts";
 import { Effect, Fiber, Stream } from "effect";
 import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
@@ -22,7 +27,13 @@ describe("server settings store", () => {
           newMail: "imbox",
           assistant: { finished: true, approval: true, question: true, failed: true },
         },
-        assistant: { instructions: "", writingStyle: "", autoTriage: false, autoDraft: false },
+        assistant: {
+          instructions: "",
+          writingStyle: "",
+          autoTriage: false,
+          autoDraft: false,
+          rules: [],
+        },
       });
       expect(DEFAULT_SERVER_SETTINGS.screener.enabled).toBe(false);
       expect(NodeFs.existsSync(file)).toBe(false);
@@ -111,6 +122,59 @@ describe("server settings store", () => {
       a: { b: true },
     });
     expect(stripDefaults({ a: { b: false } }, { a: { b: false } })).toBeUndefined();
+  });
+});
+
+describe("rules setting", () => {
+  const newsletters: MailRule = {
+    id: "rule-1" as MailRuleId,
+    name: "Newsletters",
+    prompt: "Move newsletters older than a week to Trash.",
+    accountIds: [],
+    level: "cleanup",
+  };
+
+  it.effect("stores rules next to the other assistant settings", () =>
+    Effect.gen(function* () {
+      const file = tempFile();
+      const store = yield* makeServerSettingsStore(file);
+      yield* store.update({
+        assistant: { instructions: "Answer in Dutch.", writingStyle: "- Short", autoTriage: true },
+      });
+      yield* store.update({ assistant: { rules: [newsletters] } });
+      expect(JSON.parse(read(file))).toEqual({
+        assistant: {
+          instructions: "Answer in Dutch.",
+          writingStyle: "- Short",
+          autoTriage: true,
+          rules: [newsletters],
+        },
+      });
+      const reloaded = yield* makeServerSettingsStore(file);
+      expect((yield* reloaded.get).assistant.rules).toEqual([newsletters]);
+      yield* reloaded.update({ assistant: { rules: [] } });
+      expect(JSON.parse(read(file))).toEqual({
+        assistant: { instructions: "Answer in Dutch.", writingStyle: "- Short", autoTriage: true },
+      });
+    }),
+  );
+
+  it.live("refuses a list with two rules of the same name and keeps the stored rules", () => {
+    const home = makeTempHome();
+    return Effect.gen(function* () {
+      const client = yield* makeClient;
+      expect((yield* client["settings.get"]()).assistant.rules).toEqual([]);
+      yield* client["settings.update"]({ patch: { assistant: { rules: [newsletters] } } });
+      const twin = { ...newsletters, id: "rule-2" as MailRuleId, name: "newsletters" };
+      const refused = yield* client["settings.update"]({
+        patch: { assistant: { rules: [newsletters, twin] } },
+      }).pipe(Effect.exit);
+      expect(refused._tag).toBe("Failure");
+      expect((yield* client["settings.get"]()).assistant.rules).toEqual([newsletters]);
+      expect(
+        JSON.parse(read(NodePath.join(home, "userdata", "settings.json"))).assistant.rules,
+      ).toEqual([newsletters]);
+    }).pipe(Effect.scoped, Effect.provide(makeTestApp({ home })));
   });
 });
 

@@ -4,6 +4,7 @@ import {
   FollowUpDays,
   FollowUpId,
   formatAddressInput,
+  IsoDateTime,
   MailboxId,
   MessageId,
   parseAddressList,
@@ -15,12 +16,14 @@ import {
   withSignature,
   ReplyLaterId,
   normalizeSender,
+  ruleCovers,
   type AccessLevel,
   type Account,
   type Address,
   type AgentQuestion,
   type MessageSummary,
   type MoveTarget,
+  type RuleScope,
   type ThreadId,
 } from "@kinglet/contracts";
 import { Context, Effect, Option, Schema } from "effect";
@@ -30,17 +33,24 @@ import { MailComposer } from "../../mail/MailComposer.ts";
 import { MailDestinations } from "../../mail/MailDestinations.ts";
 import { MailFollowUps } from "../../mail/MailFollowUps.ts";
 import { MailScreener } from "../../mail/MailScreener.ts";
-import { MailStore, type StoredMailbox, type StoredMessage } from "../../mail/MailStore.ts";
+import {
+  MailStore,
+  type SearchPosition,
+  type StoredMailbox,
+  type StoredMessage,
+} from "../../mail/MailStore.ts";
 import { MailSync } from "../../mail/MailSync.ts";
 import { MailUnsubscribe } from "../../mail/MailUnsubscribe.ts";
 import { ReplyLater } from "../../mail/ReplyLater.ts";
 import type { AccessGrant } from "../AccessTokens.ts";
+import type { RunGrant } from "../AgentMcp.ts";
 import type { ApprovalRequest } from "../AgentProvider.ts";
 import { AgentThreads } from "../AgentThreads.ts";
 
 export type McpCallerShape =
   | { readonly _tag: "thread"; readonly threadId: ThreadId }
-  | ({ readonly _tag: "external" } & AccessGrant);
+  | ({ readonly _tag: "external" } & AccessGrant)
+  | ({ readonly _tag: "rule"; readonly threadId: ThreadId } & RunGrant);
 
 export class McpCaller extends Context.Service<McpCaller, McpCallerShape>()(
   "kinglet/agents/McpCaller",
@@ -58,15 +68,64 @@ export const NEEDS_EMAIL_REFUSAL =
 export const NO_ASK_REFUSAL =
   "External agents cannot ask questions in Kinglet. Ask the user in your own conversation.";
 
-export type AccessNeed = AccessLevel | { readonly user: string };
+export const RULE_READ_ONLY_REFUSAL =
+  "This rule is Read only, so it cannot change mail. Report what should change; the user can raise the rule's level in Kinglet's settings.";
+export const RULE_CLEANUP_REFUSAL =
+  "Moving mail to Trash and unsubscribing need the Clean up level, and this rule has a lower level. Archive the mail instead, or report it; the user can raise the rule's level in Kinglet's settings.";
+export const RULE_NO_PERMANENT_DELETE_REFUSAL =
+  "Rules cannot delete mail permanently, and some of these messages are already in Trash. Nothing was changed.";
+export const RULE_NO_SEND_REFUSAL =
+  "Rules never send mail. Leave mail the user should answer in Reply Later (add_to_reply_later), and put requests that wait for an answer in Waiting (add_to_waiting); the user sends mail from Kinglet.";
+export const RULE_NEEDS_EMAIL_REFUSAL =
+  "This sender needs an unsubscribe email, and rules never send mail. Mention the sender in your report so the user can unsubscribe in Kinglet.";
+export const RULE_NO_ASK_REFUSAL =
+  "Nobody is there to answer during a rule run. Skip mail the rule does not clearly apply to and mention it in your report.";
+export const OUT_OF_RUN_REFUSAL =
+  "Some of these messages are not part of this run: a run only changes mail in its folders dated on or after its start date. Nothing was changed.";
+export const OUT_OF_RUN_SENDER_REFUSAL =
+  "This run holds no mail from this sender, so it cannot change how Kinglet handles them. Nothing was changed.";
+export const OUT_OF_RUN_REPLY_LATER_REFUSAL =
+  "The message of this Reply Later entry is not part of this run, and removing the entry would also discard its draft. Nothing was changed.";
+export const OUT_OF_RUN_WAITING_REFUSAL =
+  "This message in Waiting belongs to an account this rule does not cover. Nothing was changed.";
+
+export type AccessHolder = "token" | "rule";
+
+export interface UserNeed {
+  readonly user: Readonly<Record<AccessHolder, string>>;
+}
+
+export type AccessNeed = AccessLevel | UserNeed;
+
+export const SEND_NEED: UserNeed = { user: { token: NO_SEND_REFUSAL, rule: RULE_NO_SEND_REFUSAL } };
+export const PERMANENT_DELETE_NEED: UserNeed = {
+  user: { token: NO_PERMANENT_DELETE_REFUSAL, rule: RULE_NO_PERMANENT_DELETE_REFUSAL },
+};
+export const EMAIL_UNSUBSCRIBE_NEED: UserNeed = {
+  user: { token: NEEDS_EMAIL_REFUSAL, rule: RULE_NEEDS_EMAIL_REFUSAL },
+};
 
 const LEVEL_RANK: Record<AccessLevel, number> = { read: 0, triage: 1, cleanup: 2 };
 
-export const accessRefusal = (level: AccessLevel, needs: AccessNeed) => {
-  if (typeof needs !== "string") return needs.user;
+const LEVEL_REFUSALS: Record<AccessHolder, { readonly triage: string; readonly cleanup: string }> =
+  {
+    token: { triage: READ_ONLY_REFUSAL, cleanup: CLEANUP_REFUSAL },
+    rule: { triage: RULE_READ_ONLY_REFUSAL, cleanup: RULE_CLEANUP_REFUSAL },
+  };
+
+export const accessRefusal = (
+  level: AccessLevel,
+  needs: AccessNeed,
+  holder: AccessHolder = "token",
+) => {
+  if (typeof needs !== "string") return needs.user[holder];
   if (LEVEL_RANK[level] >= LEVEL_RANK[needs]) return null;
-  return needs === "cleanup" ? CLEANUP_REFUSAL : READ_ONLY_REFUSAL;
+  return needs === "cleanup" ? LEVEL_REFUSALS[holder].cleanup : LEVEL_REFUSALS[holder].triage;
 };
+
+export const inRun = (scope: RuleScope, summary: Pick<MessageSummary, "mailboxId" | "date">) =>
+  scope.mailboxIds.includes(summary.mailboxId) &&
+  Date.parse(summary.date) >= Date.parse(scope.since);
 
 const ToolFailure = Schema.Struct({ error: Schema.String });
 
@@ -114,6 +173,13 @@ const MessageContent = Schema.Struct({
 });
 
 const Limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }));
+const DateTime = Schema.String.check(
+  Schema.makeFilter(
+    (value) =>
+      !Number.isNaN(Date.parse(value)) ||
+      "Expected a date with a time, such as 2026-01-01T00:00:00Z",
+  ),
+);
 const Ids = Schema.Array(MessageId).check(Schema.isMinLength(1), Schema.isMaxLength(100));
 
 const ListAccounts = Tool.make("list_accounts", {
@@ -136,15 +202,21 @@ const ListFolders = Tool.make("list_folders", {
 
 const SearchMessages = Tool.make("search_messages", {
   description:
-    "Search the user's mail, newest first. Every word of the query must appear in the subject, sender, recipients or text; the text is only known for messages Kinglet has downloaded, such as the newest 50 of a synced folder and messages that were opened or read. Without a query it lists the newest messages. A folder Kinglet does not sync yet, such as Sent, is synced first; that covers its newest 500 messages.",
+    "Search the user's mail, newest first. Every word of the query must appear in the subject, sender, recipients or text; the text is only known for messages Kinglet has downloaded, such as the newest 50 of a synced folder and messages that were opened or read. Without a query it lists the newest messages. since and until (dates with a time, such as 2026-01-01T00:00:00Z) limit the results to messages dated from since up to and including until. When more messages match than the limit, next holds a cursor: search again with the same values and cursor set to next to get the messages that follow, none of them twice; next is null on the last page. A folder Kinglet does not sync yet, such as Sent, is synced first; that covers its newest 500 messages.",
   parameters: Schema.Struct({
     query: Schema.optional(Schema.String),
     accountId: Schema.optional(AccountId),
     folderId: Schema.optional(MailboxId),
     unreadOnly: Schema.optional(Schema.Boolean),
+    since: Schema.optional(DateTime),
+    until: Schema.optional(DateTime),
+    cursor: Schema.optional(Schema.String),
     limit: Schema.optional(Limit),
   }),
-  success: Schema.Struct({ messages: Schema.Array(MessageInfo) }),
+  success: Schema.Struct({
+    messages: Schema.Array(MessageInfo),
+    next: Schema.NullOr(Schema.String),
+  }),
   failure: ToolFailure,
 })
   .annotate(Tool.Title, "Search messages")
@@ -485,7 +557,24 @@ export const toAgentQuestions = (
 
 const failure = (error: { readonly message: string }) => ({ error: error.message });
 
+const isoDate = (value: string | undefined) =>
+  value === undefined ? undefined : (new Date(value).toISOString() as IsoDateTime);
+
 const fail = (message: string) => Effect.fail({ error: message });
+
+const SearchCursor = Schema.fromJsonString(Schema.Tuple([IsoDateTime, Schema.Int, MessageId]));
+
+const cursorOf = (message: StoredMessage) =>
+  Buffer.from(
+    JSON.stringify([message.summary.date, message.uid, message.summary.id]),
+    "utf8",
+  ).toString("base64url");
+
+const positionOf = (cursor: string): SearchPosition | null =>
+  Option.match(
+    Schema.decodeUnknownOption(SearchCursor)(Buffer.from(cursor, "base64url").toString("utf8")),
+    { onNone: () => null, onSome: ([date, uid, id]) => ({ date, uid, id }) },
+  );
 
 const accountInfo = (account: Account) => ({
   id: account.id,
@@ -568,8 +657,12 @@ export const MailToolHandlers = MailToolkit.toLayer(
     const permitted = (needs: AccessNeed) =>
       Effect.gen(function* () {
         const caller = yield* McpCaller;
-        if (caller._tag === "external") {
-          const refusal = accessRefusal(caller.level, needs);
+        if (caller._tag !== "thread") {
+          const refusal = accessRefusal(
+            caller.level,
+            needs,
+            caller._tag === "rule" ? "rule" : "token",
+          );
           if (refusal !== null) return yield* fail(refusal);
         }
         return caller;
@@ -578,7 +671,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
     const approved = (request: ApprovalRequest, needs: AccessNeed) =>
       Effect.gen(function* () {
         const caller = yield* permitted(needs);
-        if (caller._tag === "external") return;
+        if (caller._tag !== "thread") return;
         const decision = yield* threads
           .approve(caller.threadId, request)
           .pipe(Effect.mapError(failure));
@@ -607,6 +700,39 @@ export const MailToolHandlers = MailToolkit.toLayer(
         return mailboxes.some((mailbox) =>
           Option.match(mailbox, { onNone: () => false, onSome: (m) => m.role === "trash" }),
         );
+      });
+
+    const withinRun = (messages: ReadonlyArray<StoredMessage>) =>
+      Effect.gen(function* () {
+        const caller = yield* McpCaller;
+        if (caller._tag !== "rule") return;
+        if (!messages.every((message) => inRun(caller.scope, message.summary)))
+          return yield* fail(OUT_OF_RUN_REFUSAL);
+      });
+
+    const senderWithinRun = (address: string) =>
+      Effect.gen(function* () {
+        const caller = yield* McpCaller;
+        if (caller._tag !== "rule" || caller.senders.has(address)) return;
+        const since = new Date(caller.scope.since).toISOString();
+        if (!(yield* store.senderHasMailIn(address, caller.scope.mailboxIds, since)))
+          return yield* fail(OUT_OF_RUN_SENDER_REFUSAL);
+      });
+
+    const replyLaterWithinRun = (messageId: MessageId) =>
+      Effect.gen(function* () {
+        const caller = yield* McpCaller;
+        if (caller._tag !== "rule") return;
+        const message = yield* store.getMessage(messageId);
+        if (Option.isNone(message) || !inRun(caller.scope, message.value.summary))
+          return yield* fail(OUT_OF_RUN_REPLY_LATER_REFUSAL);
+      });
+
+    const waitingWithinRun = (accountId: AccountId) =>
+      Effect.gen(function* () {
+        const caller = yield* McpCaller;
+        if (caller._tag !== "rule") return;
+        if (!ruleCovers(caller, accountId)) return yield* fail(OUT_OF_RUN_WAITING_REFUSAL);
       });
 
     const existing = (ids: ReadonlyArray<MessageId>) =>
@@ -669,14 +795,28 @@ export const MailToolHandlers = MailToolkit.toLayer(
               return yield* fail("This folder belongs to another account");
             yield* withinSyncLimit(sync.syncFolder(input.folderId));
           }
-          const messages = yield* store.searchMessages({
+          const after = input.cursor === undefined ? undefined : positionOf(input.cursor);
+          if (after === null)
+            return yield* fail(
+              "This cursor is not valid. Pass the next value of a previous search.",
+            );
+          const limit = input.limit ?? 20;
+          const found = yield* store.searchMessages({
             query: input.query,
             accountId: input.accountId,
             mailboxId: input.folderId,
             unreadOnly: input.unreadOnly,
-            limit: input.limit ?? 20,
+            since: isoDate(input.since),
+            until: isoDate(input.until),
+            after,
+            limit: limit + 1,
           });
-          return { messages: messages.map(messageInfo) };
+          const messages = found.slice(0, limit);
+          const last = messages.at(-1);
+          return {
+            messages: messages.map(messageInfo),
+            next: found.length > limit && last !== undefined ? cursorOf(last) : null,
+          };
         }),
       read_message: ({ messageId }) =>
         Effect.gen(function* () {
@@ -700,6 +840,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
           if (read === undefined && flagged === undefined)
             return yield* fail("Pass read and/or flagged");
           const messages = yield* existing(messageIds);
+          yield* withinRun(messages);
           const changes = [
             read === undefined ? null : read ? "read" : "unread",
             flagged === undefined ? null : flagged ? "flagged" : "not flagged",
@@ -728,6 +869,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
               ? { _tag: "role", role: destination ?? "archive" }
               : { _tag: "mailbox", mailboxId: folderId };
           const messages = yield* existing(messageIds);
+          yield* withinRun(messages);
           yield* approved(
             {
               toolName: "move_messages",
@@ -746,12 +888,13 @@ export const MailToolHandlers = MailToolkit.toLayer(
       delete_messages: ({ messageIds }) =>
         Effect.gen(function* () {
           const messages = yield* existing(messageIds);
+          yield* withinRun(messages);
           yield* approved(
             {
               toolName: "delete_messages",
               detail: `Delete ${count(messages.length)}:\n${describe(messages)}`,
             },
-            (yield* anyInTrash(messages)) ? { user: NO_PERMANENT_DELETE_REFUSAL } : "cleanup",
+            (yield* anyInTrash(messages)) ? PERMANENT_DELETE_NEED : "cleanup",
           );
           yield* actions
             .delete(messages.map((message) => message.summary.id))
@@ -779,10 +922,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
             "",
             text,
           ];
-          yield* approved(
-            { toolName: "send_email", detail: lines.join("\n") },
-            { user: NO_SEND_REFUSAL },
-          );
+          yield* approved({ toolName: "send_email", detail: lines.join("\n") }, SEND_NEED);
           const result = yield* composer
             .send({
               accountId,
@@ -804,6 +944,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
       unsubscribe: ({ messageId }) =>
         Effect.gen(function* () {
           yield* permitted("cleanup");
+          if ((yield* McpCaller)._tag === "rule") yield* withinRun(yield* existing([messageId]));
           const detail = yield* sync
             .getDetail(messageId, { markSeen: false })
             .pipe(Effect.mapError(failure));
@@ -814,7 +955,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
               `This sender only offers an unsubscribe page. Open it to finish: ${target.target}`,
             );
           const method = target.method;
-          const needs: AccessNeed = method === "mail" ? { user: NEEDS_EMAIL_REFUSAL } : "cleanup";
+          const needs: AccessNeed = method === "mail" ? EMAIL_UNSUBSCRIBE_NEED : "cleanup";
           yield* permitted(needs);
           if (target.requestedAt !== null)
             return { method, requestedAt: target.requestedAt, alreadyRequested: true };
@@ -857,6 +998,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
           yield* screener.requireEnabled.pipe(Effect.mapError(failure));
           const normalized = normalizeSender(address);
           if (normalized === "") return yield* fail("Give a sender address");
+          yield* senderWithinRun(normalized);
           const pending = yield* screener.listSenders("pending");
           const known = pending.find((sender) => sender.address === normalized);
           const label =
@@ -894,6 +1036,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
         Effect.gen(function* () {
           const normalized = normalizeSender(address);
           if (normalized === "") return yield* fail("Give a sender address");
+          yield* senderWithinRun(normalized);
           const known = yield* destinations.list({ query: normalized, limit: 1 });
           const match = known.senders.find((sender) => sender.address === normalized);
           const label =
@@ -915,6 +1058,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
         Effect.gen(function* () {
           const normalized = normalizeSender(address);
           if (normalized === "") return yield* fail("Give a sender address");
+          yield* senderWithinRun(normalized);
           const known = yield* destinations.list({ query: normalized, limit: 1 });
           const match = known.senders.find((sender) => sender.address === normalized);
           const label =
@@ -963,6 +1107,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
         Effect.gen(function* () {
           const entry = (yield* replyLater.list).find((candidate) => candidate.id === id);
           if (entry === undefined) return yield* fail("This conversation is not in Reply later");
+          yield* replyLaterWithinRun(entry.messageId);
           yield* approved(
             {
               toolName: "remove_from_reply_later",
@@ -1009,6 +1154,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
         Effect.gen(function* () {
           const entry = (yield* followUps.list).find((candidate) => candidate.id === id);
           if (entry === undefined) return yield* fail("This message is not in Waiting");
+          yield* waitingWithinRun(entry.accountId);
           yield* approved(
             {
               toolName: "remove_from_waiting",
@@ -1023,6 +1169,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
         Effect.gen(function* () {
           const caller = yield* McpCaller;
           if (caller._tag === "external") return yield* fail(NO_ASK_REFUSAL);
+          if (caller._tag === "rule") return yield* fail(RULE_NO_ASK_REFUSAL);
           const asked = toAgentQuestions(input.questions);
           const answers = yield* threads.ask(caller.threadId, asked).pipe(Effect.mapError(failure));
           if (answers === null) return yield* fail("The user skipped the question");

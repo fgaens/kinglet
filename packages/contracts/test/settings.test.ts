@@ -36,6 +36,7 @@ describe("assistant settings", () => {
       writingStyle: "",
       autoTriage: false,
       autoDraft: false,
+      rules: [],
     });
   });
 
@@ -61,6 +62,7 @@ describe("assistant settings", () => {
       writingStyle: "",
       autoTriage: true,
       autoDraft: false,
+      rules: [],
     });
   });
 

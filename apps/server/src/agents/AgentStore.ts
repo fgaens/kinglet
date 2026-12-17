@@ -6,7 +6,9 @@ import {
   ThreadItem,
   ThreadStatus,
   type IsoDateTime,
+  type MailRuleId,
   type MessageId,
+  type RuleRun,
   type ThreadId,
   type ThreadItemId,
 } from "@kinglet/contracts";
@@ -21,6 +23,7 @@ interface ThreadRow {
   readonly mode: string;
   readonly title: string;
   readonly context_message_id: string | null;
+  readonly rule_id: string | null;
   readonly status_json: string;
   readonly provider_session_id: string | null;
   readonly usage_json: string;
@@ -50,6 +53,7 @@ const toThread = (row: ThreadRow): StoredThread => ({
     mode: decodeMode(row.mode),
     title: row.title,
     contextMessageId: row.context_message_id as MessageId | null,
+    ruleId: row.rule_id as MailRuleId | null,
     status: decodeStatus(row.status_json),
     usage: publicUsage(parseUsageState(row.usage_json)),
     queued: parseQueue(row.queue_json),
@@ -82,6 +86,7 @@ const make = Effect.gen(function* () {
     readonly mode: AssistantThread["mode"];
     readonly title: string;
     readonly contextMessageId: MessageId | null;
+    readonly ruleId?: MailRuleId;
   }) =>
     Effect.gen(function* () {
       const id = NodeCrypto.randomUUID() as ThreadId;
@@ -92,6 +97,7 @@ const make = Effect.gen(function* () {
         mode: input.mode,
         title: input.title,
         context_message_id: input.contextMessageId,
+        rule_id: input.ruleId ?? null,
         status_json: JSON.stringify({ _tag: "idle" }),
         provider_session_id: null,
         created_at: at,
@@ -103,6 +109,7 @@ const make = Effect.gen(function* () {
         mode: input.mode,
         title: input.title,
         contextMessageId: input.contextMessageId,
+        ruleId: input.ruleId ?? null,
         status: { _tag: "idle" },
         usage: publicUsage(emptyUsage),
         queued: [],
@@ -126,6 +133,23 @@ const make = Effect.gen(function* () {
 
   const clearProviderSession = (id: ThreadId) =>
     sql`UPDATE threads SET provider_session_id = NULL WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
+
+  const findRuleThread = (ruleId: MailRuleId) =>
+    sql<ThreadRow>`SELECT * FROM threads WHERE rule_id = ${ruleId} ORDER BY created_at LIMIT 1`.pipe(
+      Effect.map((rows) => Option.map(Option.fromNullishOr(rows[0]), toThread)),
+      orDie,
+    );
+
+  const ruleThreads = sql<ThreadRow>`SELECT * FROM threads WHERE rule_id IS NOT NULL`.pipe(
+    Effect.map((rows) => rows.map(toThread)),
+    orDie,
+  );
+
+  const setRule = (id: ThreadId, ruleId: MailRuleId | null, title?: string) =>
+    (title === undefined
+      ? sql`UPDATE threads SET rule_id = ${ruleId} WHERE id = ${id}`
+      : sql`UPDATE threads SET rule_id = ${ruleId}, title = ${title} WHERE id = ${id}`
+    ).pipe(Effect.asVoid, orDie);
 
   const setProvider = (id: ThreadId, provider: AgentProviderKind) =>
     sql`UPDATE threads SET provider = ${provider}, provider_session_id = NULL, updated_at = ${now()} WHERE id = ${id}`.pipe(
@@ -171,9 +195,14 @@ const make = Effect.gen(function* () {
       )
       .pipe(orDie);
 
-  const enqueue = (id: ThreadId, text: string) =>
+  const enqueue = (id: ThreadId, text: string, run?: RuleRun) =>
     updateQueue(id, (queue) => {
-      const message: QueuedMessage = { id: newItemId(), text, createdAt: now() };
+      const message: QueuedMessage = {
+        id: newItemId(),
+        text,
+        ...(run === undefined ? {} : { run }),
+        createdAt: now(),
+      };
       return [message, [...queue, message]] as const;
     });
 
@@ -186,8 +215,11 @@ const make = Effect.gen(function* () {
       ] as const;
     });
 
-  const popQueued = (id: ThreadId) =>
-    updateQueue(id, (queue) => [Option.fromNullishOr(queue[0]), queue.slice(1)] as const);
+  const peekQueued = (id: ThreadId) =>
+    readQueue(id).pipe(
+      Effect.map((queue) => Option.fromNullishOr(queue[0])),
+      orDie,
+    );
 
   const deleteThread = (id: ThreadId) =>
     sql`DELETE FROM threads WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
@@ -228,10 +260,12 @@ const make = Effect.gen(function* () {
 
   const recoverInterrupted = Effect.gen(function* () {
     const rows = yield* sql<ThreadRow>`SELECT * FROM threads`;
+    const interrupted: Array<ThreadId> = [];
     for (const row of rows) {
       const status = decodeStatus(row.status_json);
       if (status._tag !== "idle" && status._tag !== "error") {
         yield* setStatus(row.id as ThreadId, { _tag: "idle" });
+        interrupted.push(row.id as ThreadId);
       }
     }
     const items = yield* sql<{
@@ -253,6 +287,7 @@ const make = Effect.gen(function* () {
         yield* putItem(row.thread_id as ThreadId, { ...item, status: "failed" });
       }
     }
+    return interrupted;
   }).pipe(orDie);
 
   return {
@@ -263,11 +298,14 @@ const make = Effect.gen(function* () {
     setProviderSession,
     clearProviderSession,
     setProvider,
+    findRuleThread,
+    ruleThreads,
+    setRule,
     getUsageState,
     setUsageState,
     enqueue,
+    peekQueued,
     unqueue,
-    popQueued,
     deleteThread,
     listItems,
     putItem,

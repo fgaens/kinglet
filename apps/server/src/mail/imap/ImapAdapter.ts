@@ -165,6 +165,8 @@ const withLock = <A>(
 
 const UID_BATCH = 500;
 
+const DAY = 24 * 60 * 60 * 1000;
+
 export const uidRanges = (uids: ReadonlyArray<number>): ReadonlyArray<string> => {
   const ranges: Array<string> = [];
   for (let index = 0; index < uids.length; index += UID_BATCH) {
@@ -231,6 +233,34 @@ const makeConnection = (client: ImapFlow): MailConnection => ({
         if (!Array.isArray(uids) || uids.length === 0) return [];
         const selected = uids.slice(-count);
         return (await collect(client.fetch(selected.join(","), headerQuery, { uid: true }))).map(
+          toHeader,
+        );
+      },
+      uidValidity,
+    ),
+
+  searchSince: (path, since, uidValidity) =>
+    withLock(
+      client,
+      path,
+      async () => {
+        const day = new Date(since.getTime() - DAY);
+        const uids = await client.search(
+          { or: [{ since: day }, { sentSince: day }] },
+          { uid: true },
+        );
+        return Array.isArray(uids) ? uids : [];
+      },
+      uidValidity,
+    ),
+
+  fetchHeaders: (path, uids, uidValidity) =>
+    withLock(
+      client,
+      path,
+      async () => {
+        if (uids.length === 0) return [];
+        return (await collect(client.fetch(uids.join(","), headerQuery, { uid: true }))).map(
           toHeader,
         );
       },

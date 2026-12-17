@@ -30,6 +30,7 @@ import {
   CircleAlert,
   Copy,
   Download,
+  ListChecks,
   ListPlus,
   MessageCircleQuestion,
   Plus,
@@ -452,6 +453,31 @@ function ReadAloudButton(props: { readonly itemId: ThreadItemId; readonly text: 
   );
 }
 
+export function UserMessageView(props: {
+  readonly item: Extract<ThreadItem, { _tag: "UserMessage" }>;
+}) {
+  const { item } = props;
+  if (item.run === undefined)
+    return (
+      <div className="ml-8 self-end rounded-lg bg-accent-soft px-3 py-2 text-sm whitespace-pre-wrap">
+        {item.text}
+      </div>
+    );
+  return (
+    <div
+      role="note"
+      aria-label="Rule run"
+      className="ml-8 flex flex-col gap-0.5 self-end rounded-lg border border-accent/30 bg-accent-soft px-3 py-2 text-sm"
+    >
+      <span className="flex items-center gap-1.5 text-xs font-medium text-accent">
+        <ListChecks className="size-3.5" />
+        Rule run
+      </span>
+      <span className="whitespace-pre-wrap">{item.text}</span>
+    </div>
+  );
+}
+
 function Item(props: {
   readonly threadId: ThreadId;
   readonly item: ThreadItem;
@@ -460,11 +486,7 @@ function Item(props: {
   const { item } = props;
   switch (item._tag) {
     case "UserMessage":
-      return (
-        <div className="ml-8 self-end rounded-lg bg-accent-soft px-3 py-2 text-sm whitespace-pre-wrap">
-          {item.text}
-        </div>
-      );
+      return <UserMessageView item={item} />;
     case "AssistantMessage":
       return (
         <div className="group text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -550,6 +572,7 @@ function QueuedList(props: {
           className="flex items-start gap-1 rounded-md border border-dashed border-border px-2.5 py-1.5 text-sm"
         >
           <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap text-muted">
+            {message.run === undefined ? null : <span className="font-medium">Rule run · </span>}
             {message.text}
           </span>
           {props.running ? null : (

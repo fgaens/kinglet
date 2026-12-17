@@ -124,11 +124,20 @@ export interface StoredMessage {
   readonly replyTo: ReadonlyArray<Address>;
 }
 
+export interface SearchPosition {
+  readonly date: IsoDateTime;
+  readonly uid: number;
+  readonly id: MessageId;
+}
+
 export interface MessageSearch {
   readonly query?: string | undefined;
   readonly accountId?: AccountId | undefined;
   readonly mailboxId?: MailboxId | undefined;
   readonly unreadOnly?: boolean | undefined;
+  readonly since?: IsoDateTime | undefined;
+  readonly until?: IsoDateTime | undefined;
+  readonly after?: SearchPosition | undefined;
   readonly limit: number;
 }
 
@@ -376,6 +385,28 @@ const make = Effect.gen(function* () {
   const markSynced = (id: MailboxId) =>
     sql`UPDATE mailboxes SET synced = 1 WHERE id = ${id}`.pipe(Effect.asVoid, orDie);
 
+  const senderHasMailIn = (address: string, mailboxIds: ReadonlyArray<MailboxId>, since: string) =>
+    mailboxIds.length === 0
+      ? Effect.succeed(false)
+      : sql<{ readonly n: number }>`
+          SELECT count(*) AS n FROM messages
+          WHERE sender = ${address} AND date >= ${since} AND ${sql.in("mailbox_id", mailboxIds)}
+        `.pipe(
+          Effect.map((rows) => (rows[0]?.n ?? 0) > 0),
+          orDie,
+        );
+
+  const sendersIn = (mailboxIds: ReadonlyArray<MailboxId>, since: string) =>
+    mailboxIds.length === 0
+      ? Effect.succeed<ReadonlyArray<string>>([])
+      : sql<{ readonly sender: string }>`
+          SELECT DISTINCT sender FROM messages
+          WHERE sender != '' AND date >= ${since} AND ${sql.in("mailbox_id", mailboxIds)}
+        `.pipe(
+          Effect.map((rows): ReadonlyArray<string> => rows.map((row) => row.sender)),
+          orDie,
+        );
+
   const clearMessages = (mailboxId: MailboxId) =>
     sql
       .withTransaction(
@@ -622,6 +653,12 @@ const make = Effect.gen(function* () {
     if (filter.accountId !== undefined) conditions.push(sql`m.account_id = ${filter.accountId}`);
     if (filter.mailboxId !== undefined) conditions.push(sql`m.mailbox_id = ${filter.mailboxId}`);
     if (filter.unreadOnly) conditions.push(sql`m.seen = 0`);
+    if (filter.since !== undefined) conditions.push(sql`m.date >= ${filter.since}`);
+    if (filter.until !== undefined) conditions.push(sql`m.date <= ${filter.until}`);
+    if (filter.after !== undefined)
+      conditions.push(
+        sql`(m.date, m.uid, m.id) < (${filter.after.date}, ${filter.after.uid}, ${filter.after.id})`,
+      );
     const terms = (filter.query ?? "")
       .trim()
       .split(/\s+/)
@@ -645,7 +682,7 @@ const make = Effect.gen(function* () {
     }
     return sql<MessageRow>`
       SELECT m.* FROM messages m LEFT JOIN message_bodies b ON b.message_id = m.id
-      WHERE ${sql.and(conditions)} ORDER BY m.date DESC, m.uid DESC LIMIT ${filter.limit}
+      WHERE ${sql.and(conditions)} ORDER BY m.date DESC, m.uid DESC, m.id DESC LIMIT ${filter.limit}
     `.pipe(
       Effect.map((rows) => rows.map(toMessage)),
       orDie,
@@ -1342,6 +1379,8 @@ const make = Effect.gen(function* () {
     markSynced,
     clearMessages,
     uidBounds,
+    senderHasMailIn,
+    sendersIn,
     upsertHeaders,
     reconcileFlags,
     setLocalFlags,

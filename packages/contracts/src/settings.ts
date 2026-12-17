@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import * as Schema from "effect/Schema";
+import { MailRules } from "./rules.ts";
 
 const flag = (value: boolean) =>
   Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(value)));
@@ -42,6 +43,7 @@ export const AssistantSettings = Schema.Struct({
   writingStyle: AssistantWritingStyle.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   autoTriage: flag(false),
   autoDraft: flag(false),
+  rules: MailRules.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type AssistantSettings = typeof AssistantSettings.Type;
 
@@ -80,6 +82,7 @@ export const ServerSettingsPatch = Schema.Struct({
       writingStyle: Schema.optionalKey(AssistantWritingStyle),
       autoTriage: Schema.optionalKey(Schema.Boolean),
       autoDraft: Schema.optionalKey(Schema.Boolean),
+      rules: Schema.optionalKey(MailRules),
     }),
   ),
 });

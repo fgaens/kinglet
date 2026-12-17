@@ -16,6 +16,7 @@ import {
   CLEANUP_REFUSAL,
   NO_SEND_REFUSAL,
   READ_ONLY_REFUSAL,
+  SEND_NEED,
 } from "../src/agents/mcp/MailTools.ts";
 import { McpRoute } from "../src/agents/mcp/McpRoute.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
@@ -82,7 +83,7 @@ describe("access levels", () => {
     expect(accessRefusal("triage", "cleanup")).toBe(CLEANUP_REFUSAL);
     expect(accessRefusal("cleanup", "triage")).toBeNull();
     expect(accessRefusal("cleanup", "cleanup")).toBeNull();
-    expect(accessRefusal("cleanup", { user: NO_SEND_REFUSAL })).toBe(NO_SEND_REFUSAL);
+    expect(accessRefusal("cleanup", SEND_NEED)).toBe(NO_SEND_REFUSAL);
   });
 });
 
