@@ -8,10 +8,10 @@ from outside Kinglet: how tokens are created, stored and revoked, and what each 
 
 ### Requirement: Access tokens
 The server SHALL let the user create access tokens for their own agents, each with a name of 1 to
-60 characters and a level `read` or `triage`. Creating a token SHALL return its value once; the
-server SHALL store only a hash of it. `agentAccess.list` SHALL return the MCP endpoint URL and the
-tokens with id, name, level, creation time and last use, never their values. At most 20 tokens
-SHALL exist.
+60 characters and a level `read`, `triage` or `cleanup`. Creating a token SHALL return its value
+once; the server SHALL store only a hash of it. `agentAccess.list` SHALL return the MCP endpoint
+URL and the tokens with id, name, level, creation time and last use, never their values. At most
+20 tokens SHALL exist.
 
 #### Scenario: Create
 - **WHEN** the user creates a token named "Claude Code" with level `read`
@@ -42,12 +42,17 @@ The server SHALL record when a token was last used, at most once a minute per to
 - **THEN** the list shows a last use for that token
 
 ### Requirement: Token levels
-A `read` token SHALL only run the tools that read: accounts, folders, search, read message,
-pending senders, senders and the Reply Later list. A `triage` token SHALL also, without an
-approval, mark and flag messages, move them to any folder except Trash, screen senders, set a
-sender's destination and notifications, and add to and remove from Reply Later. No access token
-SHALL delete messages, move them to Trash, send mail or ask the user a question. A refused call
-SHALL return a tool error that says why and SHALL change nothing.
+Each level SHALL include the one before it, and SHALL run its tools without an approval:
+
+| Level | Allows |
+|---|---|
+| `read` | the tools that change nothing, such as listing accounts and folders, searching and reading mail, and listing senders and Reply Later |
+| `triage` | marking and flagging mail, moving it to any folder except Trash and the folders inside it, screening senders, setting a sender's destination and notifications, and changing Kinglet's own lists such as Reply Later |
+| `cleanup` | moving mail to Trash and unsubscribing with a one-click request |
+
+No access token SHALL remove a message that is already in Trash, send mail or ask the user a
+question. A refused call SHALL return a tool error that says why and SHALL change nothing, also
+when only some of its messages are the reason.
 
 #### Scenario: Read level reads
 - **WHEN** an agent with a `read` token searches for "invoice" and reads the first result
@@ -62,9 +67,18 @@ SHALL return a tool error that says why and SHALL change nothing.
 - **THEN** the message is archived without an approval in Kinglet
 
 #### Scenario: No Trash
-- **WHEN** an agent with a `triage` token moves a message to Trash or deletes it
-- **THEN** the tool reports that external agents cannot delete mail and the message stays
+- **WHEN** an agent with a `triage` token moves a message to Trash or a folder inside it, or deletes it
+- **THEN** the tool reports that moving mail to Trash needs the Clean up level and the message stays
+
+#### Scenario: Cleanup level moves to Trash
+- **WHEN** an agent with a `cleanup` token calls `delete_messages` for "Your login code" in the inbox
+- **THEN** the message is in Trash without an approval in Kinglet
+
+#### Scenario: Never for good
+- **WHEN** an agent with a `cleanup` token calls `delete_messages` for one inbox message and one
+  message that is already in Trash
+- **THEN** the tool reports that agents cannot delete mail permanently and neither message changes
 
 #### Scenario: No sending
-- **WHEN** an agent with a `triage` token calls `send_email`
+- **WHEN** an agent with a `cleanup` token calls `send_email`
 - **THEN** the tool reports that external agents cannot send mail and nothing is sent

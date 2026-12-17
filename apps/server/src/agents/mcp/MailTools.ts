@@ -15,6 +15,7 @@ import {
   withSignature,
   ReplyLaterId,
   normalizeSender,
+  type AccessLevel,
   type Account,
   type Address,
   type AgentQuestion,
@@ -31,6 +32,7 @@ import { MailFollowUps } from "../../mail/MailFollowUps.ts";
 import { MailScreener } from "../../mail/MailScreener.ts";
 import { MailStore, type StoredMailbox, type StoredMessage } from "../../mail/MailStore.ts";
 import { MailSync } from "../../mail/MailSync.ts";
+import { MailUnsubscribe } from "../../mail/MailUnsubscribe.ts";
 import { ReplyLater } from "../../mail/ReplyLater.ts";
 import type { AccessGrant } from "../AccessTokens.ts";
 import type { ApprovalRequest } from "../AgentProvider.ts";
@@ -46,11 +48,25 @@ export class McpCaller extends Context.Service<McpCaller, McpCallerShape>()(
 
 export const READ_ONLY_REFUSAL =
   "This access token is read-only. Create a Triage token in Kinglet's settings to organise mail.";
-export const NO_DELETE_REFUSAL =
-  "External agents cannot delete mail or move it to Trash. Archive it, or delete it in Kinglet.";
+export const CLEANUP_REFUSAL =
+  "Moving mail to Trash and unsubscribing need the Clean up level. Create a Clean up token in Kinglet's settings, or archive the mail instead.";
+export const NO_PERMANENT_DELETE_REFUSAL =
+  "External agents cannot delete mail permanently, and some of these messages are already in Trash. Nothing was changed.";
 export const NO_SEND_REFUSAL = "External agents cannot send mail. Send it from Kinglet.";
+export const NEEDS_EMAIL_REFUSAL =
+  "This sender needs an unsubscribe email, and external agents cannot send mail. Unsubscribe from the message in Kinglet.";
 export const NO_ASK_REFUSAL =
   "External agents cannot ask questions in Kinglet. Ask the user in your own conversation.";
+
+export type AccessNeed = AccessLevel | { readonly user: string };
+
+const LEVEL_RANK: Record<AccessLevel, number> = { read: 0, triage: 1, cleanup: 2 };
+
+export const accessRefusal = (level: AccessLevel, needs: AccessNeed) => {
+  if (typeof needs !== "string") return needs.user;
+  if (LEVEL_RANK[level] >= LEVEL_RANK[needs]) return null;
+  return needs === "cleanup" ? CLEANUP_REFUSAL : READ_ONLY_REFUSAL;
+};
 
 const ToolFailure = Schema.Struct({ error: Schema.String });
 
@@ -207,6 +223,23 @@ const SendEmail = Tool.make("send_email", {
 })
   .annotate(Tool.Title, "Send email")
   .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true);
+
+const UnsubscribeMessage = Tool.make("unsubscribe", {
+  description:
+    "Unsubscribe from the mailing list that sent a message, through its List-Unsubscribe header, like the Unsubscribe action in Kinglet's reader. Some senders take a one-click request; others need an email from the user's account. When the user already asked to unsubscribe from this sender it returns that earlier time and sends nothing (alreadyRequested). Asks the user first.",
+  parameters: Schema.Struct({ messageId: MessageId }),
+  success: Schema.Struct({
+    method: Schema.Literals(["oneClick", "mail"]),
+    requestedAt: Schema.String,
+    alreadyRequested: Schema.Boolean,
+  }),
+  failure: ToolFailure,
+  dependencies: [McpCaller],
+})
+  .annotate(Tool.Title, "Unsubscribe")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true);
 
 const PendingSender = Schema.Struct({
@@ -420,6 +453,7 @@ export const MailToolkit = Toolkit.make(
   MoveMessages,
   DeleteMessages,
   SendEmail,
+  UnsubscribeMessage,
   ListPendingSenders,
   ScreenSender,
   ListSenders,
@@ -529,15 +563,22 @@ export const MailToolHandlers = MailToolkit.toLayer(
     const destinations = yield* MailDestinations;
     const replyLater = yield* ReplyLater;
     const followUps = yield* MailFollowUps;
+    const unsubscriber = yield* MailUnsubscribe;
 
-    const approved = (request: ApprovalRequest, never?: string) =>
+    const permitted = (needs: AccessNeed) =>
       Effect.gen(function* () {
         const caller = yield* McpCaller;
         if (caller._tag === "external") {
-          if (never !== undefined) return yield* fail(never);
-          if (caller.level !== "triage") return yield* fail(READ_ONLY_REFUSAL);
-          return;
+          const refusal = accessRefusal(caller.level, needs);
+          if (refusal !== null) return yield* fail(refusal);
         }
+        return caller;
+      });
+
+    const approved = (request: ApprovalRequest, needs: AccessNeed) =>
+      Effect.gen(function* () {
+        const caller = yield* permitted(needs);
+        if (caller._tag === "external") return;
         const decision = yield* threads
           .approve(caller.threadId, request)
           .pipe(Effect.mapError(failure));
@@ -547,13 +588,26 @@ export const MailToolHandlers = MailToolkit.toLayer(
     const toTrash = (target: MoveTarget) =>
       target._tag === "role"
         ? Effect.succeed(target.role === "trash")
-        : store
-            .getMailbox(target.mailboxId)
-            .pipe(
-              Effect.map((mailbox) =>
-                Option.match(mailbox, { onNone: () => false, onSome: (m) => m.role === "trash" }),
-              ),
-            );
+        : Effect.gen(function* () {
+            const mailbox = yield* store.getMailbox(target.mailboxId);
+            if (Option.isNone(mailbox)) return false;
+            if (mailbox.value.role === "trash") return true;
+            const trash = yield* store.findMailboxByRole(mailbox.value.accountId, "trash");
+            return Option.match(trash, {
+              onNone: () => false,
+              onSome: (folder) =>
+                mailbox.value.path.startsWith(`${folder.path}${folder.delimiter}`),
+            });
+          });
+
+    const anyInTrash = (messages: ReadonlyArray<StoredMessage>) =>
+      Effect.gen(function* () {
+        const mailboxIds = new Set(messages.map((message) => message.summary.mailboxId));
+        const mailboxes = yield* Effect.forEach(mailboxIds, (id) => store.getMailbox(id));
+        return mailboxes.some((mailbox) =>
+          Option.match(mailbox, { onNone: () => false, onSome: (m) => m.role === "trash" }),
+        );
+      });
 
     const existing = (ids: ReadonlyArray<MessageId>) =>
       Effect.gen(function* () {
@@ -650,10 +704,13 @@ export const MailToolHandlers = MailToolkit.toLayer(
             read === undefined ? null : read ? "read" : "unread",
             flagged === undefined ? null : flagged ? "flagged" : "not flagged",
           ].filter((change) => change !== null);
-          yield* approved({
-            toolName: "mark_messages",
-            detail: `Mark ${count(messages.length)} as ${changes.join(" and ")}:\n${describe(messages)}`,
-          });
+          yield* approved(
+            {
+              toolName: "mark_messages",
+              detail: `Mark ${count(messages.length)} as ${changes.join(" and ")}:\n${describe(messages)}`,
+            },
+            "triage",
+          );
           yield* actions
             .setFlags(
               messages.map((message) => message.summary.id),
@@ -676,7 +733,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
               toolName: "move_messages",
               detail: `Move ${count(messages.length)} to ${yield* folderName(target)}:\n${describe(messages)}`,
             },
-            (yield* toTrash(target)) ? NO_DELETE_REFUSAL : undefined,
+            (yield* toTrash(target)) ? "cleanup" : "triage",
           );
           yield* actions
             .move(
@@ -694,7 +751,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
               toolName: "delete_messages",
               detail: `Delete ${count(messages.length)}:\n${describe(messages)}`,
             },
-            NO_DELETE_REFUSAL,
+            (yield* anyInTrash(messages)) ? { user: NO_PERMANENT_DELETE_REFUSAL } : "cleanup",
           );
           yield* actions
             .delete(messages.map((message) => message.summary.id))
@@ -722,7 +779,10 @@ export const MailToolHandlers = MailToolkit.toLayer(
             "",
             text,
           ];
-          yield* approved({ toolName: "send_email", detail: lines.join("\n") }, NO_SEND_REFUSAL);
+          yield* approved(
+            { toolName: "send_email", detail: lines.join("\n") },
+            { user: NO_SEND_REFUSAL },
+          );
           const result = yield* composer
             .send({
               accountId,
@@ -740,6 +800,40 @@ export const MailToolHandlers = MailToolkit.toLayer(
             messageIdHeader: result.messageIdHeader,
             refusedRecipients: [...result.rejected],
           };
+        }),
+      unsubscribe: ({ messageId }) =>
+        Effect.gen(function* () {
+          yield* permitted("cleanup");
+          const detail = yield* sync
+            .getDetail(messageId, { markSeen: false })
+            .pipe(Effect.mapError(failure));
+          const target = detail.unsubscribe;
+          if (target === null) return yield* fail("This message has no unsubscribe information");
+          if (target.method === "link")
+            return yield* fail(
+              `This sender only offers an unsubscribe page. Open it to finish: ${target.target}`,
+            );
+          const method = target.method;
+          const needs: AccessNeed = method === "mail" ? { user: NEEDS_EMAIL_REFUSAL } : "cleanup";
+          yield* permitted(needs);
+          if (target.requestedAt !== null)
+            return { method, requestedAt: target.requestedAt, alreadyRequested: true };
+          const sender = formatAddressInput(detail.summary.from) || "unknown sender";
+          const account = yield* store.getAccount(detail.summary.accountId);
+          const from = Option.match(account, {
+            onNone: () => "the receiving account",
+            onSome: (a) => a.email,
+          });
+          const how =
+            method === "oneClick"
+              ? `One-click request to ${target.target}`
+              : `Sends an unsubscribe email from ${from} to ${target.target}`;
+          yield* approved(
+            { toolName: "unsubscribe", detail: `Unsubscribe from ${sender}\n${how}` },
+            needs,
+          );
+          const result = yield* unsubscriber.unsubscribe(messageId).pipe(Effect.mapError(failure));
+          return { ...result, alreadyRequested: false };
         }),
       list_pending_senders: () =>
         Effect.gen(function* () {
@@ -772,7 +866,10 @@ export const MailToolHandlers = MailToolkit.toLayer(
             decision === "allow"
               ? "Their mail will show in the inbox."
               : "Their mail stays hidden from the inbox; nothing is deleted.";
-          yield* approved({ toolName: "screen_sender", detail: `${verb} ${label}\n${effect}` });
+          yield* approved(
+            { toolName: "screen_sender", detail: `${verb} ${label}\n${effect}` },
+            "triage",
+          );
           yield* screener
             .decide([normalized], decision === "allow" ? "allowed" : "denied")
             .pipe(Effect.mapError(failure));
@@ -802,10 +899,13 @@ export const MailToolHandlers = MailToolkit.toLayer(
           const label =
             match === undefined || match.name === "" ? normalized : `${match.name} <${normalized}>`;
           const from = match === undefined ? "" : ` from ${DESTINATION_LABELS[match.destination]}`;
-          yield* approved({
-            toolName: "set_sender_destination",
-            detail: `Move ${label}${from} to ${DESTINATION_LABELS[destination]}\nApplies to their past and future mail; nothing is moved on the mail server.`,
-          });
+          yield* approved(
+            {
+              toolName: "set_sender_destination",
+              detail: `Move ${label}${from} to ${DESTINATION_LABELS[destination]}\nApplies to their past and future mail; nothing is moved on the mail server.`,
+            },
+            "triage",
+          );
           yield* destinations
             .setDestination([normalized], destination)
             .pipe(Effect.mapError(failure));
@@ -820,10 +920,13 @@ export const MailToolHandlers = MailToolkit.toLayer(
           const label =
             match === undefined || match.name === "" ? normalized : `${match.name} <${normalized}>`;
           const current = yield* destinations.notifyOf(normalized);
-          yield* approved({
-            toolName: "set_sender_notifications",
-            detail: `Notify about mail from ${label}: ${SENDER_NOTIFY_LABELS[current]} → ${SENDER_NOTIFY_LABELS[notify]}`,
-          });
+          yield* approved(
+            {
+              toolName: "set_sender_notifications",
+              detail: `Notify about mail from ${label}: ${SENDER_NOTIFY_LABELS[current]} → ${SENDER_NOTIFY_LABELS[notify]}`,
+            },
+            "triage",
+          );
           yield* destinations.setNotify([normalized], notify).pipe(Effect.mapError(failure));
           return { address: normalized, notify };
         }),
@@ -846,10 +949,13 @@ export const MailToolHandlers = MailToolkit.toLayer(
       add_to_reply_later: ({ messageId }) =>
         Effect.gen(function* () {
           const messages = yield* existing([messageId]);
-          yield* approved({
-            toolName: "add_to_reply_later",
-            detail: `Add to Reply later:\n${describe(messages)}`,
-          });
+          yield* approved(
+            {
+              toolName: "add_to_reply_later",
+              detail: `Add to Reply later:\n${describe(messages)}`,
+            },
+            "triage",
+          );
           const result = yield* replyLater.add([messageId]).pipe(Effect.mapError(failure));
           return { id: result.ids[0] ?? "" };
         }),
@@ -857,10 +963,13 @@ export const MailToolHandlers = MailToolkit.toLayer(
         Effect.gen(function* () {
           const entry = (yield* replyLater.list).find((candidate) => candidate.id === id);
           if (entry === undefined) return yield* fail("This conversation is not in Reply later");
-          yield* approved({
-            toolName: "remove_from_reply_later",
-            detail: `Remove from Reply later:\n• "${entry.subject || "(no subject)"}" from ${formatAddressInput(entry.from) || "unknown sender"}`,
-          });
+          yield* approved(
+            {
+              toolName: "remove_from_reply_later",
+              detail: `Remove from Reply later:\n• "${entry.subject || "(no subject)"}" from ${formatAddressInput(entry.from) || "unknown sender"}`,
+            },
+            "triage",
+          );
           yield* replyLater.remove([id]).pipe(Effect.mapError(failure));
           return { removed: true };
         }),
@@ -884,23 +993,29 @@ export const MailToolHandlers = MailToolkit.toLayer(
           const { message } = yield* followUps
             .sentMessage(messageId)
             .pipe(Effect.mapError(failure));
-          yield* approved({
-            toolName: "add_to_waiting",
-            detail: `Add to Waiting:\n${waitingLine(message.summary.subject, [
-              ...message.summary.to,
-              ...message.summary.cc,
-            ])}\n${reminder(days)}`,
-          });
+          yield* approved(
+            {
+              toolName: "add_to_waiting",
+              detail: `Add to Waiting:\n${waitingLine(message.summary.subject, [
+                ...message.summary.to,
+                ...message.summary.cc,
+              ])}\n${reminder(days)}`,
+            },
+            "triage",
+          );
           return yield* followUps.add(messageId, days).pipe(Effect.mapError(failure));
         }),
       remove_from_waiting: ({ id }) =>
         Effect.gen(function* () {
           const entry = (yield* followUps.list).find((candidate) => candidate.id === id);
           if (entry === undefined) return yield* fail("This message is not in Waiting");
-          yield* approved({
-            toolName: "remove_from_waiting",
-            detail: `Remove from Waiting:\n${waitingLine(entry.subject, entry.to)}`,
-          });
+          yield* approved(
+            {
+              toolName: "remove_from_waiting",
+              detail: `Remove from Waiting:\n${waitingLine(entry.subject, entry.to)}`,
+            },
+            "triage",
+          );
           yield* followUps.dismiss(id).pipe(Effect.mapError(failure));
           return { removed: true };
         }),

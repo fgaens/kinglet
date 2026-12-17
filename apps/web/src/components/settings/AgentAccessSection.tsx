@@ -25,7 +25,7 @@ import {
 import { Button, IconButton } from "../ui/Button.tsx";
 import { Input } from "../ui/Field.tsx";
 
-const LEVELS: ReadonlyArray<AccessLevel> = ["read", "triage"];
+const LEVELS: ReadonlyArray<AccessLevel> = ["read", "triage", "cleanup"];
 
 export const lastUseLabel = (token: Pick<AccessTokenInfo, "lastUsedAt">, now: Date) =>
   token.lastUsedAt === null ? "never used" : `last used ${formatListDate(token.lastUsedAt, now)}`;
@@ -184,8 +184,9 @@ export function AgentAccessContent(props: {
         </h3>
         <p className="text-sm text-muted">
           Let Claude Code or Codex on this computer search, read and organise your mail through
-          Kinglet. Each agent gets its own token with a level you choose. No token can send or
-          delete mail, and the endpoint only answers on this computer while Kinglet is running.
+          Kinglet. Each agent gets its own token with a level you choose. No token can send mail or
+          delete it for good, and the endpoint only answers on this computer while Kinglet is
+          running.
         </p>
         {access.url === null ? (
           <p className="text-sm text-warning" role="status">

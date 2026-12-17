@@ -104,12 +104,15 @@ Claude Code and Codex on the same computer can use your mail through Kinglet's M
 1. Open **Settings → Agent access**, name a token and pick a level.
 2. Copy the token and the command Kinglet shows; the token is shown once.
 
-| Level     | Allows                                                                                            |
-| --------- | ------------------------------------------------------------------------------------------------- |
-| Read only | Search and read mail, list folders, senders, Reply later and Waiting                              |
-| Triage    | Also mark, flag, archive and move mail, screen senders, set destinations, Reply later and Waiting |
+| Level     | Allows                                                                                                            |
+| --------- | ----------------------------------------------------------------------------------------------------------------- |
+| Read only | Search and read mail, list folders, senders, Reply later and Waiting                                              |
+| Triage    | Also mark, flag, archive and move mail except to Trash, screen senders, set destinations, Reply later and Waiting |
+| Clean up  | Also move mail to Trash and unsubscribe with a one-click request                                                  |
 
-No token can send mail, delete it or move it to Trash. Start with Read only.
+No token can send mail or delete mail that is already in Trash, so a Clean up token cannot
+unsubscribe where the sender asks for an email. Mail in Trash can be restored until the provider
+empties it; Gmail does so after 30 days. Start with Read only.
 
 ```sh
 claude mcp add --transport http kinglet http://127.0.0.1:4870/mcp \
