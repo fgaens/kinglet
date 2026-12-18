@@ -30,6 +30,8 @@ import { ReplyLater } from "../mail/ReplyLater.ts";
 import { Notifier } from "../notifications/Notifier.ts";
 import { OAuthClients } from "../oauth/OAuthClients.ts";
 import { OAuthLogins } from "../oauth/OAuthLogins.ts";
+import { Devices } from "../remote/Devices.ts";
+import { Pairing } from "../remote/Pairing.ts";
 import { RemoteAccess } from "../remote/RemoteAccess.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 
@@ -67,6 +69,8 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const rules = yield* MailRules;
     const search = yield* MailSearch;
     const remoteAccess = yield* RemoteAccess;
+    const devices = yield* Devices;
+    const pairing = yield* Pairing;
 
     return KingletRpcs.of({
       "server.getInfo": () =>
@@ -207,6 +211,15 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "remoteAccess.remove": () => remoteAccess.remove,
       "remoteAccess.checkRoute": () => remoteAccess.checkRoute,
       "remoteAccess.dismissMoved": () => remoteAccess.dismissMoved,
+      "devices.list": () => devices.list,
+      "devices.events": () => devices.changes,
+      "devices.openPairing": () => pairing.open,
+      "devices.match": ({ code }) => pairing.match(code),
+      "devices.approve": (input) => pairing.approve(input),
+      "devices.deny": ({ requestId }) => pairing.deny(requestId),
+      "devices.setPermissions": ({ deviceId, assistant }) =>
+        devices.setAssistant(deviceId, assistant),
+      "devices.revoke": ({ deviceId }) => devices.revoke(deviceId),
       "usage.get": () => usage.snapshot,
       "usage.refresh": () => usage.refresh,
       "notifications.events": () => notifier.stream,

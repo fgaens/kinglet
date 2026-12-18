@@ -70,6 +70,17 @@ import {
   ReplyLaterId,
   ReplyLaterIds,
 } from "./replyLater.ts";
+import {
+  ApproveDeviceInput,
+  Device,
+  DeviceError,
+  DeviceId,
+  PairingCode,
+  PairingMatch,
+  PairingRequestId,
+  PairingWindow,
+  SetDevicePermissionsInput,
+} from "./devices.ts";
 import { RemoteAccess, RemoteAccessError, RemoteAccessInput } from "./remoteAccess.ts";
 import { ServerInfo } from "./server.ts";
 import { ServerSettings, ServerSettingsPatch, SettingsError } from "./settings.ts";
@@ -301,6 +312,22 @@ export class KingletRpcs extends RpcGroup.make(
   Rpc.make("remoteAccess.remove", { success: RemoteAccess, error: RemoteAccessError }),
   Rpc.make("remoteAccess.checkRoute", { success: RemoteAccess, error: RemoteAccessError }),
   Rpc.make("remoteAccess.dismissMoved", { success: RemoteAccess, error: RemoteAccessError }),
+  Rpc.make("devices.list", { success: Schema.Array(Device) }),
+  Rpc.make("devices.events", { success: Schema.Array(Device), stream: true }),
+  Rpc.make("devices.openPairing", { success: PairingWindow, error: DeviceError, stream: true }),
+  Rpc.make("devices.match", {
+    payload: { code: PairingCode },
+    success: PairingMatch,
+    error: DeviceError,
+  }),
+  Rpc.make("devices.approve", { payload: ApproveDeviceInput, success: Device, error: DeviceError }),
+  Rpc.make("devices.deny", { payload: { requestId: PairingRequestId }, error: DeviceError }),
+  Rpc.make("devices.setPermissions", {
+    payload: SetDevicePermissionsInput,
+    success: Device,
+    error: DeviceError,
+  }),
+  Rpc.make("devices.revoke", { payload: { deviceId: DeviceId } }),
   Rpc.make("usage.get", { success: Schema.Array(ProviderUsage) }),
   Rpc.make("usage.refresh", { success: Schema.Array(ProviderUsage) }),
   Rpc.make("notifications.events", { success: AppNotification, stream: true }),

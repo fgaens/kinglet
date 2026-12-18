@@ -109,7 +109,7 @@ it.layer(TestRemote)("remote listener", (it) => {
         expect(response.status).toBe(200);
         expect(response.body).toContain("<title>Kinglet</title>");
         expect(response.headers["content-security-policy"]).toBe(
-          `default-src 'self'; script-src 'self'; connect-src ${EXTERNAL_URL} wss://${EXTERNAL_HOST}; frame-ancestors 'none'`,
+          `default-src 'self'; script-src 'self'; connect-src ${EXTERNAL_URL} wss://${EXTERNAL_HOST}; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; media-src https:; object-src 'none'; frame-ancestors 'none'`,
         );
         expect(response.headers["referrer-policy"]).toBe("no-referrer");
         expect(response.headers["set-cookie"]).toBeUndefined();
@@ -215,7 +215,6 @@ it.layer(TestRemote)("remote listener", (it) => {
         send("/mcp", { authorization: `Bearer ${agent.token}`, accept: "text/html" }),
         send("/oauth/callback?state=forged&code=code-1", { accept: "text/html" }),
         send("/sign-in", { accept: "text/html" }),
-        send("/api/pair", { origin: EXTERNAL_URL }, { method: "POST", body: "{}" }),
         send("/api/unknown", { accept: "text/html" }),
         send("/", { origin: EXTERNAL_URL }, { method: "POST" }),
       ];

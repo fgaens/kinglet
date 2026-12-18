@@ -24,6 +24,8 @@ import { Notifier } from "../../src/notifications/Notifier.ts";
 import { OAuthClients } from "../../src/oauth/OAuthClients.ts";
 import { OAuthLogins } from "../../src/oauth/OAuthLogins.ts";
 import { makeSqlLayer } from "../../src/persistence/Sql.ts";
+import { Devices } from "../../src/remote/Devices.ts";
+import { Pairing } from "../../src/remote/Pairing.ts";
 import { RemoteAccess, type RemoteAccessOptions } from "../../src/remote/RemoteAccess.ts";
 import { RemoteListener } from "../../src/remote/RemoteListener.ts";
 import { RpcHandlersLive } from "../../src/rpc/handlers.ts";
@@ -106,6 +108,8 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
         debounce: ENVIRONMENT_DEBOUNCE,
       }),
     ),
+    Layer.provideMerge(Pairing.layer),
+    Layer.provideMerge(Devices.layer),
     Layer.provideMerge(
       RemoteAccess.layerWith({
         fetchProbe: options.fetchProbe ?? (() => Effect.succeed({ error: "offline" })),
