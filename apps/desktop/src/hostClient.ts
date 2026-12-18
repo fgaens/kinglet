@@ -140,7 +140,7 @@ export async function attachHost(
     if (
       failure &&
       failure.reason !== "Starting" &&
-      (failure.count >= 3 || Date.parse(failure.at) >= since)
+      (failure.count >= 3 || Date.parse(failure.at) > since)
     )
       throw new Error(
         failure.reason +
