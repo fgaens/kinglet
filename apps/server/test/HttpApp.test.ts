@@ -151,6 +151,24 @@ it.layer(TestServer)("Sign-in key", (it) => {
     }),
   );
 
+  it.effect("refuses a device cookie as signed out", () =>
+    Effect.gen(function* () {
+      const cookie = "__Host-kinglet-device=bm90LWEtcmVhbC1zZXNzaW9uLXNlY3JldC1mb3ItdGVzdHM";
+      const socket = yield* rawGet("/ws", { host: "localhost:4870", cookie });
+      const session = yield* rawGet("/api/session", { host: "localhost:4870", cookie });
+      expect([socket.status, session.status]).toEqual([401, 401]);
+    }),
+  );
+
+  it.effect("does not answer the remote routes", () =>
+    Effect.gen(function* () {
+      for (const path of ["/api/remote/probe", "/api/device"]) {
+        const response = yield* rawGet(path, { host: "localhost:4870" });
+        expect(response.status).toBe(404);
+      }
+    }),
+  );
+
   it.effect("reports whether a key is valid", () =>
     Effect.gen(function* () {
       const key = yield* signInKey;

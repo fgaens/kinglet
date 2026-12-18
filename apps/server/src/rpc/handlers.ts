@@ -30,6 +30,7 @@ import { ReplyLater } from "../mail/ReplyLater.ts";
 import { Notifier } from "../notifications/Notifier.ts";
 import { OAuthClients } from "../oauth/OAuthClients.ts";
 import { OAuthLogins } from "../oauth/OAuthLogins.ts";
+import { RemoteAccess } from "../remote/RemoteAccess.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 
 export const RpcHandlersLive = KingletRpcs.toLayer(
@@ -65,6 +66,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const accessTokens = yield* AccessTokens;
     const rules = yield* MailRules;
     const search = yield* MailSearch;
+    const remoteAccess = yield* RemoteAccess;
 
     return KingletRpcs.of({
       "server.getInfo": () =>
@@ -198,6 +200,13 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "threads.delete": ({ threadId }) => threads.delete(threadId),
       "rules.run": ({ ruleId, scope }) => rules.run(ruleId, scope),
       "agent.events": () => agentEvents.stream,
+      "remoteAccess.get": () => remoteAccess.get,
+      "remoteAccess.events": () => remoteAccess.changes,
+      "remoteAccess.turnOn": (input) => remoteAccess.turnOn(input),
+      "remoteAccess.turnOff": () => remoteAccess.turnOff,
+      "remoteAccess.remove": () => remoteAccess.remove,
+      "remoteAccess.checkRoute": () => remoteAccess.checkRoute,
+      "remoteAccess.dismissMoved": () => remoteAccess.dismissMoved,
       "usage.get": () => usage.snapshot,
       "usage.refresh": () => usage.refresh,
       "notifications.events": () => notifier.stream,

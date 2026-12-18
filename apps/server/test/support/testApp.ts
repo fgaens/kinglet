@@ -24,6 +24,8 @@ import { Notifier } from "../../src/notifications/Notifier.ts";
 import { OAuthClients } from "../../src/oauth/OAuthClients.ts";
 import { OAuthLogins } from "../../src/oauth/OAuthLogins.ts";
 import { makeSqlLayer } from "../../src/persistence/Sql.ts";
+import { RemoteAccess, type RemoteAccessOptions } from "../../src/remote/RemoteAccess.ts";
+import { RemoteListener } from "../../src/remote/RemoteListener.ts";
 import { RpcHandlersLive } from "../../src/rpc/handlers.ts";
 import { SecretStore } from "../../src/secrets/SecretStore.ts";
 import { ServerSettingsStore } from "../../src/settings/ServerSettings.ts";
@@ -43,13 +45,14 @@ export const testConfig = (
   webDistDir: Option.Option<string> = Option.none(),
   oauth?: OAuthEnv,
   environment: ServerEnvironment = testEnvironment,
+  host = "127.0.0.1",
 ) =>
   Layer.succeed(
     ServerConfig,
     ServerConfig.make({
       environment,
       kingletHome: Option.some(home),
-      host: "127.0.0.1",
+      host,
       port: 0,
       webDistDir,
       startedAt: new Date("2026-01-01T00:00:00.000Z"),
@@ -76,6 +79,8 @@ export interface TestAppOptions {
   readonly computerName?: Effect.Effect<string | null>;
   readonly hostName?: string;
   readonly agentRefresh?: Duration.Input;
+  readonly host?: string;
+  readonly fetchProbe?: RemoteAccessOptions["fetchProbe"];
 }
 
 export const makeTestApp = (options: TestAppOptions = {}) => buildTestApp(options, AgentMcp.none);
@@ -101,6 +106,12 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
         debounce: ENVIRONMENT_DEBOUNCE,
       }),
     ),
+    Layer.provideMerge(
+      RemoteAccess.layerWith({
+        fetchProbe: options.fetchProbe ?? (() => Effect.succeed({ error: "offline" })),
+      }),
+    ),
+    Layer.provideMerge(RemoteListener.layer),
     Layer.provideMerge(
       EnvironmentName.layerWith({
         computerName: options.computerName ?? Effect.succeed("Jane's Mac mini"),
@@ -144,6 +155,7 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
         Option.fromNullishOr(options.webDistDir),
         options.oauthEnv,
         options.environment,
+        options.host,
       ),
     ),
     Layer.provideMerge(NodeServices.layer),

@@ -19,6 +19,7 @@ import { settingsHash } from "../../lib/settingsRoute.ts";
 import type { ConnectionState } from "../../rpc/client.ts";
 import { environmentAtom, renameEnvironmentAtom } from "../../state/environment.ts";
 import { Input } from "../ui/Field.tsx";
+import { RemoteAccessBlock } from "./RemoteAccessBlock.tsx";
 
 function Row(props: { readonly label: string; readonly children: ReactNode }) {
   return (
@@ -111,6 +112,7 @@ export function EnvironmentsContent(props: {
   readonly connection: ConnectionState;
   readonly now: Date;
   readonly onRename: (name: string) => Promise<string | null>;
+  readonly children?: ReactNode;
 }) {
   const status = environmentStatusView(props.environment, props.connection);
   if (props.environment === null) {
@@ -201,6 +203,7 @@ export function EnvironmentsContent(props: {
           </p>
         ) : null}
       </Group>
+      {props.children}
     </div>
   );
 }
@@ -229,6 +232,8 @@ export function EnvironmentsSection() {
       connection={connection}
       now={now}
       onRename={onRename}
-    />
+    >
+      <RemoteAccessBlock />
+    </EnvironmentsContent>
   );
 }

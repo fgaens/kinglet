@@ -29,10 +29,10 @@
   `app-key-instance`. Test that each mismatched item is invalid on its own, that a crash before
   cleanup leaves it invalid, that a copy gets a new sign-in key while the original keeps its own,
   and that pre-existing items adopt the current instance.
-- [ ] 4.2 Store the remote access setting and hold the port while it is configured. Test the
+- [x] 4.2 Store the remote access setting and hold the port while it is configured. Test the
   address validation including `:8443`, the refusal with a non-loopback `KINGLET_HOST`, 503 while
   off, a taken port that is reported and never moved, removal releasing the port, and the probe.
-- [ ] 4.3 Add the remote listener with its own router, CSP and the host, origin and Funnel
+- [x] 4.3 Add the remote listener with its own router, CSP and the host, origin and Funnel
   middleware. Test every scenario of the exact host and origin requirement, Funnel's 403 and its
   report, and that every administrative path, including MCP, the OAuth callback and
   `/api/session`, answers 404. Test that the sign-in key is refused in every position and that the
@@ -58,7 +58,9 @@
 - [ ] 5.1 Detect the listener from `/api/device`. Add the Link this device screen with the
   closed-window, waiting, approved, denied and expired states, collection and renewal. Open the
   socket without a key on the remote address. Test each app-shell scenario, and that
-  `/sign-in#key=` does nothing there.
+  `/sign-in#key=` does nothing there. Check that the remote CSP still lets the inline appearance
+  script, `data:` images and the sanitized mail frames (which inherit the page's CSP) work, and
+  adjust the policy and the design if not.
 - [ ] 5.2 Add the Remote access block, including the Funnel and moved notices and the add and
   remove commands. Add the Devices block with the Link a device dialog. Test each settings
   scenario and the phone-width layout.

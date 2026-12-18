@@ -70,6 +70,7 @@ import {
   ReplyLaterId,
   ReplyLaterIds,
 } from "./replyLater.ts";
+import { RemoteAccess, RemoteAccessError, RemoteAccessInput } from "./remoteAccess.ts";
 import { ServerInfo } from "./server.ts";
 import { ServerSettings, ServerSettingsPatch, SettingsError } from "./settings.ts";
 import { Snooze } from "./snooze.ts";
@@ -289,6 +290,17 @@ export class KingletRpcs extends RpcGroup.make(
     error: AgentAccessError,
   }),
   Rpc.make("agentAccess.revoke", { payload: { id: AccessTokenId } }),
+  Rpc.make("remoteAccess.get", { success: RemoteAccess }),
+  Rpc.make("remoteAccess.events", { success: RemoteAccess, stream: true }),
+  Rpc.make("remoteAccess.turnOn", {
+    payload: RemoteAccessInput,
+    success: RemoteAccess,
+    error: RemoteAccessError,
+  }),
+  Rpc.make("remoteAccess.turnOff", { success: RemoteAccess, error: RemoteAccessError }),
+  Rpc.make("remoteAccess.remove", { success: RemoteAccess, error: RemoteAccessError }),
+  Rpc.make("remoteAccess.checkRoute", { success: RemoteAccess, error: RemoteAccessError }),
+  Rpc.make("remoteAccess.dismissMoved", { success: RemoteAccess, error: RemoteAccessError }),
   Rpc.make("usage.get", { success: Schema.Array(ProviderUsage) }),
   Rpc.make("usage.refresh", { success: Schema.Array(ProviderUsage) }),
   Rpc.make("notifications.events", { success: AppNotification, stream: true }),
