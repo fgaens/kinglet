@@ -10,10 +10,10 @@ next message uses it, even if the Mac is asleep and the host is a different mach
 
 1. **Background host** keeps the existing profile running after Quit. The first increment
    ends with a local desktop reconnecting to that host.
-2. **Host environments** gives machines stable identities, names and saved routes. Keep
+2. **Host environments** gives each host a stable identity, a name and a health summary. Keep
    remote mail access closed until device authentication is in place.
-3. **Device pairing** lets a second device connect over a private HTTPS route and gives the
-   user a way to revoke that device.
+3. **Device pairing** saves routes and lets a second device connect over a private HTTPS route.
+   It detects copied profiles and gives the user a way to revoke a device.
 4. **Processed mail delivery** coordinates visibility and notification decisions with the
    actual outcome of each automation run.
 5. **Mobile web client** makes that Inbox usable on iPhone and iPad.
