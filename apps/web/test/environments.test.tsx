@@ -189,6 +189,20 @@ describe("Environments section", () => {
     expect(nameField().value).toBe("Office Mac");
   });
 
+  it("shows the name without a way to rename it on a paired device", () => {
+    render(
+      <EnvironmentsContent
+        environment={environment()}
+        connection="connected"
+        now={now}
+        onRename={null}
+      />,
+    );
+    expect(container.textContent).toContain("Home Mac");
+    expect(container.querySelector("#environment-name")).toBeNull();
+    expect(container.querySelector("input")).toBeNull();
+  });
+
   it("shows held automation with the pause text", () => {
     render(
       section(

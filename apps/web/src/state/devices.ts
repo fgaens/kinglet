@@ -1,7 +1,7 @@
-import type { Device, DeviceSession, PairingWindow } from "@kinglet/contracts";
+import type { Device, PairingWindow } from "@kinglet/contracts";
 import { Cause, Effect, Stream } from "effect";
 import { Atom } from "effect/reactivity";
-import { KingletClient } from "../rpc/client.ts";
+import { deviceSessionAtom, KingletClient } from "../rpc/client.ts";
 import { subscribe } from "../rpc/subscribe.ts";
 
 export type PairingView =
@@ -9,7 +9,7 @@ export type PairingView =
   | PairingWindow
   | { readonly _tag: "failed"; readonly message: string };
 
-export const deviceSessionAtom = Atom.make<DeviceSession | null>(null).pipe(Atom.keepAlive);
+export { deviceSessionAtom };
 
 export const devicesAtom = Atom.make<ReadonlyArray<Device> | null>(null).pipe(Atom.keepAlive);
 

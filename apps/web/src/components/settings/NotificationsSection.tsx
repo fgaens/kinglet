@@ -15,12 +15,14 @@ import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Sparkles } from "lucide-react";
 import { useState } from "react";
+import { useManagedOn } from "../../hooks/useDevice.ts";
 import { useDeviceNotifications } from "../../hooks/useDeviceNotifications.ts";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
 import { accountsAtom, unwatchAtom, watchedAtom } from "../../state/mail.ts";
 import { customNotifyAtom, senderKeys, setNotifyAtom } from "../../state/senders.ts";
 import { settingsAtom, updateSettingsAtom } from "../../state/settings.ts";
 import { Button } from "../ui/Button.tsx";
+import { ManagedNote } from "./ManagedNote.tsx";
 import { SettingRow } from "./ScreenerSection.tsx";
 
 export const policyText: Record<NewMailPolicy, { readonly title: string; readonly body: string }> =
@@ -71,6 +73,7 @@ export function NotificationsForm(props: {
   readonly agentAvailable: boolean;
   readonly saving: boolean;
   readonly error: string | null;
+  readonly managedOn?: string | null;
   readonly onDevice: (enabled: boolean) => void;
   readonly onChange: (patch: NonNullable<ServerSettingsPatch["notifications"]>) => void;
   readonly onResetSender: (address: string) => void;
@@ -97,7 +100,9 @@ export function NotificationsForm(props: {
         </ul>
       </section>
 
-      {settings === null ? (
+      {props.managedOn !== undefined && props.managedOn !== null ? (
+        <ManagedNote text={props.managedOn} />
+      ) : settings === null ? (
         <p className="text-sm text-muted">Loading…</p>
       ) : (
         <>
@@ -283,6 +288,7 @@ export function NotificationsSection() {
   const conversations = AsyncResult.getOrElse(useAtomValue(watchedAtom), () => null);
   const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);
   const agentAvailable = useDefaultProvider() !== null;
+  const managedOn = useManagedOn();
   const update = useAtomSet(updateSettingsAtom, { mode: "promiseExit" });
   const setNotify = useAtomSet(setNotifyAtom, { mode: "promiseExit" });
   const unwatch = useAtomSet(unwatchAtom, { mode: "promiseExit" });
@@ -313,6 +319,7 @@ export function NotificationsSection() {
       agentAvailable={agentAvailable}
       saving={saving}
       error={error}
+      managedOn={managedOn}
       onDevice={(enabled) => void device.setOn(enabled)}
       onChange={(patch) =>
         void run(

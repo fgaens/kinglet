@@ -1,12 +1,19 @@
-import { NodeHttpServer } from "@effect/platform-node";
-import type { PairingWindow } from "@kinglet/contracts";
-import { Effect, Fiber, Layer, Queue, Stream } from "effect";
+import { NodeHttpServer, NodeWS } from "@effect/platform-node";
+import type { PairingTicket, PairingWindow } from "@kinglet/contracts";
+import { Deferred, Effect, Fiber, Layer, Queue, Schedule, Stream } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
+import { RpcClient, RpcSerialization } from "effect/rpc";
+import type * as RpcGroup from "effect/rpc/RpcGroup";
+import type * as Rpc from "effect/rpc/Rpc";
+import { Socket } from "effect/socket";
 import * as NodeFs from "node:fs";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
 import type { ServerEnvironment } from "../../src/config/ServerConfig.ts";
+import type { AgentProviderAdapter } from "../../src/agents/AgentProvider.ts";
 import { AppKey } from "../../src/http/AppKey.ts";
+import { DEVICE_COOKIE } from "../../src/remote/Devices.ts";
+import { PAIRING_COOKIE } from "../../src/remote/Pairing.ts";
 import { HostGuard, RpcRoute, SessionRoute } from "../../src/http/HttpApp.ts";
 import { RemoteAccess } from "../../src/remote/RemoteAccess.ts";
 import { RemoteServe } from "../../src/remote/RemoteRoutes.ts";
@@ -32,6 +39,7 @@ export interface PairingAppOptions {
   readonly home?: string;
   readonly environment?: ServerEnvironment;
   readonly remote?: boolean;
+  readonly agents?: ReadonlyArray<AgentProviderAdapter>;
 }
 
 export const pairingApp = (options: PairingAppOptions = {}) =>
@@ -47,13 +55,14 @@ export const pairingApp = (options: PairingAppOptions = {}) =>
       makeTestApp({
         home: options.home ?? makeTempHome(),
         webDistDir: webRoot,
+        ...(options.agents === undefined ? {} : { agents: options.agents }),
         ...(options.environment === undefined ? {} : { environment: options.environment }),
       }),
     ),
     Layer.provideMerge(NodeHttpServer.layerTest),
   );
 
-const remotePort = Effect.map(
+export const remotePort = Effect.map(
   Effect.flatMap(RemoteAccess, (remote) => remote.get),
   (state) => state.setting?.port ?? 0,
 );
@@ -117,4 +126,55 @@ export const openPairing = (client: Client) =>
       close: Fiber.interrupt(fiber),
       fiber,
     };
+  });
+
+export const pairDevice = (
+  client: Client,
+  name: string,
+  options: { readonly assistant?: boolean; readonly headers?: Record<string, string> } = {},
+) =>
+  Effect.gen(function* () {
+    const headers = options.headers ?? {};
+    const window = yield* openPairing(client);
+    const request = yield* remotePost("/api/pair", { name }, { "user-agent": SAFARI, ...headers });
+    const match = yield* client["devices.match"]({ code: json<PairingTicket>(request).code });
+    const device = yield* client["devices.approve"]({
+      requestId: match.requestId,
+      assistant: options.assistant ?? false,
+    });
+    const collected = yield* remotePost("/api/pair/collect", undefined, {
+      cookie: `${PAIRING_COOKIE}=${cookieValue(request, PAIRING_COOKIE)}`,
+      ...headers,
+    });
+    yield* window.close;
+    const secret = cookieValue(collected, DEVICE_COOKIE) ?? "";
+    return { device, secret, cookie: `${DEVICE_COOKIE}=${secret}` };
+  });
+
+export const connectDevice = <R extends Rpc.Any>(
+  group: RpcGroup.RpcGroup<R>,
+  headers: Record<string, string>,
+) =>
+  Effect.gen(function* () {
+    const port = yield* remotePort;
+    const connected = yield* Deferred.make<void>();
+    const disconnected = yield* Deferred.make<void>();
+    const socket = yield* Socket.makeWebSocket(`ws://127.0.0.1:${port}/ws`, {
+      protocols: ["kinglet"],
+      headers: { host: EXTERNAL_HOST, origin: EXTERNAL_URL, ...headers },
+    }).pipe(Effect.provide(NodeWS.layerWebSocketConstructor));
+    const protocol = yield* RpcClient.makeProtocolSocket({
+      retryPolicy: Schedule.spaced("50 millis"),
+    }).pipe(
+      Effect.provideService(Socket.Socket, socket),
+      Effect.provideService(RpcClient.ConnectionHooks, {
+        onConnect: Deferred.succeed(connected, undefined),
+        onDisconnect: Deferred.succeed(disconnected, undefined),
+      }),
+      Effect.provide(RpcSerialization.layerJson),
+    );
+    const client = yield* RpcClient.make(group).pipe(
+      Effect.provideService(RpcClient.Protocol, protocol),
+    );
+    return { client, connected, disconnected };
   });

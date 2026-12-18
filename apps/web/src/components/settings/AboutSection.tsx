@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ServerInfo } from "@kinglet/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { Check, Copy, ExternalLink } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useDeviceSession } from "../../hooks/useDevice.ts";
 import { serverInfoAtom } from "../../rpc/client.ts";
+import { environmentAtom } from "../../state/environment.ts";
 import { IconButton } from "../ui/Button.tsx";
 
 export const repositoryUrl = "https://github.com/fgaens/kinglet";
@@ -52,7 +53,15 @@ function ExternalAnchor(props: { readonly href: string; readonly children: React
   );
 }
 
-export function AboutContent(props: { readonly info: ServerInfo | null }) {
+export interface AboutInfo {
+  readonly version: string;
+  readonly dataDir?: string;
+}
+
+export function AboutContent(props: {
+  readonly info: AboutInfo | null;
+  readonly paired?: boolean;
+}) {
   const pending = <span className="text-muted">…</span>;
   return (
     <div className="flex flex-col gap-6">
@@ -71,18 +80,20 @@ export function AboutContent(props: { readonly info: ServerInfo | null }) {
             <span className="tabular-nums">{props.info.version}</span>
           )}
         </Row>
-        <Row label="Data folder">
-          {props.info === null ? (
-            pending
-          ) : (
-            <>
-              <code className="min-w-0 truncate font-mono text-xs" title={props.info.dataDir}>
-                {props.info.dataDir}
-              </code>
-              <CopyButton text={props.info.dataDir} />
-            </>
-          )}
-        </Row>
+        {props.paired === true ? null : (
+          <Row label="Data folder">
+            {props.info?.dataDir === undefined ? (
+              pending
+            ) : (
+              <>
+                <code className="min-w-0 truncate font-mono text-xs" title={props.info.dataDir}>
+                  {props.info.dataDir}
+                </code>
+                <CopyButton text={props.info.dataDir} />
+              </>
+            )}
+          </Row>
+        )}
         <Row label="Source code">
           <ExternalAnchor href={repositoryUrl}>GitHub</ExternalAnchor>
         </Row>
@@ -94,7 +105,21 @@ export function AboutContent(props: { readonly info: ServerInfo | null }) {
   );
 }
 
-export function AboutSection() {
+function HostAbout() {
   const info = AsyncResult.getOrElse(useAtomValue(serverInfoAtom), () => null);
   return <AboutContent info={info} />;
+}
+
+function DeviceAbout() {
+  const environment = useAtomValue(environmentAtom);
+  return (
+    <AboutContent
+      info={environment === null ? null : { version: environment.description.version }}
+      paired
+    />
+  );
+}
+
+export function AboutSection() {
+  return useDeviceSession() === null ? <HostAbout /> : <DeviceAbout />;
 }

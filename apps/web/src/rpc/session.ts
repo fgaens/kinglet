@@ -15,6 +15,9 @@ export const storedKey = (storage: Storage = localStorage) => storage.getItem(ST
 export const socketProtocols = (key: string | null) =>
   key === null ? ["kinglet"] : ["kinglet", `kinglet-key.${key}`];
 
+export const clientProtocols = (linked: boolean, storage: Storage = localStorage) =>
+  socketProtocols(linked ? null : storedKey(storage));
+
 export const isSignedOut = (
   key: string | null,
   request: typeof fetch = (input, init) => fetch(input, init),

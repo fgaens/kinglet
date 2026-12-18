@@ -67,6 +67,7 @@ import { copyAddress, draftWithAi, openUnlessChanged } from "../lib/menuActions.
 import { archiveRoleFor, moveFolders, selectionAfter } from "../lib/messageMenu.ts";
 import { useSpeech } from "../lib/speech.ts";
 import { visibleMessages } from "../lib/visibleMessages.ts";
+import { useAssistantAllowed } from "./useDevice.ts";
 import { useReplyLater } from "./useReplyLater.ts";
 import { useSearch } from "./useSearch.ts";
 import { useSelectScope } from "./useSelectScope.ts";
@@ -115,6 +116,7 @@ export function useMessageActions(target?: MessageSummary) {
   const draftReply = useAtomSet(draftReplyAtom, { mode: "promiseExit" });
   const discardDraft = useAtomSet(discardDraftAtom, { mode: "promiseExit" });
   const provider = useDefaultProvider();
+  const assistantAllowed = useAssistantAllowed();
   const replyLater = useReplyLater();
   const search = useSearch();
   const selectScope = useSelectScope();
@@ -501,7 +503,7 @@ export function useMessageActions(target?: MessageSummary) {
       if (current !== null)
         selectScope({ _tag: "mailbox", mailboxId: current.mailboxId }, current.id);
     },
-    ask: () => setAssistantOpen(true),
+    ask: assistantAllowed ? () => setAssistantOpen(true) : null,
     readingAloud: readingKey !== null && speech.speaking === readingKey,
     toggleReadAloud,
   };

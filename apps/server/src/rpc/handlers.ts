@@ -1,5 +1,5 @@
 import { KingletRpcs, type IsoDateTime } from "@kinglet/contracts";
-import { Effect } from "effect";
+import { Effect, Option, Stream } from "effect";
 import { AgentUsage } from "../agents/AgentUsage.ts";
 import { AgentEvents } from "../agents/AgentEvents.ts";
 import { AgentThreads } from "../agents/AgentThreads.ts";
@@ -33,6 +33,7 @@ import { OAuthLogins } from "../oauth/OAuthLogins.ts";
 import { Devices } from "../remote/Devices.ts";
 import { Pairing } from "../remote/Pairing.ts";
 import { RemoteAccess } from "../remote/RemoteAccess.ts";
+import { RemoteCaller } from "../remote/RemoteRpc.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 
 export const RpcHandlersLive = KingletRpcs.toLayer(
@@ -222,7 +223,14 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "devices.revoke": ({ deviceId }) => devices.revoke(deviceId),
       "usage.get": () => usage.snapshot,
       "usage.refresh": () => usage.refresh,
-      "notifications.events": () => notifier.stream,
+      "notifications.events": () =>
+        Stream.unwrap(
+          Effect.map(Effect.serviceOption(RemoteCaller), (caller) =>
+            Option.isSome(caller) && !caller.value.permissions.includes("assistant")
+              ? Stream.filter(notifier.stream, (notification) => notification._tag === "NewMail")
+              : notifier.stream,
+          ),
+        ),
     });
   }),
 );

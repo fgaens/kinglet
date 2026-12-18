@@ -135,19 +135,24 @@ A contract test asserts the exact local and assistant sets.
 | mail | everything else, including `mail.send`, `messages.*`, `settings.get`, `environment.get` and `environment.events` |
 
 `assistant` stays separate and off by default. An agent turn spends the host's subscription, and
-the device chooses the thread's runtime mode, including `full-access`.
+the device chooses the thread's runtime mode, including `full-access`. `notifications.events` is
+`mail`, but a device without `assistant` receives only its `NewMail` notifications, because a
+`ThreadAttention` notification carries the conversation's title and message.
 
 ### Socket binding at upgrade, never from messages
 
 Effect's `RpcServer` merges each message's headers with the upgrade request's headers before
 middleware sees them. A client could therefore inject a cookie or identity header into a message.
-The device is resolved once, in the `/ws` upgrade handler. In one synchronous step, the
-`DeviceRegistry` checks the session digest against the live map and registers the socket under
-that device, keyed by the connection's client id. The `DevicePermission` middleware looks the
-device up by client id only, then checks it still exists and that its permissions allow the call.
-Because the check and the registration are one step, a socket that opens just before a revoke is
-either refused or registered in time to be closed. Task 4.6 includes a test that injects another
-device's cookie into message headers.
+The device is resolved once, in the `/ws` upgrade handler: the session digest is checked against
+the `devices` table, then, in one synchronous step, the device registry checks the device against
+its live map and registers the socket under it. The upgrade's fiber carries that socket, and the
+protocol records it under the connection's client id from the first message the fiber delivers.
+The `DeviceAccess` middleware looks the socket up by client id only, then checks that the socket
+is still registered, that its device still exists and that both the device's current
+permissions and those it opened with allow the call. Revoking a device first drops it from the
+live map and takes its sockets, then deletes the row, so a socket that opens just before a revoke
+is either refused or registered in time to be closed. Task 4.6 includes a test that injects
+another device's cookie into message headers.
 
 ### Pairing: a host-opened window, a typed code and an atomic hand-off
 

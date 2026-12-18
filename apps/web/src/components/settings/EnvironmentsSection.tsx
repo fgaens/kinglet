@@ -113,7 +113,7 @@ export function EnvironmentsContent(props: {
   readonly environment: Environment | null;
   readonly connection: ConnectionState;
   readonly now: Date;
-  readonly onRename: (name: string) => Promise<string | null>;
+  readonly onRename: ((name: string) => Promise<string | null>) | null;
   readonly children?: ReactNode;
 }) {
   const status = environmentStatusView(props.environment, props.connection);
@@ -135,7 +135,15 @@ export function EnvironmentsContent(props: {
           <span className={`size-2 shrink-0 rounded-full ${statusDotClass[status.tone]}`} />
           <span role="status">{status.label}</span>
         </div>
-        <EnvironmentName key={description.name} name={description.name} onRename={props.onRename} />
+        {props.onRename === null ? (
+          <p className="text-base font-semibold break-words">{description.name}</p>
+        ) : (
+          <EnvironmentName
+            key={description.name}
+            name={description.name}
+            onRename={props.onRename}
+          />
+        )}
       </div>
       <dl className="divide-y divide-border rounded-lg border border-border bg-surface-raised">
         <Row label="Runs">{runModeLabels[description.runMode]}</Row>
@@ -234,7 +242,7 @@ export function EnvironmentsSection() {
       environment={environment}
       connection={connection}
       now={now}
-      onRename={onRename}
+      onRename={device === null ? onRename : null}
     >
       {device === null ? <RemoteAccessBlock /> : null}
       <DevicesBlock />

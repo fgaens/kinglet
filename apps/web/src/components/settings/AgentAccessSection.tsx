@@ -15,6 +15,7 @@ import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
+import { useManagedOn } from "../../hooks/useDevice.ts";
 import { useNow } from "../../hooks/useNow.ts";
 import { formatListDate } from "../../lib/format.ts";
 import {
@@ -24,6 +25,7 @@ import {
 } from "../../state/settings.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { Input } from "../ui/Field.tsx";
+import { ManagedNote } from "./ManagedNote.tsx";
 
 const LEVELS: ReadonlyArray<AccessLevel> = ["read", "triage", "cleanup"];
 
@@ -243,6 +245,11 @@ const messageOf = (cause: Cause.Cause<{ readonly message: string }>, fallback: s
 };
 
 export function AgentAccessSection() {
+  const managedOn = useManagedOn();
+  return managedOn === null ? <HostAgentAccessSection /> : <ManagedNote text={managedOn} />;
+}
+
+function HostAgentAccessSection() {
   const access = AsyncResult.getOrElse(useAtomValue(agentAccessAtom), () => null);
   const create = useAtomSet(createAccessTokenAtom, { mode: "promiseExit" });
   const revoke = useAtomSet(revokeAccessTokenAtom, { mode: "promiseExit" });

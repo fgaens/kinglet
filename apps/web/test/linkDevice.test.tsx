@@ -1,6 +1,6 @@
-import { RegistryProvider } from "@effect/atom-react";
+import { RegistryProvider, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { DeviceSession, PairingState } from "@kinglet/contracts";
-import { act, type ReactNode } from "react";
+import { act, useEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -8,8 +8,10 @@ import {
   EXPIRED_TEXT,
   LinkDeviceScreen,
 } from "../src/components/shell/LinkDeviceScreen.tsx";
-import { NOT_YET_TEXT, RemoteRoot } from "../src/components/shell/RemoteRoot.tsx";
-import type { CollectAnswer, DeviceApi, PairingAnswer } from "../src/rpc/device.ts";
+import { RemoteRoot } from "../src/components/shell/RemoteRoot.tsx";
+import { SignInNotice } from "../src/components/shell/SignInNotice.tsx";
+import { connectionStateAtom, deviceSessionAtom, type ConnectionState } from "../src/rpc/client.ts";
+import type { CollectAnswer, DeviceApi, Listener, PairingAnswer } from "../src/rpc/device.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -197,42 +199,64 @@ describe("Link this device screen", () => {
   });
 });
 
+let setConnection: (state: ConnectionState) => void = () => {};
+
+function StubApp() {
+  const device = useAtomValue(deviceSessionAtom);
+  const set = useAtomSet(connectionStateAtom);
+  useEffect(() => {
+    setConnection = set;
+  }, [set]);
+  return (
+    <>
+      <p>
+        Inbox · {device?.device.name} · {device?.device.permissions.join(" and ")}
+      </p>
+      <SignInNotice />
+    </>
+  );
+}
+
+const connect = (state: ConnectionState) =>
+  act(async () => {
+    setConnection(state);
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
 describe("remote root", () => {
-  it("moves from the link screen to the linked device without a reload", async () => {
+  it("moves from the link screen to the Inbox without a reload", async () => {
     const api = fakeApi({ statuses: ["approved"] });
     render(
       <RemoteRoot
         initial={{ _tag: "unlinked" }}
         api={api}
         detect={() => Promise.resolve({ _tag: "unlinked" })}
+        app={<StubApp />}
       />,
     );
     await submit();
     await poll();
-    expect(container.querySelector("h1")?.textContent).toBe("Linked to Home Mac");
-    expect(text()).toContain(NOT_YET_TEXT);
-    expect(text()).toContain("Jane's MacBook Air");
+    expect(text()).toContain("Inbox · Jane's MacBook Air · mail");
+    expect(container.querySelector("h1")).toBeNull();
   });
 
-  it("renews an old session and signs out back to the link screen", async () => {
+  it("renews an old session and keeps the renewed one", async () => {
     const api = fakeApi();
+    api.renew.mockResolvedValue({ ...session, device: { ...session.device, name: "Jane's Air" } });
     render(
       <RemoteRoot
         initial={{ _tag: "linked", session: { ...session, renew: true } }}
         api={api}
         detect={() => Promise.resolve({ _tag: "unlinked" })}
+        app={<StubApp />}
       />,
     );
     await act(async () => {
       await Promise.resolve();
     });
     expect(api.renew).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      button("Sign out")?.click();
-      await Promise.resolve();
-    });
-    expect(api.signOut).toHaveBeenCalledTimes(1);
-    expect(container.querySelector("h1")?.textContent).toBe("Link this device");
+    expect(text()).toContain("Inbox · Jane's Air");
   });
 
   it("does not renew a fresh session", async () => {
@@ -242,11 +266,71 @@ describe("remote root", () => {
         initial={{ _tag: "linked", session }}
         api={api}
         detect={() => Promise.resolve({ _tag: "unlinked" })}
+        app={<StubApp />}
       />,
     );
     await act(async () => {
       await Promise.resolve();
     });
     expect(api.renew).not.toHaveBeenCalled();
+  });
+
+  it("shows Link this device and no mail once the session is revoked", async () => {
+    const detect = vi.fn<() => Promise<Listener>>(() => Promise.resolve({ _tag: "unlinked" }));
+    render(
+      <RemoteRoot
+        initial={{ _tag: "linked", session }}
+        api={fakeApi()}
+        detect={detect}
+        app={<StubApp />}
+      />,
+    );
+    await connect("connected");
+    expect(detect).not.toHaveBeenCalled();
+    await connect("signedOut");
+    expect(detect).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("h1")?.textContent).toBe("Link this device");
+    expect(text()).not.toContain("Inbox");
+    expect(text()).not.toContain("Sign in to Kinglet");
+    expect(text()).not.toContain("sign-in link");
+  });
+
+  it("picks up new permissions when the socket reconnects", async () => {
+    const detect = vi.fn<() => Promise<Listener>>(() =>
+      Promise.resolve({
+        _tag: "linked",
+        session: { ...session, device: { ...session.device, permissions: ["mail", "assistant"] } },
+      }),
+    );
+    render(
+      <RemoteRoot
+        initial={{ _tag: "linked", session }}
+        api={fakeApi()}
+        detect={detect}
+        app={<StubApp />}
+      />,
+    );
+    await connect("connected");
+    expect(text()).toContain("Inbox · Jane's MacBook Air · mail");
+    await connect("disconnected");
+    await connect("connected");
+    expect(detect).toHaveBeenCalledTimes(1);
+    expect(text()).toContain("Inbox · Jane's MacBook Air · mail and assistant");
+  });
+
+  it("keeps showing the Inbox while the host is briefly unreachable", async () => {
+    const detect = vi.fn<() => Promise<Listener>>(() => Promise.resolve({ _tag: "unavailable" }));
+    render(
+      <RemoteRoot
+        initial={{ _tag: "linked", session }}
+        api={fakeApi()}
+        detect={detect}
+        app={<StubApp />}
+      />,
+    );
+    await connect("connected");
+    await connect("disconnected");
+    await connect("connected");
+    expect(text()).toContain("Inbox");
   });
 });

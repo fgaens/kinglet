@@ -20,7 +20,7 @@
 - [x] 3.1 Add the device, pairing, permission and remote access schemas and the local-only
   `remoteAccess.*` and `devices.*` RPCs. Test round-trips, that names with `\p{Cc}` or `\p{Cf}`
   characters are rejected, and that no schema carries a session secret or the sign-in key.
-- [ ] 3.2 Add the exhaustive RPC classification and `DeviceRpcs`. Add a contract test that
+- [x] 3.2 Add the exhaustive RPC classification and `DeviceRpcs`. Add a contract test that
   asserts the exact local and assistant sets and fails to compile for an unclassified RPC.
 
 ## 4. Server
@@ -46,16 +46,16 @@
   and renew are `POST` with the exact origin and that no `GET` sets the cookie, the server-side
   90-day idle limit with a still-valid cookie, the tailnet login binding, and last use at most
   once a minute.
-- [ ] 4.6 Bind sockets to devices in the upgrade handler and add the permission middleware. Test
+- [x] 4.6 Bind sockets to devices in the upgrade handler and add the permission middleware. Test
   that a message carrying another device's cookie in its headers is checked against the socket's
   own device. Race a revoke against an opening socket and check that no call succeeds afterwards.
   Test that a refused assistant call starts no agent and that a refused local call changes nothing.
-- [ ] 4.7 Close sockets on revoke, sign-out, a permission change and remote access off. Test with
+- [x] 4.7 Close sockets on revoke, sign-out, a permission change and remote access off. Test with
   two connected devices that only the affected one closes within one second.
 
 ## 5. Web
 
-- [ ] 5.1 Detect the listener from `/api/device`. Add the Link this device screen with the
+- [x] 5.1 Detect the listener from `/api/device`. Add the Link this device screen with the
   closed-window, waiting, approved, denied and expired states, collection and renewal. Open the
   socket without a key on the remote address. Test each app-shell scenario, and that
   `/sign-in#key=` does nothing there. Check that the remote CSP still lets the inline appearance
@@ -64,7 +64,7 @@
 - [x] 5.2 Add the Remote access block, including the Funnel and moved notices and the add and
   remove commands. Add the Devices block with the Link a device dialog. Test each settings
   scenario and the phone-width layout.
-- [ ] 5.3 Replace host-only settings with "Managed on <name>" on a paired device, hide the data
+- [x] 5.3 Replace host-only settings with "Managed on <name>" on a paired device, hide the data
   folder and the rename, and hide assistant controls without `assistant`. Test the About,
   Environments and paired-device scenarios.
 

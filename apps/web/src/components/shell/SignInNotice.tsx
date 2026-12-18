@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { connectionStateAtom } from "../../rpc/client.ts";
+import { connectionStateAtom, deviceSessionAtom } from "../../rpc/client.ts";
 
 export function SignInNotice() {
   const state = useAtomValue(connectionStateAtom);
-  if (state !== "signedOut") return null;
+  const device = useAtomValue(deviceSessionAtom);
+  if (state !== "signedOut" || device !== null) return null;
   return (
     <div
       role="alert"

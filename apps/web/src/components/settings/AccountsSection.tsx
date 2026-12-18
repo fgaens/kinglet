@@ -11,6 +11,7 @@ import { Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Plus, RefreshCw, Signature, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useManagedOn } from "../../hooks/useDevice.ts";
 import { failureMessage } from "../../hooks/useOAuthSignIn.ts";
 import {
   authLabel,
@@ -43,6 +44,7 @@ import { Button } from "../ui/Button.tsx";
 import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { AccountColorPicker } from "./AccountColorPicker.tsx";
+import { ManagedNote } from "./ManagedNote.tsx";
 
 function SectionHeading(props: {
   readonly title: string;
@@ -63,7 +65,7 @@ function SectionHeading(props: {
 export function AccountRow(props: {
   readonly account: Account;
   readonly onSyncNow: () => void;
-  readonly onRemove: () => void;
+  readonly onRemove?: (() => void) | undefined;
   readonly onSignature?: (() => void) | undefined;
   readonly onColor?: ((color: AccountColor | null) => void) | undefined;
 }) {
@@ -107,10 +109,12 @@ export function AccountRow(props: {
           />
           Sync now
         </Button>
-        <Button aria-label={`Remove ${account.email}`} onClick={props.onRemove}>
-          <Trash2 className="size-4 text-danger" />
-          Remove
-        </Button>
+        {props.onRemove === undefined ? null : (
+          <Button aria-label={`Remove ${account.email}`} onClick={props.onRemove}>
+            <Trash2 className="size-4 text-danger" />
+            Remove
+          </Button>
+        )}
       </div>
       {props.onColor === undefined ? null : (
         <AccountColorPicker account={account} onSelect={props.onColor} />
@@ -122,11 +126,11 @@ export function AccountRow(props: {
 export function AccountsList(props: {
   readonly accounts: ReadonlyArray<Account> | null;
   readonly onSyncNow: (account: Account) => void;
-  readonly onRemove: (account: Account) => void;
+  readonly onRemove?: ((account: Account) => void) | undefined;
   readonly onSignature?: ((account: Account) => void) | undefined;
   readonly onColor?: ((account: Account, color: AccountColor | null) => void) | undefined;
 }) {
-  const { onSignature, onColor } = props;
+  const { onRemove, onSignature, onColor } = props;
   if (props.accounts === null) return <p className="text-sm text-muted">Loading…</p>;
   if (props.accounts.length === 0) {
     return (
@@ -142,7 +146,7 @@ export function AccountsList(props: {
           key={account.id}
           account={account}
           onSyncNow={() => props.onSyncNow(account)}
-          onRemove={() => props.onRemove(account)}
+          onRemove={onRemove === undefined ? undefined : () => onRemove(account)}
           onSignature={onSignature === undefined ? undefined : () => onSignature(account)}
           onColor={onColor === undefined ? undefined : (color) => onColor(account, color)}
         />
@@ -376,7 +380,41 @@ function useRemoveAccount() {
   };
 }
 
+export function DeviceAccounts(props: {
+  readonly managedOn: string;
+  readonly accounts: ReadonlyArray<Account> | null;
+  readonly onSyncNow: (account: Account) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-4">
+      <ManagedNote text={props.managedOn} />
+      <AccountsList accounts={props.accounts} onSyncNow={props.onSyncNow} />
+    </div>
+  );
+}
+
+function DeviceAccountsSection(props: { readonly managedOn: string }) {
+  const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => null);
+  const syncNow = useAtomSet(syncNowAtom);
+  return (
+    <DeviceAccounts
+      managedOn={props.managedOn}
+      accounts={accounts}
+      onSyncNow={(account) => syncNow({ payload: { accountId: account.id } })}
+    />
+  );
+}
+
 export function AccountsSection() {
+  const managedOn = useManagedOn();
+  return managedOn === null ? (
+    <HostAccountsSection />
+  ) : (
+    <DeviceAccountsSection managedOn={managedOn} />
+  );
+}
+
+function HostAccountsSection() {
   const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => null);
   const providers = AsyncResult.getOrElse(useAtomValue(oauthProvidersAtom), () => []);
   const syncNow = useAtomSet(syncNowAtom);

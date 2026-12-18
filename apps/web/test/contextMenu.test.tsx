@@ -385,6 +385,17 @@ describe("menu items", () => {
     expect(signedOut?.hint).toBe("Sign in to an agent to draft replies");
   });
 
+  it("offers no AI drafting without the assistant, but still opens a ready draft", () => {
+    expect(ids(state({ assistantAllowed: false, agentAvailable: false }))[0]).toEqual([
+      "reply",
+      "replyAll",
+      "forward",
+    ]);
+    expect(item(state({ assistantAllowed: false, draft: draft("ready") }), "draftAi")?.label).toBe(
+      "Open AI draft",
+    );
+  });
+
   it("offers Discard AI draft for a ready or failed draft", () => {
     expect(ids(state({ draft: draft("ready") }))[0]).toContain("discardDraft");
     expect(ids(state({ draft: draft("failed") }))[0]).toContain("discardDraft");

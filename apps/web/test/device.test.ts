@@ -1,6 +1,11 @@
 import type { DeviceSession } from "@kinglet/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { detectListener, makeDeviceApi, prepareListener } from "../src/rpc/device.ts";
+import {
+  detectListener,
+  isDeviceSignedOut,
+  makeDeviceApi,
+  prepareListener,
+} from "../src/rpc/device.ts";
 import { storedKey } from "../src/rpc/session.ts";
 
 const key = "qzRgvAnDIuGaubQst1xYodRon7Ys2SNkeeDoy7NK5do";
@@ -30,6 +35,20 @@ const failing = () => vi.fn<typeof fetch>(() => Promise.reject(new TypeError("Fa
 afterEach(() => {
   localStorage.clear();
   window.history.replaceState(null, "", "/");
+});
+
+describe("isDeviceSignedOut", () => {
+  it("is signed out only when the host no longer knows the device", async () => {
+    const revoked = answering(401);
+    expect(await isDeviceSignedOut(revoked)).toBe(true);
+    expect(revoked).toHaveBeenCalledWith(
+      "/api/device",
+      expect.objectContaining({ credentials: "same-origin", cache: "no-store" }),
+    );
+    expect(await isDeviceSignedOut(answering(200, session))).toBe(false);
+    expect(await isDeviceSignedOut(answering(503))).toBe(false);
+    expect(await isDeviceSignedOut(failing())).toBe(false);
+  });
 });
 
 describe("detectListener", () => {

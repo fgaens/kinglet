@@ -79,6 +79,7 @@ export function MessageMenuContent(props: {
     inReplyLater: actions.inReplyLater,
     draft: actions.replyLaterDraft,
     agentAvailable: actions.agentAvailable,
+    assistantAllowed: actions.ask !== null,
     muted: actions.muted,
     watched: actions.watched,
     inSearch: props.inSearch,

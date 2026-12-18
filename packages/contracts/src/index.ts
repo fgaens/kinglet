@@ -31,5 +31,6 @@ export * from "./triage.ts";
 export * from "./unsubscribe.ts";
 export * from "./writingStyle.ts";
 export * from "./rpc.ts";
+export * from "./rpcAccess.ts";
 export * from "./usage.ts";
 export * from "./workItems.ts";

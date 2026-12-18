@@ -263,18 +263,6 @@ describe("device session", () => {
     ).pipe(Effect.provide(pairingApp())),
   );
 
-  it.effect("keeps the remote socket closed until device permissions are enforced", () =>
-    run((client) =>
-      Effect.gen(function* () {
-        const { cookie } = yield* pair(client);
-        expect((yield* remoteGet("/ws", upgrade)).status).toBe(401);
-        const socket = yield* remoteGet("/ws", { ...upgrade, ...cookie });
-        expect(socket.status).toBe(503);
-        expect(socket.headers["upgrade"]).toBeUndefined();
-      }),
-    ).pipe(Effect.provide(pairingApp())),
-  );
-
   it.effect("is refused as signed out on the administrative listener", () =>
     run((client) =>
       Effect.gen(function* () {

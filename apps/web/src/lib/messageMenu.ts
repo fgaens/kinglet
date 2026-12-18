@@ -109,6 +109,7 @@ export interface MenuState {
   readonly inReplyLater: boolean;
   readonly draft: ReplyLaterDraft | null;
   readonly agentAvailable: boolean;
+  readonly assistantAllowed?: boolean;
   readonly muted: boolean;
   readonly watched: boolean;
   readonly inSearch: boolean;
@@ -138,8 +139,9 @@ export const messageMenu = (state: MenuState): ReadonlyArray<ReadonlyArray<MenuI
     { id: "reply", label: "Reply", shortcut: "r" },
     { id: "replyAll", label: "Reply all", shortcut: "a" },
     { id: "forward", label: "Forward", shortcut: "f" },
-    draftItem(state),
   ];
+  if (state.assistantAllowed !== false || state.draft?.status === "ready")
+    reply.push(draftItem(state));
   if (draftStatus === "ready" || draftStatus === "failed")
     reply.push({ id: "discardDraft", label: "Discard AI draft" });
 

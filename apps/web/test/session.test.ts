@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isSignedOut, socketProtocols, storedKey, takeKeyFromUrl } from "../src/rpc/session.ts";
+import {
+  clientProtocols,
+  isSignedOut,
+  socketProtocols,
+  storedKey,
+  takeKeyFromUrl,
+} from "../src/rpc/session.ts";
 
 const key = "qzRgvAnDIuGaubQst1xYodRon7Ys2SNkeeDoy7NK5do";
 
@@ -37,6 +43,12 @@ describe("socketProtocols", () => {
   it("offers the key as a second protocol", () => {
     expect(socketProtocols(key)).toEqual(["kinglet", `kinglet-key.${key}`]);
     expect(socketProtocols(null)).toEqual(["kinglet"]);
+  });
+
+  it("never offers a key from a linked device", () => {
+    localStorage.setItem("kinglet-key", key);
+    expect(clientProtocols(true)).toEqual(["kinglet"]);
+    expect(clientProtocols(false)).toEqual(["kinglet", `kinglet-key.${key}`]);
   });
 });
 

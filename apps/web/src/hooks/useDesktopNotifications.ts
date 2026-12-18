@@ -8,6 +8,7 @@ import {
   notificationsEnabledAtom,
   onAppNotification,
 } from "../state/notifications.ts";
+import { useAssistantAllowed } from "./useDevice.ts";
 
 const windowInFront = () => document.visibilityState === "visible" && document.hasFocus();
 
@@ -19,6 +20,7 @@ export function useDesktopNotifications() {
   const setMessage = useAtomSet(selectedMessageIdAtom);
   const setAssistantOpen = useAtomSet(assistantOpenAtom);
   const setThread = useAtomSet(selectedThreadIdAtom);
+  const assistantAllowed = useAssistantAllowed();
 
   useEffect(() => {
     if (!enabled) return;
@@ -41,6 +43,7 @@ export function useDesktopNotifications() {
     return onAppNotification((notification) => {
       if (windowInFront() || Notification.permission !== "granted") return;
       for (const content of notificationContent(notification)) {
+        if (!assistantAllowed && content.target._tag === "thread") continue;
         const shown = new Notification(content.title, {
           body: content.body,
           tag: content.tag,
@@ -53,5 +56,5 @@ export function useDesktopNotifications() {
         });
       }
     });
-  }, [enabled, setListView, setScope, setMessage, setAssistantOpen, setThread]);
+  }, [enabled, assistantAllowed, setListView, setScope, setMessage, setAssistantOpen, setThread]);
 }

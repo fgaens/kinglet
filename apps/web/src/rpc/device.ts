@@ -89,6 +89,16 @@ export const detectListener = async (
   return fallback;
 };
 
+export const isDeviceSignedOut = (request: Request = defaultRequest) =>
+  request(DEVICE_PATH, {
+    cache: "no-store",
+    credentials: "same-origin",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  }).then(
+    (response) => response.status === 401,
+    () => false,
+  );
+
 export const prepareListener = async (
   target: Window = window,
   request: Request = defaultRequest,
