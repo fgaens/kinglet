@@ -45,7 +45,7 @@ function CopyButton(props: { readonly text: string; readonly label: string }) {
   );
 }
 
-function Snippet(props: { readonly title: string; readonly text: string }) {
+export function Snippet(props: { readonly title: string; readonly text: string }) {
   return (
     <div className="flex flex-col gap-1">
       <span className="text-xs font-medium text-muted">{props.title}</span>
