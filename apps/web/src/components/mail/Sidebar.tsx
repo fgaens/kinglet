@@ -35,7 +35,6 @@ import { accountColorClass, visibleAccountColors } from "../../lib/accountColors
 import {
   accountsAtom,
   mailboxesAtom,
-  openMailboxAtom,
   selectedMessageIdAtom,
   followUpsAtom,
   listViewAtom,
@@ -51,6 +50,7 @@ import { Button, IconButton } from "../ui/Button.tsx";
 import { AddAccountDialog } from "./AddAccountDialog.tsx";
 import { ProviderIcon } from "./ProviderIcon.tsx";
 import { SearchField } from "./SearchBar.tsx";
+import { useSelectScope } from "../../hooks/useSelectScope.ts";
 
 const roleIcons: Record<MailboxRole, LucideIcon> = {
   inbox: Inbox,
@@ -201,9 +201,9 @@ function AccountSection(props: {
 export function Sidebar(props: { readonly onNavigate: () => void }) {
   const accounts = useAtomValue(accountsAtom);
   const mailboxes = useAtomValue(mailboxesAtom);
-  const [scope, setScope] = useAtom(selectedScopeAtom);
+  const scope = useAtomValue(selectedScopeAtom);
   const setSelectedMessage = useAtomSet(selectedMessageIdAtom);
-  const openMailbox = useAtomSet(openMailboxAtom);
+  const selectScope = useSelectScope();
   const [adding, setAdding] = useState(false);
   const search = useSearch();
   const snoozed = AsyncResult.getOrElse(useAtomValue(snoozesAtom), () => []).length;
@@ -230,10 +230,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
   ).length;
 
   const select = (next: MessageListScope) => {
-    setListView("messages");
-    setScope(next);
-    setSelectedMessage(null);
-    if (next._tag === "mailbox") openMailbox({ payload: { mailboxId: next.mailboxId } });
+    selectScope(next);
     props.onNavigate();
   };
 

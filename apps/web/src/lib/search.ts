@@ -78,3 +78,6 @@ export const searchExit = (
   }
   return origin;
 };
+
+export const originForSearch = <A>(active: boolean, existing: A | null, here: A): A | null =>
+  active ? existing : here;

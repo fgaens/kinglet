@@ -129,7 +129,7 @@ export class KingletRpcs extends RpcGroup.make(
   Rpc.make("messages.list", { payload: MessageListInput, success: MessageListResult }),
   Rpc.make("messages.loadOlder", { payload: { scope: MessageListScope }, error: MailError }),
   Rpc.make("messages.get", {
-    payload: { messageId: MessageId },
+    payload: { messageId: MessageId, markSeen: Schema.optional(Schema.Boolean) },
     success: MessageDetail,
     error: MailError,
   }),

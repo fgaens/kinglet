@@ -3,6 +3,7 @@ import type {
   MailEvent,
   MessageId,
   MessageListScope,
+  MessageSummary,
   SearchScope,
   TriageCategory,
 } from "@kinglet/contracts";
@@ -67,6 +68,8 @@ export interface SearchOrigin {
 export const searchOriginAtom = Atom.make<SearchOrigin | null>(null).pipe(Atom.keepAlive);
 
 export const searchFocusAtom = Atom.make(0).pipe(Atom.keepAlive);
+
+export const searchResetAtom = Atom.make(0).pipe(Atom.keepAlive);
 
 export const emptySearch = (): SearchScope => ({
   _tag: "search",
@@ -214,6 +217,7 @@ export const sendMailAtom = KingletClient.mutation("mail.send");
 export const setFlagsAtom = KingletClient.mutation("messages.setFlags");
 export const moveMessagesAtom = KingletClient.mutation("messages.move");
 export const deleteMessagesAtom = KingletClient.mutation("messages.delete");
+export const peekMessageAtom = KingletClient.mutation("messages.get");
 export const markAllReadAtom = KingletClient.mutation("messages.markAllRead");
 
 export interface ComposeState {
@@ -228,6 +232,8 @@ export interface ComposeState {
 }
 
 export const composeAtom = Atom.make<ComposeState | null>(null).pipe(Atom.keepAlive);
+
+export const pendingDeleteAtom = Atom.make<MessageSummary | null>(null).pipe(Atom.keepAlive);
 
 export const noticeAtom = Atom.make<{ readonly id: number; readonly text: string } | null>(
   null,

@@ -8,7 +8,7 @@ import { formatFullDate } from "../../lib/format.ts";
 import { snoozeMenuOpenAtom } from "../../state/mail.ts";
 import { IconButton } from "../ui/Button.tsx";
 
-const optionTime = (date: Date, now: Date) =>
+export const optionTime = (date: Date, now: Date) =>
   date.toDateString() === now.toDateString()
     ? date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
     : date.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });

@@ -1,4 +1,4 @@
-import { RegistryContext, useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   DESTINATION_LABELS,
   type IsoDateTime,
@@ -11,13 +11,18 @@ import {
   signatureBlock,
   signedText,
   type AccountId,
+  type MailboxId,
+  type MessageDetail,
+  type MessageId,
   type MessageSummary,
   type MoveTarget,
+  type ReplyLaterEntry,
   type ReplyMode,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { useContext } from "react";
+import { composeFor } from "../components/mail/FocusReply.tsx";
 import {
   accountsAtom,
   composeAtom,
@@ -32,6 +37,7 @@ import {
   muteAtom,
   mutedAtom,
   noticeAtom,
+  peekMessageAtom,
   scopeKey,
   selectedDetailAtom,
   selectedMessageIdAtom,
@@ -49,6 +55,7 @@ import {
   watchedAtom,
 } from "../state/mail.ts";
 import { assistantOpenAtom } from "../state/agents.ts";
+import { discardDraftAtom, draftReplyAtom, replyLaterKeys } from "../state/replyLater.ts";
 import {
   customNotifyAtom,
   destinationChangeKeys,
@@ -56,16 +63,23 @@ import {
   setDestinationAtom,
   setNotifyAtom,
 } from "../state/senders.ts";
+import { copyAddress, draftWithAi, openUnlessChanged } from "../lib/menuActions.ts";
+import { archiveRoleFor, moveFolders, selectionAfter } from "../lib/messageMenu.ts";
 import { useSpeech } from "../lib/speech.ts";
 import { visibleMessages } from "../lib/visibleMessages.ts";
 import { useReplyLater } from "./useReplyLater.ts";
+import { useSearch } from "./useSearch.ts";
+import { useSelectScope } from "./useSelectScope.ts";
+import { useDefaultProvider } from "./useStartThread.ts";
 
 const failureText = (cause: Cause.Cause<{ readonly message: string }>) => {
   const error = Cause.findErrorOption(cause);
   return error._tag === "Some" ? error.value.message : "Something went wrong";
 };
 
-export function useMessageActions() {
+const LOADING_NOTICE_MS = 300;
+
+export function useMessageActions(target?: MessageSummary) {
   const registry = useContext(RegistryContext);
   const scope = useAtomValue(selectedScopeAtom);
   const limit = useAtomValue(listLimitAtom(scopeKey(scope)));
@@ -75,13 +89,15 @@ export function useMessageActions() {
   );
   const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);
   const mailboxes = AsyncResult.getOrElse(useAtomValue(mailboxesAtom), () => []);
-  const [selectedId, setSelectedId] = useAtom(selectedMessageIdAtom);
+  const selectedId = useAtomValue(selectedMessageIdAtom);
+  const setSelectedId = useAtomSet(selectedMessageIdAtom);
   const setCompose = useAtomSet(composeAtom);
   const setNotice = useAtomSet(noticeAtom);
   const setAssistantOpen = useAtomSet(assistantOpenAtom);
   const setFlags = useAtomSet(setFlagsAtom, { mode: "promiseExit" });
   const move = useAtomSet(moveMessagesAtom, { mode: "promiseExit" });
   const remove = useAtomSet(deleteMessagesAtom, { mode: "promiseExit" });
+  const peek = useAtomSet(peekMessageAtom, { mode: "promiseExit" });
   const snoozeMessages = useAtomSet(snoozeAtom, { mode: "promiseExit" });
   const unsnoozeMessages = useAtomSet(unsnoozeAtom, { mode: "promiseExit" });
   const setSnoozeMenuOpen = useAtomSet(snoozeMenuOpenAtom);
@@ -96,7 +112,12 @@ export function useMessageActions() {
   const watchedConversations = AsyncResult.getOrElse(useAtomValue(watchedAtom), () => []);
   const setNotify = useAtomSet(setNotifyAtom, { mode: "promiseExit" });
   const customNotify = AsyncResult.getOrElse(useAtomValue(customNotifyAtom), () => null);
+  const draftReply = useAtomSet(draftReplyAtom, { mode: "promiseExit" });
+  const discardDraft = useAtomSet(discardDraftAtom, { mode: "promiseExit" });
+  const provider = useDefaultProvider();
   const replyLater = useReplyLater();
+  const search = useSearch();
+  const selectScope = useSelectScope();
   const triageList = AsyncResult.getOrElse(useAtomValue(triageAtom), () => []);
   const triageFilter = useAtomValue(triageFilterAtom);
   const selectedDetail = useAtomValue(selectedDetailAtom);
@@ -107,62 +128,72 @@ export function useMessageActions() {
     selectedDetail !== null && AsyncResult.isSuccess(selectedDetail)
       ? selectedDetail.value.summary
       : null;
-  const current: MessageSummary | null =
+  const selected: MessageSummary | null =
     messages[index] ?? (opened?.id === selectedId ? opened : null);
+  const current: MessageSummary | null = target ?? selected;
+  const subjectId = target?.id ?? selectedId;
 
   const notify = (text: string) => setNotice({ id: Date.now(), text });
 
   const step = (offset: number) => {
     if (messages.length === 0) return;
     const next = index === -1 ? 0 : Math.min(Math.max(index + offset, 0), messages.length - 1);
-    const target = messages[next];
-    if (target !== undefined) setSelectedId(target.id);
+    const entry = messages[next];
+    if (entry !== undefined) setSelectedId(entry.id);
   };
 
-  const neighbourOf = (message: MessageSummary, leaves: (entry: MessageSummary) => boolean) => {
-    const at = messages.findIndex((entry) => entry.id === message.id);
-    return (
-      messages.slice(at + 1).find((entry) => !leaves(entry)) ??
-      messages.slice(0, Math.max(at, 0)).findLast((entry) => !leaves(entry)) ??
-      null
-    );
-  };
+  const exitRun =
+    (run: () => Promise<Exit.Exit<unknown, { readonly message: string }>>) => async () => {
+      const exit = await run();
+      if (Exit.isFailure(exit)) notify(failureText(exit.cause));
+      return Exit.isSuccess(exit);
+    };
 
   const removeFromView = async (
-    run: () => Promise<Exit.Exit<void, { readonly message: string }>>,
+    run: () => Promise<boolean>,
     leaves: (entry: MessageSummary) => boolean = (entry) => entry.id === current?.id,
   ) => {
     if (current === null) return false;
-    const neighbour = neighbourOf(current, leaves);
-    const exit = await run();
-    if (Exit.isFailure(exit)) {
-      notify(failureText(exit.cause));
-      return false;
-    }
-    setSelectedId(neighbour?.id ?? null);
+    const snapshot = messages;
+    const before = selected;
+    const beforeId = selectedId;
+    const done = await run();
+    if (!done) return false;
+    const next = selectionAfter({
+      snapshot,
+      selected: before,
+      selectedIdBefore: beforeId,
+      selectedIdNow: registry.get(selectedMessageIdAtom),
+      leaves,
+    });
+    if (next !== undefined) setSelectedId(next);
     return true;
   };
 
-  const moveTo = (target: MoveTarget) =>
-    removeFromView(() => move({ payload: { messageIds: [current!.id], target } }));
+  const moveTo = (moveTarget: MoveTarget) =>
+    removeFromView(
+      exitRun(() => move({ payload: { messageIds: [current!.id], target: moveTarget } })),
+    );
 
   const archive = () => moveTo({ _tag: "role", role: "archive" });
 
-  const trash = () => removeFromView(() => remove({ payload: { messageIds: [current!.id] } }));
+  const trash = () =>
+    removeFromView(exitRun(() => remove({ payload: { messageIds: [current!.id] } })));
 
   const snooze = (until: Date) =>
-    removeFromView(() =>
-      snoozeMessages({
-        payload: { messageIds: [current!.id], until: until.toISOString() as IsoDateTime },
-      }),
+    removeFromView(
+      exitRun(() =>
+        snoozeMessages({
+          payload: { messageIds: [current!.id], until: until.toISOString() as IsoDateTime },
+        }),
+      ),
     );
 
   const unsnooze = async () => {
     if (current === null) return;
-    const run = () => unsnoozeMessages({ payload: { messageIds: [current.id] } });
+    const run = exitRun(() => unsnoozeMessages({ payload: { messageIds: [current.id] } }));
     if (scope._tag === "snoozed") return removeFromView(run);
-    const exit = await run();
-    if (Exit.isFailure(exit)) notify(failureText(exit.cause));
+    await run();
   };
 
   const muted =
@@ -173,12 +204,9 @@ export function useMessageActions() {
   const toggleMute = async () => {
     if (current === null) return;
     if (muted === null) {
-      await removeFromView(async () =>
-        Exit.asVoid(
-          await muteConversation({
-            payload: { messageId: current.id },
-            reactivityKeys: ["muted"],
-          }),
+      await removeFromView(
+        exitRun(() =>
+          muteConversation({ payload: { messageId: current.id }, reactivityKeys: ["muted"] }),
         ),
       );
       return;
@@ -248,10 +276,9 @@ export function useMessageActions() {
       await replyLater.addMessages([current.id]);
       return;
     }
-    const neighbour =
-      scope._tag === "replyLater" ? neighbourOf(current, (entry) => entry.id === current.id) : null;
-    const removed = await replyLater.removeEntries([replyLaterEntry.id]);
-    if (removed && scope._tag === "replyLater") setSelectedId(neighbour?.id ?? null);
+    const run = () => replyLater.removeEntries([replyLaterEntry.id]);
+    if (scope._tag === "replyLater") await removeFromView(run);
+    else await run();
   };
 
   const currentDestination: SenderDestination | null =
@@ -264,28 +291,21 @@ export function useMessageActions() {
       return;
     }
     const label = sender.name.trim() === "" ? sender.address : sender.name;
-    const run = async () =>
-      Exit.asVoid(
-        await setDestination({
-          payload: { addresses: [sender.address], destination },
-          reactivityKeys: destinationChangeKeys,
-        }),
-      );
+    const run = exitRun(() =>
+      setDestination({
+        payload: { addresses: [sender.address], destination },
+        reactivityKeys: destinationChangeKeys,
+      }),
+    );
     const address = normalizeSender(sender.address);
-    if (currentDestination !== null && currentDestination !== destination) {
-      const moved = await removeFromView(
-        run,
-        (entry) => normalizeSender(entry.from[0]?.address ?? "") === address,
-      );
-      if (!moved) return;
-    } else {
-      const exit = await run();
-      if (Exit.isFailure(exit)) {
-        notify(failureText(exit.cause));
-        return;
-      }
-    }
-    notify(`Moved ${label} to ${DESTINATION_LABELS[destination]}`);
+    const moved =
+      currentDestination !== null && currentDestination !== destination
+        ? await removeFromView(
+            run,
+            (entry) => normalizeSender(entry.from[0]?.address ?? "") === address,
+          )
+        : await run();
+    if (moved) notify(`Moved ${label} to ${DESTINATION_LABELS[destination]}`);
   };
 
   const toggle = async (flag: "seen" | "flagged") => {
@@ -323,12 +343,12 @@ export function useMessageActions() {
   };
 
   const speech = useSpeech();
-  const readingKey = selectedId === null ? null : `message:${selectedId}`;
+  const readingKey = subjectId === null ? null : `message:${subjectId}`;
 
   const toggleReadAloud = () => {
-    if (selectedId === null || readingKey === null) return;
+    if (subjectId === null || readingKey === null) return;
     if (speech.speaking === readingKey) return speech.stop();
-    const result = registry.get(messageDetailAtom(selectedId));
+    const result = registry.get(messageDetailAtom(subjectId));
     if (!AsyncResult.isSuccess(result)) {
       notify("The message is still loading");
       return;
@@ -336,27 +356,101 @@ export function useMessageActions() {
     speech.speak(readingKey, emailSpeech(result.value));
   };
 
-  const reply = (mode: ReplyMode) => {
-    if (selectedId === null) return;
-    const result = registry.get(messageDetailAtom(selectedId));
-    if (!AsyncResult.isSuccess(result)) {
+  const loadDetail = async (messageId: MessageId): Promise<MessageDetail | null> => {
+    if (messageId === selectedId) {
+      const result = registry.get(messageDetailAtom(messageId));
+      if (AsyncResult.isSuccess(result)) return result.value;
       notify("The message is still loading");
-      return;
+      return null;
     }
-    const detail = result.value;
-    const account = accounts.find((entry) => entry.id === detail.summary.accountId);
-    if (account === undefined) return;
-    const draft = replyDraft(detail, mode, account.email);
-    setCompose({
-      accountId: account.id,
-      to: formatAddressInput(draft.to),
-      cc: formatAddressInput(draft.cc),
-      bcc: "",
-      subject: draft.subject,
-      text: signedText("", account.signature, draft.text),
-      replyToMessageId: mode === "forward" ? null : detail.summary.id,
+    const slow = setTimeout(() => notify("Loading the message…"), LOADING_NOTICE_MS);
+    const exit = await peek({ payload: { messageId, markSeen: false } });
+    clearTimeout(slow);
+    if (Exit.isFailure(exit)) {
+      notify(failureText(exit.cause));
+      return null;
+    }
+    return exit.value;
+  };
+
+  const openComposer = (
+    load: () => Promise<MessageDetail | null>,
+    build: (detail: MessageDetail) => void,
+  ) => {
+    const before = registry.get(composeAtom);
+    return openUnlessChanged(load, () => registry.get(composeAtom) !== before, build);
+  };
+
+  const reply = (mode: ReplyMode) => {
+    if (subjectId === null) return Promise.resolve(false);
+    return openComposer(
+      () => loadDetail(subjectId),
+      (detail) => {
+        const account = accounts.find((entry) => entry.id === detail.summary.accountId);
+        if (account === undefined) return;
+        const draft = replyDraft(detail, mode, account.email);
+        setCompose({
+          accountId: account.id,
+          to: formatAddressInput(draft.to),
+          cc: formatAddressInput(draft.cc),
+          bcc: "",
+          subject: draft.subject,
+          text: signedText("", account.signature, draft.text),
+          replyToMessageId: mode === "forward" ? null : detail.summary.id,
+        });
+      },
+    );
+  };
+
+  const openAiDraft = (entry: ReplyLaterEntry) =>
+    openComposer(
+      () => loadDetail(entry.messageId),
+      (detail) => {
+        const account = accounts.find((item) => item.id === detail.summary.accountId);
+        if (account === undefined || entry.draft === null) return;
+        setCompose(composeFor(detail, account, "reply", entry.draft.text));
+        if (entry.draft.stale) notify("This draft was written before the newest message");
+      },
+    );
+
+  const draftWithAgent = () => {
+    if (current === null) return Promise.resolve();
+    return draftWithAi({
+      entry: replyLaterEntry,
+      provider,
+      add: () => replyLater.addMessages([current.id]),
+      draft: async (id, agent) => {
+        const exit = await draftReply({
+          payload: { id, provider: agent },
+          reactivityKeys: replyLaterKeys,
+        });
+        return Exit.isFailure(exit) ? failureText(exit.cause) : null;
+      },
+      openDraft: openAiDraft,
+      notify,
     });
   };
+
+  const discardAiDraft = async () => {
+    if (replyLaterEntry === null) return;
+    const exit = await discardDraft({
+      payload: { id: replyLaterEntry.id },
+      reactivityKeys: replyLaterKeys,
+    });
+    if (Exit.isFailure(exit)) notify(failureText(exit.cause));
+  };
+
+  const folderRole =
+    current === null
+      ? null
+      : (mailboxes.find((mailbox) => mailbox.id === current.mailboxId)?.role ?? null);
+
+  const copySender = () =>
+    copyAddress(
+      currentSender?.address.trim() ?? "",
+      (text) => navigator.clipboard.writeText(text),
+      notify,
+    );
 
   return {
     current,
@@ -366,6 +460,7 @@ export function useMessageActions() {
     muted: muted !== null,
     toggleMute,
     inReplyLater: replyLaterEntry !== null,
+    replyLaterDraft: replyLaterEntry?.draft ?? null,
     toggleReplyLater,
     focusReply: replyLater.focus,
     openSnooze: () => {
@@ -384,10 +479,28 @@ export function useMessageActions() {
     previous: () => step(-1),
     archive,
     trash,
+    moveToFolder: (mailboxId: MailboxId) => moveTo({ _tag: "mailbox", mailboxId }),
+    markJunk: () => moveTo({ _tag: "role", role: "junk" }),
+    notJunk: () => moveTo({ _tag: "role", role: "inbox" }),
+    folderRole,
+    archiveRole: current === null ? null : archiveRoleFor(mailboxes, current.accountId),
+    folders: current === null ? [] : moveFolders(mailboxes, current),
     toggleFlag: () => toggle("flagged"),
     toggleRead: () => toggle("seen"),
     reply,
+    agentAvailable: provider !== null,
+    draftWithAgent,
+    discardAiDraft,
     compose,
+    searchSender: () => {
+      const address = currentSender?.address.trim() ?? "";
+      if (address !== "") search.searchFor(address);
+    },
+    copySender,
+    showInFolder: () => {
+      if (current !== null)
+        selectScope({ _tag: "mailbox", mailboxId: current.mailboxId }, current.id);
+    },
     ask: () => setAssistantOpen(true),
     readingAloud: readingKey !== null && speech.speaking === readingKey,
     toggleReadAloud,

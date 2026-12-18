@@ -35,18 +35,20 @@ export function useReplyLater() {
   const setNotice = useAtomSet(noticeAtom);
   const notify = (text: string) => setNotice({ id: Date.now(), text });
 
-  const addMessages = async (messageIds: ReadonlyArray<MessageId>) => {
-    if (messageIds.length === 0) return false;
+  const addMessages = async (
+    messageIds: ReadonlyArray<MessageId>,
+  ): Promise<ReadonlyArray<ReplyLaterId> | null> => {
+    if (messageIds.length === 0) return null;
     const exit = await add({
       payload: { messageIds: [messageIds[0]!, ...messageIds.slice(1)] },
       reactivityKeys: replyLaterKeys,
     });
     if (Exit.isFailure(exit)) {
       notify(failureText(exit.cause));
-      return false;
+      return null;
     }
     notify(addedText(exit.value.added, messageIds.length));
-    return true;
+    return exit.value.ids;
   };
 
   const removeEntries = async (
@@ -68,7 +70,9 @@ export function useReplyLater() {
 
   const toggle = (messageId: MessageId) => {
     const entry = findEntryFor(entries, messageId);
-    return entry === null ? addMessages([messageId]) : removeEntries([entry.id]);
+    return entry === null
+      ? addMessages([messageId]).then((ids) => ids !== null)
+      : removeEntries([entry.id]);
   };
 
   const focus = () => {
