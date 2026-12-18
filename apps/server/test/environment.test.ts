@@ -42,14 +42,14 @@ describe("environment identity", () => {
   it.live("reports the locked profile identity in every run mode", () =>
     Effect.gen(function* () {
       const home = makeTempHome();
-      lockProfile(home)();
+      lockProfile(home).release();
       const profile = profileAt(home);
       const described = (runMode: RunMode) =>
-        session({ home, environment: { id: profile.id, runMode } }, (client) =>
+        session({ home, environment: { id: profile.id, runMode, instance: null } }, (client) =>
           client["environment.get"]().pipe(Effect.map((environment) => environment.description)),
         );
       const inApp = yield* described("app");
-      lockProfile(home, profile)();
+      lockProfile(home, profile).release();
       const background = yield* described("background");
       expect(inApp.id).toBe(profile.id);
       expect(background.id).toBe(profile.id);

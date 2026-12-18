@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -29,6 +30,7 @@ export interface Profile {
   home: string;
   id: string;
 }
+export type HardwareId = () => string | null;
 
 export function privateDir(path: string) {
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -40,6 +42,10 @@ export function privateDir(path: string) {
 
 export function writePreference(file: string, value: unknown) {
   privateDir(preferencesDir());
+  writePrivate(file, value);
+}
+
+function writePrivate(file: string, value: unknown) {
   const temp = file + "." + randomUUID();
   try {
     writeFileSync(temp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
@@ -80,6 +86,51 @@ export function verifyProfile(profile: Profile, override?: string) {
     );
 }
 
+export const platformUuid = (output: string) =>
+  /"IOPlatformUUID" = "([^"]+)"/.exec(output)?.[1] ?? null;
+
+export function readHardwareId(): string | null {
+  try {
+    if (process.platform === "darwin")
+      return platformUuid(
+        execFileSync("/usr/sbin/ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"], {
+          encoding: "utf8",
+          timeout: 5000,
+        }),
+      );
+    if (process.platform === "linux") return readFileSync("/etc/machine-id", "utf8").trim() || null;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+const instanceFile = (home: string) => join(home, "userdata", "instance.json");
+function savedInstance(home: string) {
+  try {
+    const saved = JSON.parse(readFileSync(instanceFile(home), "utf8"));
+    return {
+      id: typeof saved?.id === "string" && validId.test(saved.id) ? (saved.id as string) : null,
+      machine: typeof saved?.machine === "string" ? (saved.machine as string) : null,
+    };
+  } catch {
+    return { id: null, machine: null };
+  }
+}
+
+function claimInstance(profile: Profile, hardwareId: HardwareId) {
+  const hardware = hardwareId();
+  if (!hardware) return null;
+  const machine = createHash("sha256")
+    .update(profile.id + ":" + hardware)
+    .digest("hex");
+  const saved = savedInstance(profile.home);
+  if (saved.id !== null && saved.machine === machine) return saved.id;
+  const id = saved.id !== null && saved.machine === null ? saved.id : randomUUID();
+  writePrivate(instanceFile(profile.home), { id, machine });
+  return id;
+}
+
 export function socketPath(profile: Profile) {
   const dir = join(profile.home, "run");
   const short = Buffer.byteLength(join(dir, "host.sock")) < 104;
@@ -97,7 +148,11 @@ export class ProfileBusy extends Error {
   }
 }
 
-export function lockProfile(home: string, expected?: Profile) {
+export function lockProfile(
+  home: string,
+  expected?: Profile,
+  hardwareId: HardwareId = readHardwareId,
+) {
   if (expected) verifyProfile(expected, home);
   const data = join(home, "userdata");
   if (!expected) {
@@ -111,8 +166,8 @@ export function lockProfile(home: string, expected?: Profile) {
     if (expected) verifyProfile(expected, home);
     else if (!existsSync(identityFile(home)))
       writeFileSync(identityFile(home), randomUUID(), { mode: 0o600, flag: "wx" });
-    profileAt(home);
-    return () => lock.close();
+    const instance = claimInstance(profileAt(home), hardwareId);
+    return { instance, release: () => lock.close() };
   } catch (error) {
     lock.close();
     if (error instanceof Error && "errcode" in error && error.errcode === 5)

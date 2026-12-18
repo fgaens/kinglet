@@ -10,7 +10,7 @@
 
 ## 2. Host
 
-- [ ] 2.1 Store `userdata/instance.json` under the profile lock and return the instance from
+- [x] 2.1 Store `userdata/instance.json` under the profile lock and return the instance from
   `lockProfile`. Pass it into `ServerConfig` from `bin.ts` and `managed.ts`. Test the baseline on
   a pre-existing profile, a restart in every run mode, a changed machine digest, an unreadable
   hardware id, a corrupt file and that the raw hardware id is never written.

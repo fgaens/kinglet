@@ -32,6 +32,7 @@ import type { FakeMailServer } from "./FakeMailServer.ts";
 export const testEnvironment: ServerEnvironment = {
   id: "3f2c8a51-7d4e-4b9a-8c1f-2e6d5a7b9c04",
   runMode: "standalone",
+  instance: "9d4b7e21-5c3a-4f8e-b6d2-1a7c9e3f5b80",
 };
 
 export const makeTempHome = () =>

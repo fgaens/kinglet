@@ -21,6 +21,7 @@ export const noOAuthEnv: OAuthEnv = {
 export interface ServerEnvironment {
   readonly id: string;
   readonly runMode: RunMode;
+  readonly instance: string | null;
 }
 
 export interface ServerConfigShape {

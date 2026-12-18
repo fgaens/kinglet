@@ -30,7 +30,7 @@ async function claim(profile: Profile) {
 }
 
 async function start(profile: Profile, count: number) {
-  const release = await claim(profile);
+  const { instance, release } = await claim(profile);
   process.once("exit", release);
   const control = await publishHost(profile, () => process.kill(process.pid, "SIGTERM"));
   const port = await choosePort(loopback, readRememberedPort(portFile()));
@@ -42,7 +42,7 @@ async function start(profile: Profile, count: number) {
   control.progress("Opening database");
   let healthy = false;
   NodeRuntime.runMain(
-    serve({ id: profile.id, runMode: "background" }, (link) => {
+    serve({ id: profile.id, runMode: "background", instance }, (link) => {
       rememberPort(portFile(), port);
       control.progress("Ready", link);
       setTimeout(() => {

@@ -12,7 +12,7 @@ import * as NodePath from "node:path";
 import { AppKey } from "../src/http/AppKey.ts";
 import { HostGuard, RpcRoute, SessionRoute, StaticRoute } from "../src/http/HttpApp.ts";
 import { OAuthRoute } from "../src/oauth/OAuthRoute.ts";
-import { makeTestApp, testEnvironment } from "./support/testApp.ts";
+import { makeTempHome, makeTestApp, testEnvironment } from "./support/testApp.ts";
 
 const root = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-web-"));
 NodeFs.writeFileSync(NodePath.join(root, "index.html"), "<!doctype html><title>Kinglet</title>");
@@ -185,6 +185,44 @@ it.layer(TestServer)("Sign-in key", (it) => {
     }),
   );
 });
+
+const serverAt = (home: string, instance: string) =>
+  HttpRouter.serve(Layer.mergeAll(HostGuard, RpcRoute, SessionRoute)).pipe(
+    Layer.provideMerge(AppKey.layer),
+    Layer.provide(makeTestApp({ home, environment: { ...testEnvironment, instance } })),
+    Layer.provideMerge(NodeHttpServer.layerTest),
+  );
+
+it.live("replaces the sign-in key of a copied profile before serving", () =>
+  Effect.gen(function* () {
+    const home = makeTempHome();
+    const copy = makeTempHome();
+    const original = "6a0e3c1f-2b4d-4e8a-9c7b-5d1f3a2e4b60";
+    const copied = "c8f1a4e2-7d3b-4a6c-8e5f-1b9d2c7a3e04";
+    const oldKey = yield* signInKey.pipe(Effect.provide(serverAt(home, original)));
+    NodeFs.cpSync(home, copy, { recursive: true });
+    const probe = (key: string) =>
+      Effect.all([
+        rawGet("/ws", {
+          host: "localhost:4870",
+          "sec-websocket-protocol": `kinglet, kinglet-key.${key}`,
+        }),
+        rawGet("/api/session", { host: "localhost:4870", authorization: `Bearer ${key}` }),
+      ]).pipe(Effect.map(([socket, session]) => [socket.status, session.status]));
+    const onCopy = yield* Effect.gen(function* () {
+      const oldOnCopy = yield* probe(oldKey);
+      const newKey = yield* signInKey;
+      return { newKey, oldOnCopy, newOnCopy: (yield* probe(newKey))[1] };
+    }).pipe(Effect.provide(serverAt(copy, copied)));
+    expect(onCopy.oldOnCopy).toEqual([401, 401]);
+    expect(onCopy.newKey).not.toBe(oldKey);
+    expect(onCopy.newOnCopy).toBe(204);
+    const onOriginal = yield* Effect.gen(function* () {
+      return { key: yield* signInKey, status: (yield* probe(oldKey))[1] };
+    }).pipe(Effect.provide(serverAt(home, original)));
+    expect(onOriginal).toEqual({ key: oldKey, status: 204 });
+  }),
+);
 
 it.layer(TestServer)("RPC over WebSocket", (it) => {
   it.effect("answers server.getInfo on /ws", () =>
