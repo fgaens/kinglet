@@ -24,25 +24,23 @@
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: oklch(0.17 0.005 300);
-    --surface: oklch(0.2 0.006 300);
-    --surface-raised: oklch(0.24 0.007 300);
-    --foreground: oklch(0.94 0.004 300);
-    --muted: oklch(0.68 0.01 300);
-    --border: oklch(0.3 0.008 300);
-    --accent: oklch(0.68 0.21 322);
-    --accent-foreground: oklch(0.16 0 0);
-    --accent-soft: oklch(0.3 0.07 322);
-    --google-button: #131314;
-    --google-button-border: #8e918f;
-    --google-button-text: #e3e3e3;
-    --microsoft-button: #2f2f2f;
-    --microsoft-button-border: #8c8c8c;
-    --microsoft-button-text: #ffffff;
-    color-scheme: dark;
-  }
+:root.dark {
+  --background: oklch(0.17 0.005 300);
+  --surface: oklch(0.2 0.006 300);
+  --surface-raised: oklch(0.24 0.007 300);
+  --foreground: oklch(0.94 0.004 300);
+  --muted: oklch(0.68 0.01 300);
+  --border: oklch(0.3 0.008 300);
+  --accent: oklch(0.68 0.21 322);
+  --accent-foreground: oklch(0.16 0 0);
+  --accent-soft: oklch(0.3 0.07 322);
+  --google-button: #131314;
+  --google-button-border: #8e918f;
+  --google-button-text: #e3e3e3;
+  --microsoft-button: #2f2f2f;
+  --microsoft-button-border: #8c8c8c;
+  --microsoft-button-text: #ffffff;
+  color-scheme: dark;
 }
 
 @theme inline {
