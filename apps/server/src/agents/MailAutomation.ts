@@ -3,11 +3,24 @@ import {
   ruleCovers,
   type AccountId,
   type AgentProviderKind,
+  type AutomationHold,
+  type IsoDateTime,
   type MailboxId,
   type MailRuleId,
   type MessageId,
 } from "@kinglet/contracts";
-import { Context, Duration, Effect, Layer, Option, Schedule, Semaphore, Stream } from "effect";
+import {
+  Cause,
+  Context,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Schedule,
+  Semaphore,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 import { ServerConfig } from "../config/ServerConfig.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailScreener } from "../mail/MailScreener.ts";
@@ -41,7 +54,13 @@ interface Draft {
   readonly provider: AgentProviderKind;
 }
 
-type Step = "done" | "more" | "held";
+type Step = "done" | "more" | AutomationHold;
+
+export interface AutomationReport {
+  readonly holds: ReadonlyMap<AccountId, AutomationHold>;
+  readonly working: boolean;
+  readonly lastTriageAt: IsoDateTime | null;
+}
 
 const make = (options: MailAutomationOptions) =>
   Effect.gen(function* () {
@@ -58,6 +77,32 @@ const make = (options: MailAutomationOptions) =>
     const config = yield* ServerConfig;
     const sync = yield* MailSync;
     const lock = Semaphore.makeUnsafe(1);
+    const report = yield* SubscriptionRef.make<AutomationReport>({
+      holds: new Map(),
+      working: false,
+      lastTriageAt: null,
+    });
+
+    const setWorking = (working: boolean) =>
+      SubscriptionRef.update(report, (current) => ({ ...current, working }));
+
+    const recordHold = (accountId: AccountId, hold: AutomationHold | null) =>
+      SubscriptionRef.update(report, (current) => {
+        if (JSON.stringify(current.holds.get(accountId) ?? null) === JSON.stringify(hold))
+          return current;
+        const holds = new Map(current.holds);
+        if (hold === null) holds.delete(accountId);
+        else holds.set(accountId, hold);
+        return { ...current, holds };
+      });
+
+    const forgetRemoved = Effect.gen(function* () {
+      const ids = new Set((yield* store.listAccounts).map((account) => account.id));
+      yield* SubscriptionRef.update(report, (current) => ({
+        ...current,
+        holds: new Map([...current.holds].filter(([accountId]) => ids.has(accountId))),
+      }));
+    });
 
     const candidates = Effect.fn("MailAutomation.candidates")(function* (
       messages: ReadonlyArray<StoredMessage>,
@@ -154,20 +199,28 @@ const make = (options: MailAutomationOptions) =>
       const more = found.length > batch.length;
       const past = more ? last.message.uid : newest.uid;
       const provider = yield* triage.firstAvailable;
-      if (Option.isNone(provider)) return "held" as Step;
+      if (Option.isNone(provider)) return { _tag: "noAgent" } as Step;
       const reason = yield* pausedFor(provider.value);
       if (reason !== null) {
         yield* Effect.logInfo(`Automatic triage paused: ${reason}`);
-        return "held" as Step;
+        return { _tag: "usageLimit", pause: reason } as Step;
       }
-      const outcome = yield* triage.newMail(
-        provider.value,
-        batch.map((candidate) => ({ id: candidate.message.summary.id, label: candidate.label })),
+      const outcome = yield* setWorking(true).pipe(
+        Effect.andThen(
+          triage.newMail(
+            provider.value,
+            batch.map((candidate) => ({
+              id: candidate.message.summary.id,
+              label: candidate.label,
+            })),
+          ),
+        ),
+        Effect.ensuring(setWorking(false)),
       );
-      if (outcome._tag === "unavailable") return "held" as Step;
+      if (outcome._tag === "unavailable") return { _tag: "agentError" } as Step;
       if (outcome._tag === "failed") {
         if (!failedAgain(mailboxId, `${position.uidValidity}:${position.uid}`))
-          return "held" as Step;
+          return { _tag: "agentError" } as Step;
         yield* Effect.logWarning(
           `Automatic triage skipped ${batch.length} messages after ${TRIAGE_ATTEMPTS} failed turns`,
         );
@@ -175,6 +228,10 @@ const make = (options: MailAutomationOptions) =>
         return more ? ("more" as Step) : ("done" as Step);
       }
       failedTurns.delete(mailboxId);
+      yield* SubscriptionRef.update(report, (current) => ({
+        ...current,
+        lastTriageAt: new Date().toISOString() as IsoDateTime,
+      }));
       yield* moveTo(past);
       yield* store.markHandled(
         accountId,
@@ -218,7 +275,13 @@ const make = (options: MailAutomationOptions) =>
           yield* Effect.gen(function* () {
             let result: Step = "more";
             while (result === "more") result = yield* step(accountId, drafts);
+            yield* recordHold(accountId, result === "done" ? null : result);
           }).pipe(
+            Effect.onError((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.void
+                : recordHold(accountId, { _tag: "agentError" }),
+            ),
             Effect.ensuring(
               Effect.suspend(() =>
                 Effect.forEach(
@@ -276,6 +339,7 @@ const make = (options: MailAutomationOptions) =>
             return checkSafely(event.accountId);
           case "AccountsChanged":
             return checkFirstSyncs.pipe(
+              Effect.andThen(lock.withPermits(1)(forgetRemoved)),
               Effect.catchCause((cause) =>
                 Effect.logWarning("Mail automation check failed", cause),
               ),
@@ -293,7 +357,7 @@ const make = (options: MailAutomationOptions) =>
       Effect.forkScoped,
     );
 
-    return { check };
+    return { check, report };
   });
 
 export class MailAutomation extends Context.Service<

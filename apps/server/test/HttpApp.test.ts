@@ -1,7 +1,7 @@
 import { NodeHttpServer, NodeSocket } from "@effect/platform-node";
 import { KingletRpcs } from "@kinglet/contracts";
 import { it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Stream } from "effect";
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { expect } from "vitest";
@@ -12,7 +12,7 @@ import * as NodePath from "node:path";
 import { AppKey } from "../src/http/AppKey.ts";
 import { HostGuard, RpcRoute, SessionRoute, StaticRoute } from "../src/http/HttpApp.ts";
 import { OAuthRoute } from "../src/oauth/OAuthRoute.ts";
-import { makeTestApp } from "./support/testApp.ts";
+import { makeTestApp, testEnvironment } from "./support/testApp.ts";
 
 const root = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-web-"));
 NodeFs.writeFileSync(NodePath.join(root, "index.html"), "<!doctype html><title>Kinglet</title>");
@@ -208,6 +208,60 @@ it.layer(TestServer)("RPC over WebSocket", (it) => {
         ),
       );
       expect(info.dataDir).toBe(root);
+    }),
+  );
+
+  it.effect("serves the environment RPCs only with the sign-in key", () =>
+    Effect.gen(function* () {
+      const url = yield* HttpServer.addressFormattedWith((address) =>
+        Effect.succeed(`${address.replace(/^http/, "ws")}/ws`),
+      );
+      const key = yield* signInKey;
+      const over = (protocols: ReadonlyArray<string>) =>
+        RpcClient.layerProtocolSocket().pipe(
+          Layer.provide(NodeSocket.layerWebSocket(url, { protocols: [...protocols] })),
+          Layer.provide(RpcSerialization.layerJson),
+        );
+      const calls = Effect.gen(function* () {
+        const client = yield* RpcClient.make(KingletRpcs);
+        const environment = yield* client["environment.get"]();
+        const first = yield* client["environment.events"]().pipe(Stream.take(1), Stream.runCollect);
+        const renamed = yield* client["environment.rename"]({ name: "Home Mac" });
+        return { environment, first, renamed };
+      });
+      const attempts = [
+        Effect.asVoid(
+          Effect.flatMap(RpcClient.make(KingletRpcs), (client) => client["environment.get"]()),
+        ),
+        Effect.asVoid(
+          Effect.flatMap(RpcClient.make(KingletRpcs), (client) =>
+            client["environment.events"]().pipe(Stream.take(1), Stream.runCollect),
+          ),
+        ),
+        Effect.asVoid(
+          Effect.flatMap(RpcClient.make(KingletRpcs), (client) =>
+            client["environment.rename"]({ name: "Guess" }),
+          ),
+        ),
+      ];
+      for (const protocols of [["kinglet"], ["kinglet", "kinglet-key.guess"]]) {
+        for (const attempt of attempts) {
+          const refused = yield* attempt.pipe(
+            Effect.timeout("1 second"),
+            Effect.scoped,
+            Effect.provide(over(protocols)),
+            Effect.exit,
+          );
+          expect(refused._tag).toBe("Failure");
+        }
+      }
+      const allowed = yield* calls.pipe(
+        Effect.scoped,
+        Effect.provide(over(["kinglet", `kinglet-key.${key}`])),
+      );
+      expect(allowed.environment.description.id).toBe(testEnvironment.id);
+      expect(allowed.first).toHaveLength(1);
+      expect(allowed.renamed.name).toBe("Home Mac");
     }),
   );
 });

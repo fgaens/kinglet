@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+  cpSync,
   mkdtempSync,
   rmSync,
   symlinkSync,
@@ -84,6 +85,25 @@ it("rejects replaced, missing and explicitly different profiles before creation"
   expect(() => verifyProfile(profile, other)).toThrow("Expected");
   expect(() => lockProfile(other, { ...profile, home: other })).toThrow("Expected");
   expect(() => lockProfile(join(home, "userdata", "profile-id"))).not.toThrow(ProfileBusy);
+});
+
+it("keeps one identity across modes and copies, and refuses a damaged one untouched", () => {
+  lockProfile(home)();
+  const profile = profileAt(home);
+  lockProfile(home, profile)();
+  expect(profileAt(home)).toEqual(profile);
+  const copy = join(home, "..", "kinglet-copy-" + profile.id);
+  try {
+    cpSync(home, copy, { recursive: true });
+    lockProfile(copy)();
+    expect(profileAt(copy).id).toBe(profile.id);
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+  const file = join(home, "userdata", "profile-id");
+  writeFileSync(file, "not-a-uuid");
+  expect(() => lockProfile(home)).toThrow(file);
+  expect(readFileSync(file, "utf8")).toBe("not-a-uuid");
 });
 
 it("limits repeated failures and clears the latch on retry", () => {

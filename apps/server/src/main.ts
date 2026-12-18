@@ -4,7 +4,8 @@ import { HttpRouter } from "effect/http";
 import { createServer } from "node:http";
 import { AgentLive } from "./agents/AgentLayer.ts";
 import { McpRoute } from "./agents/mcp/McpRoute.ts";
-import { ServerConfig } from "./config/ServerConfig.ts";
+import { ServerConfig, type ServerEnvironment } from "./config/ServerConfig.ts";
+import { Environment } from "./environment/Environment.ts";
 import { ShutdownSignal } from "./config/ShutdownSignal.ts";
 import { AppKey } from "./http/AppKey.ts";
 import { HostGuard, RpcRoute, SessionRoute, StaticRoute } from "./http/HttpApp.ts";
@@ -16,6 +17,7 @@ import { SqlLive } from "./persistence/Sql.ts";
 import { RpcHandlersLive } from "./rpc/handlers.ts";
 
 const AppServices = RpcHandlersLive.pipe(
+  Layer.provideMerge(Environment.layer),
   Layer.provideMerge(Notifier.layer),
   Layer.provideMerge(AgentLive),
   Layer.provideMerge(ShutdownSignal.layer),
@@ -46,19 +48,20 @@ const StartupLog = Layer.effectDiscard(
   }),
 );
 
-const MainLayer = HttpRouter.serve(Routes).pipe(
-  Layer.provideMerge(AppKey.layer),
-  Layer.provide(AppServices),
-  Layer.provideMerge(StartupLog),
-  Layer.provide(HttpServerLive),
-  Layer.provide(ServerConfig.layer),
-  Layer.provide(NodeServices.layer),
-);
+const mainLayer = (environment: ServerEnvironment) =>
+  HttpRouter.serve(Routes).pipe(
+    Layer.provideMerge(AppKey.layer),
+    Layer.provide(AppServices),
+    Layer.provideMerge(StartupLog),
+    Layer.provide(HttpServerLive),
+    Layer.provide(ServerConfig.layerWith(environment)),
+    Layer.provide(NodeServices.layer),
+  );
 
-export const serve = (ready: (link: string) => void) =>
+export const serve = (environment: ServerEnvironment, ready: (link: string) => void) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const services = yield* Layer.build(MainLayer);
+      const services = yield* Layer.build(mainLayer(environment));
       ready(Context.get(services, AppKey).signInUrl);
       return yield* Effect.never;
     }),

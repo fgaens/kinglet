@@ -340,4 +340,29 @@ export const migrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE messages ADD COLUMN found INTEGER NOT NULL DEFAULT 0`;
   }),
+  "0024_account_health": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE accounts ADD COLUMN last_synced_at TEXT`;
+    yield* sql`ALTER TABLE accounts ADD COLUMN last_error TEXT`;
+    yield* sql`ALTER TABLE accounts ADD COLUMN last_pass_at TEXT`;
+    yield* sql`
+      UPDATE accounts
+      SET last_synced_at = json_extract(sync_status_json, '$.lastSyncedAt'),
+        last_pass_at = json_extract(sync_status_json, '$.lastSyncedAt')
+      WHERE json_extract(sync_status_json, '$._tag') = 'idle'
+    `;
+    yield* sql`
+      UPDATE accounts
+      SET last_pass_at = json_extract(sync_status_json, '$.at'),
+        last_error = json_object(
+          'message', json_extract(sync_status_json, '$.message'),
+          'at', json_extract(sync_status_json, '$.at'),
+          'reason', CASE
+            WHEN json_extract(sync_status_json, '$.signInRequired') THEN 'signInRequired'
+            ELSE 'failed'
+          END
+        )
+      WHERE json_extract(sync_status_json, '$._tag') = 'error'
+    `;
+  }),
 };

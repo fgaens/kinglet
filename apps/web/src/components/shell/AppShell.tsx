@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { usePaneWidths } from "../../hooks/usePaneWidths.ts";
 import { MIN_READER_WIDTH, paneLimits } from "../../lib/paneWidths.ts";
-import { ConnectionIndicator } from "./ConnectionIndicator.tsx";
+import { EnvironmentStatus } from "./EnvironmentStatus.tsx";
 import { NotificationToggle } from "./NotificationToggle.tsx";
 import { PaneResizer } from "./PaneResizer.tsx";
 import { SettingsButton } from "./SettingsButton.tsx";
@@ -54,9 +54,9 @@ export function AppShell(props: {
           <span className="font-semibold tracking-tight">Kinglet</span>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">{props.sidebar(setActive)}</div>
-        <div className="flex items-center justify-between border-t border-border px-4 py-1.5">
-          <ConnectionIndicator />
-          <div className="-mr-2 flex items-center gap-0.5">
+        <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-1.5">
+          <EnvironmentStatus />
+          <div className="-mr-2 flex shrink-0 items-center gap-0.5">
             <SettingsButton />
             <NotificationToggle />
           </div>

@@ -39,6 +39,7 @@ export class FakeAgent {
     unavailable: null,
   });
   usageCalls = 0;
+  statusCalls = 0;
 
   constructor(kind: AgentProviderKind, script: Script) {
     this.kind = kind;
@@ -47,14 +48,17 @@ export class FakeAgent {
     this.adapter = {
       kind,
       label,
-      status: Effect.sync(() => ({
-        kind,
-        label,
-        installed: this.installed,
-        authenticated: this.authenticated,
-        version: "1.0.0",
-        message: this.installed ? (this.authenticated ? null : "Sign in first") : "Not installed",
-      })),
+      status: Effect.sync(() => {
+        this.statusCalls++;
+        return {
+          kind,
+          label,
+          installed: this.installed,
+          authenticated: this.authenticated,
+          version: "1.0.0",
+          message: this.installed ? (this.authenticated ? null : "Sign in first") : "Not installed",
+        };
+      }),
       usage: Effect.suspend(() => {
         this.usageCalls++;
         return this.usageProbe;

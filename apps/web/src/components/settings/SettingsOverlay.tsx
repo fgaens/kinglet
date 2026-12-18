@@ -4,6 +4,7 @@ import {
   Info,
   KeyRound,
   Palette,
+  Server,
   Signpost,
   Sparkles,
   UserCheck,
@@ -25,6 +26,7 @@ import { AgentAccessSection } from "./AgentAccessSection.tsx";
 import { AppearanceSection } from "./AppearanceSection.tsx";
 import { AssistantSection } from "./AssistantSection.tsx";
 import { DestinationsSection } from "./DestinationsSection.tsx";
+import { EnvironmentsSection } from "./EnvironmentsSection.tsx";
 import { NotificationsSection } from "./NotificationsSection.tsx";
 import { ScreenerSection } from "./ScreenerSection.tsx";
 
@@ -42,6 +44,7 @@ export const sectionEntries: Record<SettingsSection, SectionEntry> = {
   destinations: { label: "Destinations", icon: Signpost, component: DestinationsSection },
   accounts: { label: "Accounts", icon: Users, component: AccountsSection },
   access: { label: "Agent access", icon: KeyRound, component: AgentAccessSection },
+  environments: { label: "Environments", icon: Server, component: EnvironmentsSection },
   about: { label: "About", icon: Info, component: AboutSection },
 };
 

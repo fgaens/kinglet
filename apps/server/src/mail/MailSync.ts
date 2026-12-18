@@ -298,7 +298,9 @@ const make = Effect.gen(function* () {
         }
       }),
     );
-    yield* store.setSyncStatus(accountId, { _tag: "idle", lastSyncedAt: now() });
+    const at = now();
+    yield* store.setSyncStatus(accountId, { _tag: "idle", lastSyncedAt: at });
+    yield* store.recordPass(accountId, { _tag: "ok", at });
     yield* events.publish({ _tag: "AccountsChanged" });
   });
 
@@ -354,11 +356,22 @@ const make = Effect.gen(function* () {
         if (result._tag === "Failure") {
           failures++;
           const signInRequired = result.failure.signInRequired === true;
+          const at = now();
           yield* store.setSyncStatus(accountId, {
             _tag: "error",
             message: result.failure.message,
-            at: now(),
+            at,
             ...(signInRequired ? { signInRequired } : {}),
+          });
+          yield* store.recordPass(accountId, {
+            _tag: "error",
+            message: result.failure.message,
+            at,
+            reason: signInRequired
+              ? "signInRequired"
+              : result.failure.reason === "notFound"
+                ? "notFound"
+                : "failed",
           });
           yield* events.publish({ _tag: "AccountsChanged" });
           if (result.failure.reason === "notFound") return;

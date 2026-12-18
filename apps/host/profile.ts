@@ -19,6 +19,7 @@ export const protocol = 1;
 export const busyExit = 73;
 export const loopback = "127.0.0.1";
 export const drainMs = 20_000;
+export const runModeEnv = "KINGLET_RUN_MODE";
 export const preferencesDir = () => join(homedir(), "Library", "Application Support", label);
 export const selectedFile = () => join(preferencesDir(), "profile.json");
 export const failureFile = () => join(preferencesDir(), "failure.json");
@@ -67,7 +68,8 @@ const identityFile = (home: string) => join(home, "userdata", "profile-id");
 export function profileAt(path: string): Profile {
   const home = realpathSync(path);
   const id = readFileSync(identityFile(home), "utf8").trim();
-  if (!validId.test(id)) throw new Error("Invalid Kinglet profile identity");
+  if (!validId.test(id))
+    throw new Error("Invalid Kinglet profile identity in " + identityFile(home));
   return { id, home };
 }
 export function verifyProfile(profile: Profile, override?: string) {

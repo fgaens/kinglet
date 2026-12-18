@@ -31,6 +31,11 @@ const sections: Record<SettingsSection, SectionEntry> = {
   },
   assistant: { label: "Assistant", icon: Info, component: () => <p>Assistant body</p> },
   access: { label: "Agent access", icon: Info, component: () => <p>Agent access body</p> },
+  environments: {
+    label: "Environments",
+    icon: Info,
+    component: () => <p>Environments body</p>,
+  },
   appearance: { label: "Appearance", icon: Info, component: () => <p>Appearance body</p> },
   about: { label: "About", icon: Info, component: () => <p>About body</p> },
 };
@@ -83,7 +88,7 @@ describe("SettingsPanel", () => {
       { heading: "Preferences", items: ["Notifications", "Appearance"] },
       { heading: "Agents", items: ["Assistant"] },
       { heading: "Mail", items: ["Screener", "Destinations"] },
-      { heading: "Connections", items: ["Accounts", "Agent access"] },
+      { heading: "Connections", items: ["Accounts", "Agent access", "Environments"] },
       { heading: "More", items: ["About"] },
     ]);
     const hidden = [...(nav?.querySelectorAll("h3.sr-only") ?? [])].map((h) => h.textContent);

@@ -1,6 +1,6 @@
 import { it } from "@effect/vitest";
 import type { Account, OAuthProvider } from "@kinglet/contracts";
-import { Duration, Effect, Layer, Option, Redacted } from "effect";
+import { Deferred, Duration, Effect, Layer, Option, Redacted } from "effect";
 import { describe, expect } from "vitest";
 import { noOAuthEnv, type OAuthEnv } from "../src/config/ServerConfig.ts";
 import { clientOptions } from "../src/mail/imap/ImapAdapter.ts";
@@ -615,6 +615,59 @@ describe("OAuth tokens", () => {
           expect(Option.map(stored, Redacted.value)).toEqual(Option.some("refresh-2"));
         }),
     ),
+  );
+
+  it.live(
+    "needs attention after a revoked sign-in and keeps the last sync across a re-sign-in",
+    () =>
+      withOAuthApp({}, (context) =>
+        Effect.gen(function* () {
+          const { result } = yield* signIn(context);
+          if (result._tag !== "Success") throw new Error(result.failure.message);
+          const accountId = result.success.id;
+          const accountHealth = context.client["environment.get"]().pipe(
+            Effect.map(({ health }) => ({ status: health.status, account: health.accounts[0] })),
+          );
+          const synced = yield* eventually(
+            accountHealth.pipe(Effect.map((health) => health.account?.lastSyncedAt ?? undefined)),
+          );
+          context.mail.unreachable = true;
+          yield* context.client["accounts.syncNow"]({ accountId });
+          yield* eventually(
+            accountHealth.pipe(
+              Effect.map((health) => (health.account?.lastError === null ? undefined : true)),
+            ),
+          );
+          context.mail.unreachable = false;
+          context.mail.accessTokens.clear();
+          context.tokens.revoked.add("refresh-1");
+          yield* context.client["accounts.syncNow"]({ accountId });
+          const revoked = yield* eventually(
+            accountHealth.pipe(
+              Effect.map((health) =>
+                health.account?.lastError?.reason === "signInRequired" ? health : undefined,
+              ),
+            ),
+          );
+          expect(revoked.status).toBe("attention");
+          expect(revoked.account?.lastSyncedAt).toBe(synced);
+
+          const gate = yield* Deferred.make<void>();
+          context.mail.beforeFolderState = () => Deferred.await(gate);
+          const again = yield* signIn(context, { accountId });
+          if (again.result._tag !== "Success") throw new Error(again.result.failure.message);
+          const signedIn = yield* accountHealth;
+          expect(signedIn.account?.lastSyncedAt).toBe(synced);
+          yield* Deferred.succeed(gate, undefined);
+          const resumed = yield* eventually(
+            accountHealth.pipe(
+              Effect.map((health) => (health.account?.lastError === null ? health : undefined)),
+            ),
+          );
+          expect(resumed.status).toBe("ok");
+          expect(resumed.account?.lastSyncedAt).not.toBe(synced);
+        }),
+      ),
   );
 
   it.live("refuses a re-sign-in as a different address", () =>

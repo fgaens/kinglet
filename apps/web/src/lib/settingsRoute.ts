@@ -8,6 +8,7 @@ export const settingsSections = [
   "destinations",
   "accounts",
   "access",
+  "environments",
   "about",
 ] as const;
 export type SettingsSection = (typeof settingsSections)[number];
@@ -22,7 +23,7 @@ export const settingsGroups: ReadonlyArray<SettingsGroup> = [
   { heading: "Preferences", headingHidden: true, sections: ["notifications", "appearance"] },
   { heading: "Agents", sections: ["assistant"] },
   { heading: "Mail", sections: ["screener", "destinations"] },
-  { heading: "Connections", sections: ["accounts", "access"] },
+  { heading: "Connections", sections: ["accounts", "access", "environments"] },
   { heading: "More", headingHidden: true, sections: ["about"] },
 ];
 

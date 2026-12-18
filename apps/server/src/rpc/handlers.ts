@@ -10,6 +10,7 @@ import { SenderSuggestions } from "../agents/SenderSuggestions.ts";
 import { WritingStyle } from "../agents/WritingStyle.ts";
 import { AccessTokens } from "../agents/AccessTokens.ts";
 import { ServerConfig } from "../config/ServerConfig.ts";
+import { Environment } from "../environment/Environment.ts";
 import { MailAccounts } from "../mail/MailAccounts.ts";
 import { MailActions } from "../mail/MailActions.ts";
 import { MailComposer } from "../mail/MailComposer.ts";
@@ -34,6 +35,7 @@ import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 export const RpcHandlersLive = KingletRpcs.toLayer(
   Effect.gen(function* () {
     const config = yield* ServerConfig;
+    const environment = yield* Environment;
     const accounts = yield* MailAccounts;
     const store = yield* MailStore;
     const sync = yield* MailSync;
@@ -71,6 +73,9 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
           dataDir: config.homeDir,
           startedAt: config.startedAt.toISOString() as IsoDateTime,
         }),
+      "environment.get": () => environment.get,
+      "environment.events": () => environment.stream,
+      "environment.rename": ({ name }) => environment.rename(name),
       "settings.get": () => settings.get,
       "settings.update": ({ patch }) => settings.update(patch),
       "settings.events": () => settings.changes,
