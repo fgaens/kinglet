@@ -20,6 +20,7 @@ import {
 } from "../../state/mail.ts";
 import { destinationChangeKeys } from "../../state/senders.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
+import { MessageContextMenu } from "./MessageContextMenu.tsx";
 import { MessageBody, Toolbar } from "./Reader.tsx";
 
 const feedScope: MessageListScope = { _tag: "destination", destination: "feed" };
@@ -50,19 +51,27 @@ export function FeedCard(props: {
   const { message } = props;
   const unread = !message.flags.seen;
   const ref = useRef<HTMLElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (props.open) ref.current?.scrollIntoView?.({ block: "nearest" });
   }, [props.open]);
   return (
-    <article
-      ref={ref}
-      aria-label={message.subject || "(no subject)"}
-      aria-current={props.open ? "true" : undefined}
-      className={`overflow-hidden rounded-lg border bg-surface-raised ${
-        props.open ? "border-accent" : "border-border"
-      }`}
+    <MessageContextMenu
+      message={message}
+      focusRef={button}
+      render={
+        <article
+          ref={ref}
+          aria-label={message.subject || "(no subject)"}
+          aria-current={props.open ? "true" : undefined}
+          className={`overflow-hidden rounded-lg border bg-surface-raised ${
+            props.open ? "border-accent" : "border-border data-[popup-open]:border-accent/50"
+          }`}
+        />
+      }
     >
       <button
+        ref={button}
         type="button"
         onClick={props.onToggle}
         aria-expanded={props.open}
@@ -93,7 +102,7 @@ export function FeedCard(props: {
         )}
       </button>
       {props.open ? props.children : null}
-    </article>
+    </MessageContextMenu>
   );
 }
 

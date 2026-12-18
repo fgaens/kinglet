@@ -27,7 +27,7 @@ export const shortcutFor = (
   },
   actions: MessageActions,
   screener: ScreenerShortcuts | null = null,
-  search: SearchControls | null = null,
+  search: Pick<SearchControls, "active" | "open" | "close"> | null = null,
 ): (() => void) | null => {
   if (event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) return null;
   if (event.repeat === true && !REPEATABLE_KEYS.has(event.key)) return null;

@@ -129,7 +129,8 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
         }),
       "messages.loadOlder": ({ scope }) =>
         scope._tag === "search" ? Effect.asVoid(search.run(scope)) : sync.loadOlder(scope),
-      "messages.get": ({ messageId }) => sync.getDetail(messageId),
+      "messages.get": ({ messageId, markSeen }) =>
+        sync.getDetail(messageId, markSeen === undefined ? {} : { markSeen }),
       "messages.unsubscribe": ({ messageId }) => unsubscriber.unsubscribe(messageId),
       "messages.setFlags": ({ messageIds, flags }) => actions.setFlags(messageIds, flags),
       "messages.move": ({ messageIds, target }) => actions.move(messageIds, target),

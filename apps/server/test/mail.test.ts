@@ -234,6 +234,26 @@ describe("mail accounts", () => {
     );
   });
 
+  it.live("fetches a message without marking it read when asked", () => {
+    const fake = new FakeMailServer();
+    const uid = fake.deliver("INBOX", "Hello");
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        yield* client["accounts.addImap"](input);
+        const scope = yield* inboxScope(client);
+        const message = yield* eventually(
+          client["messages.list"]({ scope, limit: 10 }).pipe(Effect.map((r) => r.messages[0])),
+        );
+        const detail = yield* client["messages.get"]({ messageId: message.id, markSeen: false });
+        expect(detail.text?.trim()).toBe("Body of Hello");
+        expect(detail.summary.flags.seen).toBe(false);
+        expect(fake.seenFlagsSet).not.toContain(uid);
+        const after = yield* client["messages.list"]({ scope, limit: 10 });
+        expect(after.messages[0]?.flags.seen).toBe(false);
+      }),
+    );
+  });
+
   it.live("loads older messages beyond the initial window", () => {
     const fake = new FakeMailServer();
     for (let i = 1; i <= 503; i++) fake.deliver("INBOX", `Message ${i}`);

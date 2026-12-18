@@ -20,7 +20,7 @@ import {
   Paperclip,
   SquarePen,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { accountColorClass, visibleAccountColors } from "../../lib/accountColors.ts";
 import { displayName, formatListDate } from "../../lib/format.ts";
 import { folderLabel, searchPlaces } from "../../lib/search.ts";
@@ -37,6 +37,7 @@ import {
   searchFocusAtom,
   searchKey,
   searchOriginAtom,
+  searchResetAtom,
   selectedMessageIdAtom,
   selectedScopeAtom,
   snoozesAtom,
@@ -47,6 +48,7 @@ import { useReplyLater } from "../../hooks/useReplyLater.ts";
 import { useSearch } from "../../hooks/useSearch.ts";
 import { rowReplyLater, waitingEntries, type RowReplyLater } from "../../state/replyLater.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
+import { MessageContextMenu, type MessageMenuProps } from "./MessageContextMenu.tsx";
 import { ReplyLaterBar } from "./ReplyLaterBar.tsx";
 import { SearchBar, SearchHint, ServerSearchStatus } from "./SearchBar.tsx";
 import { TriageBadge, TriageBar } from "./TriageBar.tsx";
@@ -120,19 +122,33 @@ export function MessageRow(props: {
   readonly draft?: ReplyLaterDraft | null | undefined;
   readonly onToggleReplyLater?: (() => void) | undefined;
   readonly folder?: string | undefined;
+  readonly inSearch?: boolean | undefined;
+  readonly onShowMessage?: (() => void) | undefined;
+  readonly menu?: ((props: MessageMenuProps) => ReactNode) | undefined;
   readonly onOpen: () => void;
 }) {
   const { message } = props;
   const unread = !message.flags.seen;
+  const button = useRef<HTMLButtonElement>(null);
   return (
-    <li className="group flex min-w-0">
+    <MessageContextMenu
+      message={message}
+      inSearch={props.inSearch ?? false}
+      {...(props.onShowMessage === undefined ? {} : { onOpenMessage: props.onShowMessage })}
+      {...(props.menu === undefined ? {} : { menu: props.menu })}
+      focusRef={button}
+      render={<li className="group flex min-w-0" />}
+    >
       <button
+        ref={button}
         type="button"
         onClick={props.onOpen}
         aria-current={props.selected ? "true" : undefined}
         className={`flex w-full min-w-0 flex-1 flex-col gap-0.5 overflow-hidden border-b border-border py-2.5 pl-4 text-left ${
           props.onToggleReplyLater === undefined ? "pr-4" : "pr-1"
-        } ${props.selected ? "bg-accent-soft" : "hover:bg-surface"}`}
+        } ${
+          props.selected ? "bg-accent-soft" : "group-data-[popup-open]:bg-surface hover:bg-surface"
+        }`}
       >
         <div className="flex items-center gap-2">
           {unread ? (
@@ -190,7 +206,7 @@ export function MessageRow(props: {
           onToggle={props.onToggleReplyLater}
         />
       )}
-    </li>
+    </MessageContextMenu>
   );
 }
 
@@ -247,6 +263,7 @@ export function MessageList(props: {
   const search = useSearch();
   const origin = useAtomValue(searchOriginAtom);
   const focusRequest = useAtomValue(searchFocusAtom);
+  const searchReset = useAtomValue(searchResetAtom);
   const searching = scope._tag === "search" ? scope : null;
   const noSearchText = searching !== null && searchWords(searching.query).length === 0;
   const pileView = scope._tag === "replyLater";
@@ -308,6 +325,7 @@ export function MessageList(props: {
     <>
       {searching !== null ? (
         <SearchBar
+          key={searchReset}
           scope={searching}
           places={searchPlaces(accounts, mailboxes, origin)}
           focusRequest={focusRequest}
@@ -381,6 +399,8 @@ export function MessageList(props: {
                 replyLater={rowReplyLater(message.id, replyLater.inPile, triage.get(message.id))}
                 draft={pileView ? (drafts.get(message.id) ?? null) : undefined}
                 folder={searching === null ? undefined : folders.get(message.mailboxId)}
+                inSearch={searching !== null}
+                onShowMessage={props.onOpenMessage}
                 onToggleReplyLater={() => void replyLater.toggle(message.id)}
                 onOpen={() => {
                   setSelectedId(message.id);

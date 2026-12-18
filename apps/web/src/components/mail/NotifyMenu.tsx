@@ -6,7 +6,7 @@ import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { notifyMenuOpenAtom } from "../../state/mail.ts";
 import { IconButton } from "../ui/Button.tsx";
 
-const notifyOptionHints: Record<SenderNotify, string> = {
+export const notifyOptionHints: Record<SenderNotify, string> = {
   default: "Follow your notification settings",
   always: "Even from The Feed or Paper Trail",
   never: "Unless you watch the conversation",
