@@ -12,7 +12,7 @@ import {
   lastUseLabel,
 } from "../src/components/settings/AgentAccessSection.tsx";
 import { sectionEntries } from "../src/components/settings/SettingsOverlay.tsx";
-import { parseSettingsHash, settingsSections } from "../src/lib/settingsRoute.ts";
+import { parseSettingsHash, settingsGroups } from "../src/lib/settingsRoute.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -77,8 +77,8 @@ const type = (text: string) =>
   });
 
 describe("Agent access section", () => {
-  it("sits between Assistant and About and has a deep link", () => {
-    expect(settingsSections.slice(-3)).toEqual(["assistant", "access", "about"]);
+  it("sits under Connections after Accounts and has a deep link", () => {
+    expect(settingsGroups[3]).toEqual({ heading: "Connections", sections: ["accounts", "access"] });
     expect(sectionEntries.access.label).toBe("Agent access");
     expect(parseSettingsHash("#/settings/access")).toBe("access");
   });

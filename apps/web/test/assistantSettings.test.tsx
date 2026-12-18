@@ -10,7 +10,7 @@ import {
   type GenerateResult,
 } from "../src/components/settings/AssistantSection.tsx";
 import { sectionEntries } from "../src/components/settings/SettingsOverlay.tsx";
-import { settingsSections } from "../src/lib/settingsRoute.ts";
+import { settingsGroups } from "../src/lib/settingsRoute.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -48,8 +48,8 @@ const submit = () =>
   });
 
 describe("Assistant settings section", () => {
-  it("sits after Notifications", () => {
-    expect(settingsSections.slice(3, 5)).toEqual(["notifications", "assistant"]);
+  it("sits under Agents", () => {
+    expect(settingsGroups[1]).toEqual({ heading: "Agents", sections: ["assistant"] });
     expect(sectionEntries.assistant.label).toBe("Assistant");
   });
 

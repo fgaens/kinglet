@@ -5,6 +5,28 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <title>Kinglet</title>
+    <script>
+      (function () {
+        var root = document.documentElement;
+        var saved = null;
+        try {
+          saved = JSON.parse(localStorage.getItem("kinglet.appearance") || "null");
+        } catch (error) {
+          saved = null;
+        }
+        var mode = saved && saved.mode;
+        var dark =
+          mode === "dark" ||
+          (mode !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        root.classList.toggle("dark", dark);
+        var vars = saved && (dark ? saved.dark : saved.light);
+        if (vars && typeof vars === "object") {
+          for (var name in vars) {
+            if (name.indexOf("--") === 0) root.style.setProperty(name, String(vars[name]));
+          }
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

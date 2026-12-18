@@ -1,15 +1,32 @@
 import { useSyncExternalStore } from "react";
 
 export const settingsSections = [
-  "accounts",
+  "notifications",
+  "appearance",
+  "assistant",
   "screener",
   "destinations",
-  "notifications",
-  "assistant",
+  "accounts",
   "access",
   "about",
 ] as const;
 export type SettingsSection = (typeof settingsSections)[number];
+
+export interface SettingsGroup {
+  readonly heading: string;
+  readonly headingHidden?: true;
+  readonly sections: ReadonlyArray<SettingsSection>;
+}
+
+export const settingsGroups: ReadonlyArray<SettingsGroup> = [
+  { heading: "Preferences", headingHidden: true, sections: ["notifications", "appearance"] },
+  { heading: "Agents", sections: ["assistant"] },
+  { heading: "Mail", sections: ["screener", "destinations"] },
+  { heading: "Connections", sections: ["accounts", "access"] },
+  { heading: "More", headingHidden: true, sections: ["about"] },
+];
+
+export const defaultSettingsSection: SettingsSection = "accounts";
 
 const prefix = "#/settings";
 
@@ -19,10 +36,10 @@ const isSection = (value: string): value is SettingsSection =>
 export const parseSettingsHash = (hash: string): SettingsSection | null => {
   if (hash !== prefix && !hash.startsWith(`${prefix}/`)) return null;
   const section = hash.slice(prefix.length + 1).split("/")[0] ?? "";
-  return isSection(section) ? section : settingsSections[0];
+  return isSection(section) ? section : defaultSettingsSection;
 };
 
-export const settingsHash = (section: SettingsSection = settingsSections[0]) =>
+export const settingsHash = (section: SettingsSection = defaultSettingsSection) =>
   `${prefix}/${section}`;
 
 export const openSettings = (section?: SettingsSection) => {

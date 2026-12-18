@@ -3,6 +3,7 @@ import {
   Bell,
   Info,
   KeyRound,
+  Palette,
   Signpost,
   Sparkles,
   UserCheck,
@@ -14,12 +15,14 @@ import type { ComponentType } from "react";
 import {
   closeSettings,
   openSettings,
+  settingsGroups,
   useSettingsSection,
   type SettingsSection,
 } from "../../lib/settingsRoute.ts";
 import { AboutSection } from "./AboutSection.tsx";
 import { AccountsSection } from "./AccountsSection.tsx";
 import { AgentAccessSection } from "./AgentAccessSection.tsx";
+import { AppearanceSection } from "./AppearanceSection.tsx";
 import { AssistantSection } from "./AssistantSection.tsx";
 import { DestinationsSection } from "./DestinationsSection.tsx";
 import { NotificationsSection } from "./NotificationsSection.tsx";
@@ -32,11 +35,12 @@ export type SectionEntry = {
 };
 
 export const sectionEntries: Record<SettingsSection, SectionEntry> = {
-  accounts: { label: "Accounts", icon: Users, component: AccountsSection },
+  notifications: { label: "Notifications", icon: Bell, component: NotificationsSection },
+  appearance: { label: "Appearance", icon: Palette, component: AppearanceSection },
+  assistant: { label: "Assistant", icon: Sparkles, component: AssistantSection },
   screener: { label: "Screener", icon: UserCheck, component: ScreenerSection },
   destinations: { label: "Destinations", icon: Signpost, component: DestinationsSection },
-  notifications: { label: "Notifications", icon: Bell, component: NotificationsSection },
-  assistant: { label: "Assistant", icon: Sparkles, component: AssistantSection },
+  accounts: { label: "Accounts", icon: Users, component: AccountsSection },
   access: { label: "Agent access", icon: KeyRound, component: AgentAccessSection },
   about: { label: "About", icon: Info, component: AboutSection },
 };
@@ -73,28 +77,46 @@ export function SettingsPanel(props: {
                 <X className="size-4" />
               </BaseDialog.Close>
             </div>
-            <ul className="flex gap-1 overflow-x-auto px-2 pb-2 md:flex-col md:overflow-visible">
-              {(Object.keys(props.sections) as Array<SettingsSection>).map((id) => {
-                const item = props.sections[id];
-                const Icon = item.icon;
-                const active = id === shown;
-                return (
-                  <li key={id}>
-                    <button
-                      type="button"
-                      aria-current={active ? "page" : undefined}
-                      onClick={() => props.onSelect(id)}
-                      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm whitespace-nowrap ${
-                        active ? "bg-accent-soft font-medium" : "hover:bg-surface-raised"
-                      }`}
-                    >
-                      <Icon className="size-4 shrink-0 text-muted" />
-                      {item.label}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <div className="flex gap-1 overflow-x-auto px-2 pb-2 md:flex-col md:gap-4 md:overflow-visible">
+              {settingsGroups.map((group, index) => (
+                <div key={group.heading} className="flex gap-1 md:flex-col">
+                  <h3
+                    id={`settings-nav-group-${index}`}
+                    className={`px-2 text-xs font-medium text-muted ${
+                      group.headingHidden === true ? "sr-only" : "max-md:sr-only"
+                    }`}
+                  >
+                    {group.heading}
+                  </h3>
+                  <ul
+                    role="group"
+                    aria-labelledby={`settings-nav-group-${index}`}
+                    className="flex gap-1 md:flex-col"
+                  >
+                    {group.sections.map((id) => {
+                      const item = props.sections[id];
+                      const Icon = item.icon;
+                      const active = id === shown;
+                      return (
+                        <li key={id}>
+                          <button
+                            type="button"
+                            aria-current={active ? "page" : undefined}
+                            onClick={() => props.onSelect(id)}
+                            className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm whitespace-nowrap ${
+                              active ? "bg-accent-soft font-medium" : "hover:bg-surface-raised"
+                            }`}
+                          >
+                            <Icon className="size-4 shrink-0 text-muted" />
+                            {item.label}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
           </nav>
           <section className="flex min-h-0 min-w-0 flex-1 flex-col">
             <header className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4 md:px-6">
