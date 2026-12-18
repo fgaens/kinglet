@@ -1,4 +1,4 @@
-import { useAtomSet } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { agentAvailable, environmentNameProblem, type Environment } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { useState, type ReactNode } from "react";
@@ -17,8 +17,10 @@ import {
 import { formatFullDate } from "../../lib/format.ts";
 import { settingsHash } from "../../lib/settingsRoute.ts";
 import type { ConnectionState } from "../../rpc/client.ts";
+import { deviceSessionAtom } from "../../state/devices.ts";
 import { environmentAtom, renameEnvironmentAtom } from "../../state/environment.ts";
 import { Input } from "../ui/Field.tsx";
+import { DevicesBlock } from "./DevicesBlock.tsx";
 import { RemoteAccessBlock } from "./RemoteAccessBlock.tsx";
 
 function Row(props: { readonly label: string; readonly children: ReactNode }) {
@@ -213,6 +215,7 @@ export function EnvironmentsSection() {
   const rename = useAtomSet(renameEnvironmentAtom, { mode: "promiseExit" });
   const setEnvironment = useAtomSet(environmentAtom);
   const now = useNow(60_000);
+  const device = useAtomValue(deviceSessionAtom);
   const onRename = async (name: string) => {
     const exit = await rename({ payload: { name } });
     if (Exit.isSuccess(exit)) {
@@ -233,7 +236,8 @@ export function EnvironmentsSection() {
       now={now}
       onRename={onRename}
     >
-      <RemoteAccessBlock />
+      {device === null ? <RemoteAccessBlock /> : null}
+      <DevicesBlock />
     </EnvironmentsContent>
   );
 }

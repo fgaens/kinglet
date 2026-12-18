@@ -77,8 +77,14 @@ administrative route can be registered on it by accident.
 | `/api/session`, `/mcp`, OAuth callback, every other path | 404 | unchanged |
 
 The CSP is `default-src 'self'; script-src 'self'; connect-src <origin> wss://<host>;
-frame-ancestors 'none'`. API responses carry `cache-control: no-store` and
-`referrer-policy: no-referrer`.
+img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; font-src 'self' data:
+https:; media-src https:; object-src 'none'; frame-ancestors 'none'`. Scripts and connections
+stay on the remote address. Images, styles, fonts and media are wider because the sanitized mail
+frames are `srcdoc` documents that inherit the page's policy on top of their own, and they need
+inline styles, `data:` images and, when the user loads remote content, `https:` resources. The
+appearance script that runs before the first paint is the static file `/appearance.js` instead
+of an inline script, so `script-src 'self'` covers it. API responses carry
+`cache-control: no-store` and `referrer-policy: no-referrer`.
 
 **Port lifecycle.** The port defaults to 4871 and is configurable. It never moves by itself,
 because the Serve configuration names it. While remote access is configured, the server holds

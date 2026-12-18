@@ -17,7 +17,7 @@
 
 ## 3. Contracts
 
-- [ ] 3.1 Add the device, pairing, permission and remote access schemas and the local-only
+- [x] 3.1 Add the device, pairing, permission and remote access schemas and the local-only
   `remoteAccess.*` and `devices.*` RPCs. Test round-trips, that names with `\p{Cc}` or `\p{Cf}`
   characters are rejected, and that no schema carries a session secret or the sign-in key.
 - [ ] 3.2 Add the exhaustive RPC classification and `DeviceRpcs`. Add a contract test that
@@ -25,7 +25,7 @@
 
 ## 4. Server
 
-- [ ] 4.1 Record the instance in each device row, in `remote-access.json` and in
+- [x] 4.1 Record the instance in each device row, in `remote-access.json` and in
   `app-key-instance`. Test that each mismatched item is invalid on its own, that a crash before
   cleanup leaves it invalid, that a copy gets a new sign-in key while the original keeps its own,
   and that pre-existing items adopt the current instance.
@@ -37,12 +37,12 @@
   report, and that every administrative path, including MCP, the OAuth callback and
   `/api/session`, answers 404. Test that the sign-in key is refused in every position and that the
   administrative listener refuses a device cookie.
-- [ ] 4.4 Add the pairing window, requests, matching by code, approval and collection. Test the
+- [x] 4.4 Add the pairing window, requests, matching by code, approval and collection. Test the
   closed window, the 5-minute and 5-wrong-code closes, the 3-pending and 10-in-10-minutes limits,
   `expiresIn`, the device limit checked in the same transaction as the insert, single-use
   collection, collection without the pairing cookie, an uncollected row removed after 60 seconds
   and a restart that drops pending requests.
-- [ ] 4.5 Add the device session and its renewal. Test that only the digest is stored, that collect
+- [x] 4.5 Add the device session and its renewal. Test that only the digest is stored, that collect
   and renew are `POST` with the exact origin and that no `GET` sets the cookie, the server-side
   90-day idle limit with a still-valid cookie, the tailnet login binding, and last use at most
   once a minute.
@@ -61,7 +61,7 @@
   `/sign-in#key=` does nothing there. Check that the remote CSP still lets the inline appearance
   script, `data:` images and the sanitized mail frames (which inherit the page's CSP) work, and
   adjust the policy and the design if not.
-- [ ] 5.2 Add the Remote access block, including the Funnel and moved notices and the add and
+- [x] 5.2 Add the Remote access block, including the Funnel and moved notices and the add and
   remove commands. Add the Devices block with the Link a device dialog. Test each settings
   scenario and the phone-width layout.
 - [ ] 5.3 Replace host-only settings with "Managed on <name>" on a paired device, hide the data

@@ -365,4 +365,22 @@ export const migrations = {
       WHERE json_extract(sync_status_json, '$._tag') = 'error'
     `;
   }),
+  "0025_devices": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE devices (
+        id TEXT PRIMARY KEY,
+        instance TEXT NOT NULL,
+        name TEXT NOT NULL,
+        permissions TEXT NOT NULL,
+        user_agent TEXT NOT NULL,
+        login TEXT,
+        session_hash TEXT UNIQUE,
+        session_issued_at TEXT,
+        created_at TEXT NOT NULL,
+        collected_at TEXT,
+        last_used_at TEXT
+      )
+    `;
+  }),
 };

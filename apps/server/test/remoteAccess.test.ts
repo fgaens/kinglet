@@ -10,6 +10,10 @@ import {
   RemoteAccess,
   type ProbeResponse,
 } from "../src/remote/RemoteAccess.ts";
+import { EnvironmentName } from "../src/environment/EnvironmentName.ts";
+import { makeSqlLayer } from "../src/persistence/Sql.ts";
+import { Devices } from "../src/remote/Devices.ts";
+import { Pairing } from "../src/remote/Pairing.ts";
 import { RemoteListener } from "../src/remote/RemoteListener.ts";
 import { RemoteServe } from "../src/remote/RemoteRoutes.ts";
 import { eventually, makeClient } from "./support/mailClient.ts";
@@ -34,8 +38,18 @@ interface RemoteOptions {
 const served = (home: string, options: RemoteOptions = {}) => {
   NodeFs.mkdirSync(NodePath.join(home, "userdata"), { recursive: true });
   return RemoteServe.pipe(
+    Layer.provideMerge(Pairing.layer),
+    Layer.provideMerge(Devices.layer),
+    Layer.provideMerge(
+      EnvironmentName.layerWith({
+        computerName: Effect.succeed("Jane's Mac mini"),
+        hostName: () => "janes-mini.local",
+        timeout: "2 seconds",
+      }),
+    ),
     Layer.provideMerge(RemoteAccess.layerWith({ fetchProbe: options.fetchProbe ?? offline })),
     Layer.provideMerge(RemoteListener.layer),
+    Layer.provideMerge(makeSqlLayer(NodePath.join(makeTempHome(), "kinglet.sqlite"))),
     Layer.provideMerge(
       testConfig(
         home,

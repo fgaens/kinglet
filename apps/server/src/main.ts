@@ -14,6 +14,8 @@ import { MailLive } from "./mail/MailLayer.ts";
 import { OAuthRoute } from "./oauth/OAuthRoute.ts";
 import { Notifier } from "./notifications/Notifier.ts";
 import { SqlLive } from "./persistence/Sql.ts";
+import { Devices } from "./remote/Devices.ts";
+import { Pairing } from "./remote/Pairing.ts";
 import { RemoteAccess } from "./remote/RemoteAccess.ts";
 import { RemoteListener } from "./remote/RemoteListener.ts";
 import { RemoteServe } from "./remote/RemoteRoutes.ts";
@@ -21,6 +23,8 @@ import { RpcHandlersLive } from "./rpc/handlers.ts";
 
 const AppServices = RpcHandlersLive.pipe(
   Layer.provideMerge(Environment.layer),
+  Layer.provideMerge(Pairing.layer),
+  Layer.provideMerge(Devices.layer),
   Layer.provideMerge(RemoteAccess.layer),
   Layer.provideMerge(RemoteListener.layer),
   Layer.provideMerge(Notifier.layer),

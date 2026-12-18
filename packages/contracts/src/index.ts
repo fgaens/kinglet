@@ -6,6 +6,7 @@ export * from "./baseSchemas.ts";
 export * from "./compose.ts";
 export * from "./conversations.ts";
 export * from "./destinations.ts";
+export * from "./devices.ts";
 export * from "./environment.ts";
 export * from "./followUps.ts";
 export * from "./ids.ts";
