@@ -65,7 +65,6 @@ export const SessionRoute = Layer.effectDiscard(
         });
       }),
     );
-    yield* Effect.log(`Sign in from a browser: ${appKey.signInUrl}`);
   }),
 );
 

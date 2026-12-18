@@ -1,5 +1,5 @@
 import { NodeHttpServer, NodeServices } from "@effect/platform-node";
-import { Effect, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 import { createServer } from "node:http";
 import { AgentLive } from "./agents/AgentLayer.ts";
@@ -23,14 +23,7 @@ const AppServices = RpcHandlersLive.pipe(
   Layer.provideMerge(SqlLive),
 );
 
-const Routes = Layer.mergeAll(
-  HostGuard,
-  RpcRoute,
-  SessionRoute,
-  McpRoute,
-  OAuthRoute,
-  StaticRoute,
-).pipe(Layer.provide(AppKey.layer), Layer.provide(AppServices));
+const Routes = Layer.mergeAll(HostGuard, RpcRoute, SessionRoute, McpRoute, OAuthRoute, StaticRoute);
 
 const HttpServerLive = Layer.unwrap(
   Effect.gen(function* () {
@@ -53,9 +46,20 @@ const StartupLog = Layer.effectDiscard(
   }),
 );
 
-export const MainLayer = HttpRouter.serve(Routes).pipe(
+const MainLayer = HttpRouter.serve(Routes).pipe(
+  Layer.provideMerge(AppKey.layer),
+  Layer.provide(AppServices),
   Layer.provideMerge(StartupLog),
   Layer.provide(HttpServerLive),
   Layer.provide(ServerConfig.layer),
   Layer.provide(NodeServices.layer),
 );
+
+export const serve = (ready: (link: string) => void) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const services = yield* Layer.build(MainLayer);
+      ready(Context.get(services, AppKey).signInUrl);
+      return yield* Effect.never;
+    }),
+  );

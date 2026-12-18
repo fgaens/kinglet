@@ -2,6 +2,7 @@ import { Menu, shell, type MenuItemConstructorOptions } from "electron";
 import { issuesUrl, repositoryUrl } from "./links.ts";
 
 export const buildMenu = (input: {
+  readonly hostItems: MenuItemConstructorOptions[];
   readonly onCheckForUpdates: () => void;
   readonly onOpenSettings: () => void;
 }) => {
@@ -13,6 +14,8 @@ export const buildMenu = (input: {
         { label: "Check for Updates…", click: input.onCheckForUpdates },
         { type: "separator" },
         { label: "Settings…", accelerator: "CmdOrCtrl+,", click: input.onOpenSettings },
+        { type: "separator" },
+        ...input.hostItems,
         { type: "separator" },
         { role: "services" },
         { type: "separator" },

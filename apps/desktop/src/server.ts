@@ -1,8 +1,10 @@
 import { utilityProcess, type UtilityProcess } from "electron";
+import { busyExit, drainMs } from "../../host/profile.ts";
 import { lineSplitter, signInLink } from "./serverOutput.ts";
 
 export interface ServerOptions {
   readonly entry: string;
+  readonly home: string;
   readonly host: string;
   readonly port: number;
   readonly webDist: string;
@@ -27,6 +29,7 @@ export const serverEnv = (options: ServerOptions, base: NodeJS.ProcessEnv) => {
   return {
     ...env,
     PATH: options.path,
+    KINGLET_HOME: options.home,
     KINGLET_HOST: options.host,
     KINGLET_PORT: String(options.port),
     KINGLET_WEB_DIST: options.webDist,
@@ -38,6 +41,8 @@ const waitForHttp = async (url: string, child: UtilityProcess, timeoutMs: number
   let exited: number | null = null;
   child.once("exit", (code) => (exited = code));
   while (Date.now() < deadline) {
+    if (exited === busyExit)
+      throw new Error("Profile already in use. Stop the other Kinglet server and retry.");
     if (exited !== null) throw new Error(`Kinglet server exited with code ${exited}`);
     const ready = await fetch(url, { signal: AbortSignal.timeout(1_000) }).then(
       (response) => response.ok,
@@ -46,6 +51,8 @@ const waitForHttp = async (url: string, child: UtilityProcess, timeoutMs: number
     if (ready && exited === null) return;
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
+  if (exited === busyExit)
+    throw new Error("Profile already in use. Stop the other Kinglet server and retry.");
   if (exited !== null) throw new Error(`Kinglet server exited with code ${exited}`);
   throw new Error(`Kinglet server did not answer on ${url} within ${timeoutMs / 1000}s`);
 };
@@ -84,25 +91,39 @@ export const startServer = async (options: ServerOptions, timeoutMs = 30_000) =>
   child.stderr?.on("data", lineSplitter(collect));
 
   let stopping = false;
+  let stopped = false;
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
 
-  const stop = async (stopTimeoutMs = 5_000) => {
-    if (child.pid === undefined) return;
+  const waitForExit = async (timeoutMs: number) => {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        exited.then(() => true),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const stop = async (stopTimeoutMs = drainMs) => {
+    if (stopped) return;
     stopping = true;
     const pid = child.pid;
     child.kill();
-    const timedOut = await Promise.race([
-      exited.then(() => false),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(true), stopTimeoutMs)),
-    ]);
-    if (timedOut) {
+    if (!(await waitForExit(stopTimeoutMs)) && pid !== undefined) {
       try {
         process.kill(pid, "SIGKILL");
       } catch {
+        stopped = true;
         return;
       }
-      await exited;
+      if (!(await waitForExit(5_000)))
+        throw new Error("The previous server has not exited. Retry before continuing.");
     }
+    stopped = true;
   };
 
   let signInUrl: string;
@@ -110,7 +131,7 @@ export const startServer = async (options: ServerOptions, timeoutMs = 30_000) =>
     await waitForHttp(`${url}/`, child, timeoutMs);
     signInUrl = await waitForLink(() => link, 5_000);
   } catch (error) {
-    await stop(1_000);
+    await stop(1_000).catch(() => undefined);
     throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
       output: lines.join("\n"),
     });
