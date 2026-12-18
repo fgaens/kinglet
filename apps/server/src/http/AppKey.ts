@@ -5,6 +5,7 @@ import { SecretStore } from "../secrets/SecretStore.ts";
 import { linkHost } from "./origin.ts";
 
 const SECRET_KEY = "app-key";
+const SECRET_INSTANCE = "app-key-instance";
 const KEY_FORMAT = /^[A-Za-z0-9_-]{43}$/;
 
 export const SIGN_IN_PATH = "/sign-in";
@@ -48,10 +49,18 @@ export class AppKey extends Context.Service<
         Option.map(yield* secrets.get(SECRET_KEY), (value) => Redacted.value(value).trim()),
         (value) => KEY_FORMAT.test(value),
       );
-      const key = Option.isSome(stored)
-        ? stored.value
-        : NodeCrypto.randomBytes(32).toString("base64url");
-      if (Option.isNone(stored)) yield* secrets.set(SECRET_KEY, Redacted.make(key));
+      const instance = config.environment.instance;
+      const recorded = Option.getOrNull(
+        Option.map(yield* secrets.get(SECRET_INSTANCE), (value) => Redacted.value(value).trim()),
+      );
+      const kept = Option.filter(
+        stored,
+        () => instance === null || recorded === null || recorded === instance,
+      );
+      const key = Option.getOrElse(kept, () => NodeCrypto.randomBytes(32).toString("base64url"));
+      if (Option.isNone(kept)) yield* secrets.set(SECRET_KEY, Redacted.make(key));
+      if (instance !== null && recorded !== instance)
+        yield* secrets.set(SECRET_INSTANCE, Redacted.make(instance));
       return AppKey.make(key, config.host, config.port);
     }),
   );

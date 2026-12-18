@@ -1,21 +1,29 @@
 import { it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
 import { expect } from "vitest";
 import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
 import { AppKey, bearerKey, keysInProtocols } from "../src/http/AppKey.ts";
 import { linkHost } from "../src/http/origin.ts";
 import { SecretStore } from "../src/secrets/SecretStore.ts";
-import { makeTempHome, testConfig } from "./support/testApp.ts";
+import { makeTempHome, testConfig, testEnvironment } from "./support/testApp.ts";
 
-const linkIn = (home: string) =>
+const linkIn = (home: string, instance: string | null = testEnvironment.instance) =>
   Effect.map(AppKey, (appKey) => appKey.signInUrl).pipe(
     Effect.provide(
-      AppKey.layer.pipe(Layer.provide(SecretStore.layer), Layer.provideMerge(testConfig(home))),
+      AppKey.layer.pipe(
+        Layer.provide(SecretStore.layer),
+        Layer.provideMerge(
+          testConfig(home, Option.none(), undefined, { ...testEnvironment, instance }),
+        ),
+      ),
     ),
   );
 
 const keyFile = (home: string) => NodePath.join(home, "secrets", "app-key");
+const instanceFile = (home: string) => NodePath.join(home, "secrets", "app-key-instance");
+const original = "6a0e3c1f-2b4d-4e8a-9c7b-5d1f3a2e4b60";
+const copied = "c8f1a4e2-7d3b-4a6c-8e5f-1b9d2c7a3e04";
 
 it.effect("keeps the same key across starts in a private file", () =>
   Effect.gen(function* () {
@@ -37,6 +45,52 @@ it.effect("replaces a malformed key file", () =>
     const key = new URLSearchParams(new URL(link).hash.slice(1)).get("key") ?? "";
     expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(NodeFs.readFileSync(keyFile(home), "utf8")).toBe(key);
+  }),
+);
+
+it.effect("records the instance the key was created under", () =>
+  Effect.gen(function* () {
+    const home = makeTempHome();
+    yield* linkIn(home, original);
+    expect(NodeFs.readFileSync(instanceFile(home), "utf8")).toBe(original);
+    expect(NodeFs.statSync(instanceFile(home)).mode & 0o777).toBe(0o600);
+  }),
+);
+
+it.effect("adopts the current instance for a key from before instances", () =>
+  Effect.gen(function* () {
+    const home = makeTempHome();
+    const before = yield* linkIn(home, null);
+    expect(NodeFs.existsSync(instanceFile(home))).toBe(false);
+    expect(yield* linkIn(home, original)).toBe(before);
+    expect(NodeFs.readFileSync(instanceFile(home), "utf8")).toBe(original);
+    expect(yield* linkIn(home, original)).toBe(before);
+  }),
+);
+
+it.effect("gives a copy a new key while the original keeps its own", () =>
+  Effect.gen(function* () {
+    const home = makeTempHome();
+    const copy = makeTempHome();
+    const first = yield* linkIn(home, original);
+    NodeFs.cpSync(home, copy, { recursive: true });
+    const replaced = yield* linkIn(copy, copied);
+    expect(replaced).not.toBe(first);
+    expect(first.endsWith(NodeFs.readFileSync(keyFile(copy), "utf8"))).toBe(false);
+    expect(NodeFs.readFileSync(instanceFile(copy), "utf8")).toBe(copied);
+    expect(yield* linkIn(copy, copied)).toBe(replaced);
+    expect(yield* linkIn(home, original)).toBe(first);
+  }),
+);
+
+it.effect("keeps the key without an instance and leaves the recorded one alone", () =>
+  Effect.gen(function* () {
+    const home = makeTempHome();
+    const first = yield* linkIn(home, original);
+    expect(yield* linkIn(home, null)).toBe(first);
+    expect(yield* linkIn(home, null)).toBe(first);
+    expect(NodeFs.readFileSync(instanceFile(home), "utf8")).toBe(original);
+    expect(yield* linkIn(home, original)).toBe(first);
   }),
 );
 
