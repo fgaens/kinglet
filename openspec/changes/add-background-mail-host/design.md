@@ -38,7 +38,7 @@ and agent availability keep their existing diagnostics.
 Register `app.kinglet.desktop.host` with Electron's
 [agentService support](https://www.electronjs.org/docs/latest/api/app#appsetloginitemsettingssettings).
 Package the plist in `Contents/Library/LaunchAgents` and point `BundleProgram` at
-`Contents/MacOS/kinglet-host`. Offer registration in a Developer ID signed app installed in
+`Contents/Helpers/kinglet-host`. Offer registration in a Developer ID signed app installed in
 Applications on macOS 13 or later. Respect the registration status, including approval needed.
 Leave external and legacy services alone.
 

@@ -1,0 +1,216 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Profile } from "../../host/profile.ts";
+import { HostMismatch, type HostConnection } from "../src/hostClient.ts";
+import { lifecycle, type HostPlatform } from "../src/lifecycle.ts";
+import type { RunningServer } from "../src/server.ts";
+
+const profile: Profile = {
+  home: "/Users/jane/.kinglet",
+  id: "6f1c2a3e-1b2c-4d5e-8f90-123456789abc",
+};
+
+const fakeChild = (port: number) => {
+  let exit: ((code: number) => void) | undefined;
+  const server: RunningServer & { crash: (code: number) => void } = {
+    url: "http://127.0.0.1:" + port,
+    signInUrl: "http://127.0.0.1:" + port + "/sign-in#key=child",
+    recentOutput: () => "",
+    onUnexpectedExit: (listener) => (exit = listener),
+    stop: vi.fn(async () => {}),
+    crash: (code) => exit?.(code),
+  };
+  return server;
+};
+
+const fakeHost = (port: number) => {
+  let alive = true;
+  let lost: (() => void) | undefined;
+  const connection: HostConnection & { drop: () => void } = {
+    url: "http://127.0.0.1:" + port,
+    signInUrl: "http://127.0.0.1:" + port + "/sign-in#key=host",
+    alive: () => alive,
+    onLost: (handler) => (lost = handler),
+    detach: vi.fn(() => {
+      alive = false;
+    }),
+    stop: vi.fn(async () => {
+      alive = false;
+    }),
+    drop: () => {
+      alive = false;
+      lost?.();
+    },
+  };
+  return connection;
+};
+
+const setup = (initial: Profile | null = null) => {
+  let saved = initial;
+  let state: ReturnType<HostPlatform["registration"]> = initial ? "enabled" : "not-registered";
+  const children: Array<ReturnType<typeof fakeChild>> = [];
+  const hosts: Array<ReturnType<typeof fakeHost>> = [];
+  const platform = {
+    selection: () => saved,
+    save: vi.fn((next: Profile | null) => {
+      saved = next;
+    }),
+    validate: vi.fn(),
+    enroll: () => profile,
+    register: vi.fn((): ReturnType<HostPlatform["register"]> => {
+      state = "enabled";
+      return state;
+    }),
+    registration: () => state,
+    unregister: vi.fn(async () => {
+      state = "not-registered";
+    }),
+    start: vi.fn(),
+    waitForStop: vi.fn(async () => {}),
+    reset: vi.fn(),
+    attach: vi.fn(async () => {
+      const host = fakeHost(4900 + hosts.length);
+      hosts.push(host);
+      return host;
+    }),
+    child: vi.fn(async () => {
+      const child = fakeChild(4800 + children.length);
+      children.push(child);
+      return child;
+    }),
+    restart: vi.fn(async () => true),
+    show: vi.fn(),
+    status: vi.fn(),
+    lost: vi.fn(),
+  } satisfies HostPlatform;
+  const setState = (next: typeof state) => (state = next);
+  return { platform, manager: lifecycle(platform), children, hosts, setState };
+};
+
+describe("lifecycle", () => {
+  it("runs an app-owned server by default and stops it on quit", async () => {
+    const { platform, manager, children } = setup();
+    await manager.connect();
+    expect(platform.start).not.toHaveBeenCalled();
+    expect(platform.show).toHaveBeenCalledWith(children[0]!.signInUrl);
+    expect(manager.origin()).toBe(children[0]!.url);
+    await manager.quit();
+    expect(children[0]!.stop).toHaveBeenCalled();
+    expect(manager.origin()).toBeNull();
+  });
+
+  it("hands the profile from the child to the background host on enable", async () => {
+    const { platform, manager, children, hosts } = setup();
+    await manager.connect();
+    await manager.enable();
+    expect(platform.save).toHaveBeenCalledWith(profile);
+    expect(children[0]!.stop).toHaveBeenCalled();
+    expect(platform.start).toHaveBeenCalledTimes(1);
+    expect(manager.origin()).toBe(hosts[0]!.url);
+    expect(manager.link()).toBe(hosts[0]!.signInUrl);
+  });
+
+  it("undoes the selection when macOS refuses registration", async () => {
+    const { platform, manager } = setup();
+    await manager.connect();
+    platform.register.mockImplementationOnce(() => {
+      throw new Error("macOS did not register the background host.");
+    });
+    await expect(manager.enable()).rejects.toThrow("did not register");
+    expect(manager.selection()).toBeNull();
+    expect(platform.start).not.toHaveBeenCalled();
+  });
+
+  it("keeps the child while approval is pending", async () => {
+    const { platform, manager, children, setState } = setup();
+    await manager.connect();
+    platform.register.mockImplementationOnce(() => {
+      setState("requires-approval");
+      return "requires-approval";
+    });
+    await manager.enable();
+    expect(children[0]!.stop).not.toHaveBeenCalled();
+    expect(platform.start).not.toHaveBeenCalled();
+    expect(manager.origin()).toBe(children[0]!.url);
+    expect(platform.status).toHaveBeenLastCalledWith("Approval needed in Login Items & Extensions");
+  });
+
+  it("detaches on quit without stopping the host", async () => {
+    const { manager, hosts } = setup(profile);
+    await manager.connect();
+    await manager.quit();
+    expect(hosts[0]!.detach).toHaveBeenCalled();
+    expect(hosts[0]!.stop).not.toHaveBeenCalled();
+  });
+
+  it("revokes the origin as soon as the host channel is lost", async () => {
+    const { platform, manager, hosts } = setup(profile);
+    await manager.connect();
+    hosts[0]!.drop();
+    expect(manager.origin()).toBeNull();
+    expect(platform.lost).toHaveBeenCalled();
+    await manager.connect(true);
+    expect(platform.reset).toHaveBeenCalled();
+    expect(manager.origin()).toBe(hosts[1]!.url);
+  });
+
+  it("resumes an app-owned server on the same home after disable", async () => {
+    const { platform, manager, children } = setup(profile);
+    await manager.connect();
+    await manager.disable();
+    expect(platform.unregister).toHaveBeenCalled();
+    expect(platform.save).toHaveBeenLastCalledWith(null);
+    expect(platform.child).toHaveBeenCalledWith(profile.home);
+    expect(manager.origin()).toBe(children[0]!.url);
+  });
+
+  it("refuses an external service that is no longer registered", async () => {
+    const { manager, setState } = setup(profile);
+    setState("not-registered");
+    await expect(manager.connect()).rejects.toThrow("unavailable");
+  });
+
+  it("stops the host and confirms exit before an update", async () => {
+    const { platform, manager, hosts } = setup(profile);
+    await manager.connect();
+    await manager.prepareUpdate();
+    expect(hosts[0]!.stop).toHaveBeenCalled();
+    expect(platform.waitForStop).toHaveBeenCalled();
+    expect(manager.origin()).toBeNull();
+    hosts[0]!.drop();
+    expect(platform.lost).not.toHaveBeenCalled();
+  });
+
+  it("refuses to update while the host is disconnected", async () => {
+    const { manager, hosts } = setup(profile);
+    await manager.connect();
+    hosts[0]!.drop();
+    await expect(manager.prepareUpdate()).rejects.toThrow("Reconnect");
+  });
+
+  it("reports an unexpected child exit", async () => {
+    const { platform, manager, children } = setup();
+    await manager.connect();
+    children[0]!.crash(1);
+    expect(manager.origin()).toBeNull();
+    expect(platform.lost).toHaveBeenCalledWith("The local server stopped (code 1).");
+  });
+
+  it("restarts a host from another build only after confirmation", async () => {
+    const { platform, manager, hosts } = setup(profile);
+    platform.attach.mockRejectedValueOnce(new HostMismatch());
+    await manager.connect();
+    expect(platform.restart).toHaveBeenCalledWith(profile);
+    expect(platform.waitForStop).toHaveBeenCalled();
+    expect(platform.start).toHaveBeenCalledTimes(2);
+    expect(manager.origin()).toBe(hosts[0]!.url);
+  });
+
+  it("keeps the mismatched host when the restart is declined", async () => {
+    const { platform, manager } = setup(profile);
+    platform.attach.mockRejectedValueOnce(new HostMismatch());
+    platform.restart.mockResolvedValueOnce(false);
+    await expect(manager.connect()).rejects.toThrow(HostMismatch);
+    expect(platform.waitForStop).not.toHaveBeenCalled();
+    expect(manager.origin()).toBeNull();
+  });
+});

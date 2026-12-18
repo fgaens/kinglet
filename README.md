@@ -185,6 +185,31 @@ Applications. The app starts its own server on a free `127.0.0.1` port, signs in
 keeps data in `~/.kinglet` (or `$KINGLET_HOME`) and updates itself from GitHub Releases. Agent CLIs
 (`claude`, `codex`) are found through your login shell's `PATH`.
 
+### Run in background
+
+**Kinglet → Run in Background** keeps sync, triage, rules and reply drafts going after you quit
+the app and starts them again at login. It is off by default and needs a signed Kinglet in
+Applications on macOS 13 or later.
+
+| Step               | What happens                                                                                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Enable             | Kinglet registers `app.kinglet.desktop.host` as a login item. Approve it under **System Settings → General → Login Items & Extensions** if macOS asks. |
+| Quit               | The window closes, the background host keeps running.                                                                                                  |
+| Reopen             | The app attaches to the running host and shows the processed mail.                                                                                     |
+| Restart to Update… | Appears once an update is downloaded. Stops the host, installs and starts both again. Ordinary Quit does not update.                                   |
+| Retry Connection   | Clears the crash latch (three short-lived failures in a row stop automatic restarts) and starts the host again.                                        |
+| Turn off           | Unregisters the login item, waits for the host to stop and runs the server inside the app again.                                                       |
+
+One server owns a profile at a time. A second `pnpm start`, `kinglet` CLI or app on the same
+`~/.kinglet` exits with "Kinglet profile already in use"; use another `KINGLET_HOME` for
+development next to the background host. The host remembers the profile it was enabled with; to
+move it, turn background operation off, reopen Kinglet with the new home and enable it there.
+
+Limits: the host only runs while you are logged in and the Mac is awake. Agents use your
+subscription while the app is closed. Desktop notifications need an open Kinglet window, and
+alerts missed while it was closed are not replayed. To roll back to an older build, turn
+background operation off first; profile data stays as it is.
+
 Build locally:
 
 ```sh
