@@ -1,5 +1,5 @@
 import { NodeServices } from "@effect/platform-node";
-import { type Duration, Layer, Option } from "effect";
+import { type Duration, Effect, Layer, Option } from "effect";
 import * as NodeFs from "node:fs";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
@@ -7,7 +7,13 @@ import type { AgentProviderAdapter } from "../../src/agents/AgentProvider.ts";
 import { AgentProviders } from "../../src/agents/AgentProviders.ts";
 import { agentLayer } from "../../src/agents/AgentLayer.ts";
 import { AgentMcp } from "../../src/agents/AgentMcp.ts";
-import { ServerConfig, type OAuthEnv } from "../../src/config/ServerConfig.ts";
+import {
+  ServerConfig,
+  type OAuthEnv,
+  type ServerEnvironment,
+} from "../../src/config/ServerConfig.ts";
+import { Environment, ENVIRONMENT_DEBOUNCE } from "../../src/environment/Environment.ts";
+import { EnvironmentName } from "../../src/environment/EnvironmentName.ts";
 import { DiscoveryTransport } from "../../src/mail/DiscoveryTransport.ts";
 import { MailAccounts } from "../../src/mail/MailAccounts.ts";
 import { MailCore, MailFeatures } from "../../src/mail/MailLayer.ts";
@@ -23,6 +29,11 @@ import { SecretStore } from "../../src/secrets/SecretStore.ts";
 import { ServerSettingsStore } from "../../src/settings/ServerSettings.ts";
 import type { FakeMailServer } from "./FakeMailServer.ts";
 
+export const testEnvironment: ServerEnvironment = {
+  id: "3f2c8a51-7d4e-4b9a-8c1f-2e6d5a7b9c04",
+  runMode: "standalone",
+};
+
 export const makeTempHome = () =>
   NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-test-"));
 
@@ -30,10 +41,12 @@ export const testConfig = (
   home: string,
   webDistDir: Option.Option<string> = Option.none(),
   oauth?: OAuthEnv,
+  environment: ServerEnvironment = testEnvironment,
 ) =>
   Layer.succeed(
     ServerConfig,
     ServerConfig.make({
+      environment,
       kingletHome: Option.some(home),
       host: "127.0.0.1",
       port: 0,
@@ -58,6 +71,10 @@ export interface TestAppOptions {
   readonly discovery?: Layer.Layer<DiscoveryTransport>;
   readonly oauthClients?: Layer.Layer<OAuthClients, never, ServerConfig | SecretStore>;
   readonly oauthLogins?: Layer.Layer<OAuthLogins, never, OAuthClients | MailAccounts>;
+  readonly environment?: ServerEnvironment;
+  readonly computerName?: Effect.Effect<string | null>;
+  readonly hostName?: string;
+  readonly agentRefresh?: Duration.Input;
 }
 
 export const makeTestApp = (options: TestAppOptions = {}) => buildTestApp(options, AgentMcp.none);
@@ -77,6 +94,19 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
         }),
       );
   return RpcHandlersLive.pipe(
+    Layer.provideMerge(
+      Environment.layerWith({
+        agentRefresh: options.agentRefresh ?? "30 seconds",
+        debounce: ENVIRONMENT_DEBOUNCE,
+      }),
+    ),
+    Layer.provideMerge(
+      EnvironmentName.layerWith({
+        computerName: options.computerName ?? Effect.succeed("Jane's Mac mini"),
+        hostName: () => options.hostName ?? "janes-mini.local",
+        timeout: "2 seconds",
+      }),
+    ),
     Layer.provideMerge(
       options.smartTimeout === undefined
         ? Notifier.layer
@@ -108,7 +138,12 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
     ),
     Layer.provideMerge(makeSqlLayer(NodePath.join(home, "userdata", "kinglet.sqlite"))),
     Layer.provideMerge(
-      testConfig(home, Option.fromNullishOr(options.webDistDir), options.oauthEnv),
+      testConfig(
+        home,
+        Option.fromNullishOr(options.webDistDir),
+        options.oauthEnv,
+        options.environment,
+      ),
     ),
     Layer.provideMerge(NodeServices.layer),
   );

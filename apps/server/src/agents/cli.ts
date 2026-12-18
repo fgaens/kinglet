@@ -44,6 +44,8 @@ export const runCommand = (file: string, args: ReadonlyArray<string>, timeoutMs 
 
 export const firstVersion = (output: string) => /\d+\.\d+\.\d+[\w.-]*/.exec(output)?.[0] ?? null;
 
+export const STATUS_TTL_MS = 30_000;
+
 export const cached = <A>(ttlMs: number, effect: Effect.Effect<A>) => {
   let value: { readonly at: number; readonly result: A } | null = null;
   return Effect.suspend(() => {

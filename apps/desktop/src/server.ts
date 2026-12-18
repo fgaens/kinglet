@@ -1,5 +1,5 @@
 import { utilityProcess, type UtilityProcess } from "electron";
-import { busyExit, drainMs } from "../../host/profile.ts";
+import { busyExit, drainMs, runModeEnv } from "../../host/profile.ts";
 import { lineSplitter, signInLink } from "./serverOutput.ts";
 
 export interface ServerOptions {
@@ -33,6 +33,7 @@ export const serverEnv = (options: ServerOptions, base: NodeJS.ProcessEnv) => {
     KINGLET_HOST: options.host,
     KINGLET_PORT: String(options.port),
     KINGLET_WEB_DIST: options.webDist,
+    [runModeEnv]: "app",
   };
 };
 

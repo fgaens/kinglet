@@ -38,7 +38,11 @@ export const stripDefaults = (current: unknown, defaults: unknown): unknown => {
 export const settingsFileContents = (settings: ServerSettings) =>
   `${JSON.stringify(stripDefaults(encode(settings), encode(DEFAULT_SERVER_SETTINGS)) ?? {}, null, 2)}\n`;
 
-const writeAtomically = (file: string, contents: string) =>
+export const writeAtomically = <E>(
+  file: string,
+  contents: string,
+  onError: (message: string) => E,
+) =>
   Effect.tryPromise({
     try: async () => {
       const temp = NodePath.join(
@@ -58,10 +62,7 @@ const writeAtomically = (file: string, contents: string) =>
         await NodeFs.rm(temp, { force: true });
       }
     },
-    catch: (cause) =>
-      new SettingsError({
-        message: `Could not save settings: ${cause instanceof Error ? cause.message : String(cause)}`,
-      }),
+    catch: (cause) => onError(cause instanceof Error ? cause.message : String(cause)),
   });
 
 export interface ServerSettingsStoreShape {
@@ -93,7 +94,11 @@ export const makeServerSettingsStore = (file: string) =>
       lock.withPermits(1)(
         Effect.gen(function* () {
           const next = applySettingsPatch(yield* Ref.get(current), patch);
-          yield* writeAtomically(file, settingsFileContents(next));
+          yield* writeAtomically(
+            file,
+            settingsFileContents(next),
+            (message) => new SettingsError({ message: `Could not save settings: ${message}` }),
+          );
           yield* Ref.set(current, next);
           yield* PubSub.publish(pubsub, next);
           return next;

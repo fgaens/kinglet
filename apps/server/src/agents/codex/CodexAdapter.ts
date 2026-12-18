@@ -9,7 +9,7 @@ import {
   type TurnInput,
   type UsageProbe,
 } from "../AgentProvider.ts";
-import { cached, findExecutable, firstVersion, runCommand } from "../cli.ts";
+import { cached, findExecutable, firstVersion, runCommand, STATUS_TTL_MS } from "../cli.ts";
 import { codexNotification, type CodexTurnState } from "./codexEvents.ts";
 import { codexUsageProbe } from "./codexUsage.ts";
 import { CodexRpc, CodexRpcError } from "./CodexRpc.ts";
@@ -105,7 +105,7 @@ export const makeCodexAdapter = (
   launch: Effect.Effect<CodexLaunch | null>,
 ): AgentProviderAdapter => {
   const status = cached(
-    30_000,
+    STATUS_TTL_MS,
     Effect.gen(function* () {
       const base = { kind: "codex" as const, label };
       const found = yield* launch;

@@ -42,7 +42,7 @@ async function start(profile: Profile, count: number) {
   control.progress("Opening database");
   let healthy = false;
   NodeRuntime.runMain(
-    serve((link) => {
+    serve({ id: profile.id, runMode: "background" }, (link) => {
       rememberPort(portFile(), port);
       control.progress("Ready", link);
       setTimeout(() => {

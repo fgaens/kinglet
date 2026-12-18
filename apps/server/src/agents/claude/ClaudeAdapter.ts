@@ -16,7 +16,7 @@ import {
   type TurnInput,
   type UsageProbe,
 } from "../AgentProvider.ts";
-import { cached, findExecutable, firstVersion, runCommand } from "../cli.ts";
+import { cached, findExecutable, firstVersion, runCommand, STATUS_TTL_MS } from "../cli.ts";
 import { claudeEvents, type ClaudeStreamState } from "./claudeEvents.ts";
 import { claudeUsageProbe } from "./claudeUsage.ts";
 
@@ -24,7 +24,7 @@ const label = "Claude";
 const executable = findExecutable("claude", process.env["KINGLET_CLAUDE_PATH"]);
 
 const status = cached(
-  30_000,
+  STATUS_TTL_MS,
   Effect.gen(function* () {
     const base = { kind: "claude" as const, label };
     const path = yield* executable;

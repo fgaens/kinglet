@@ -13,6 +13,7 @@ import {
   ThreadDetail,
 } from "./agents.ts";
 import { AccountColor } from "./accountColors.ts";
+import { Environment, EnvironmentDescription, EnvironmentError } from "./environment.ts";
 import { ComposeError, Draft, FlagUpdate, MessageIds, MoveTarget, SendResult } from "./compose.ts";
 import { AccountId, MailboxId, MessageId, ThreadId, ThreadItemId } from "./ids.ts";
 import { AppNotification } from "./notifications.ts";
@@ -86,6 +87,13 @@ import { WritingStyleError, WritingStyleInput, WritingStyleResult } from "./writ
 
 export class KingletRpcs extends RpcGroup.make(
   Rpc.make("server.getInfo", { success: ServerInfo }),
+  Rpc.make("environment.get", { success: Environment }),
+  Rpc.make("environment.events", { success: Environment, stream: true }),
+  Rpc.make("environment.rename", {
+    payload: { name: Schema.NullOr(Schema.String) },
+    success: EnvironmentDescription,
+    error: EnvironmentError,
+  }),
   Rpc.make("settings.get", { success: ServerSettings }),
   Rpc.make("settings.update", {
     payload: { patch: ServerSettingsPatch },

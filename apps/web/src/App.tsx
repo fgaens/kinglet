@@ -20,6 +20,7 @@ import { useMessageActions } from "./hooks/useMessageActions.ts";
 import { useScreenerActions } from "./hooks/useScreenerActions.ts";
 import { useSearch } from "./hooks/useSearch.ts";
 import { agentEventsAtom, assistantOpenAtom } from "./state/agents.ts";
+import { environmentEventsAtom } from "./state/environment.ts";
 import { listViewAtom, mailEventsAtom, selectedScopeAtom } from "./state/mail.ts";
 import { settingsEventsAtom } from "./state/settings.ts";
 
@@ -27,6 +28,7 @@ export function App() {
   useAtomMount(mailEventsAtom);
   useAtomMount(agentEventsAtom);
   useAtomMount(settingsEventsAtom);
+  useAtomMount(environmentEventsAtom);
   useDesktopNotifications();
   const [assistantOpen, setAssistantOpen] = useAtom(assistantOpenAtom);
   const actions = useMessageActions();

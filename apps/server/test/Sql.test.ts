@@ -209,3 +209,88 @@ it.effect(
       expect(result.left).toEqual([{ conversations: 0, ids: 0 }]);
     }),
 );
+
+it.effect("backfills each account's last pass from its sync status", () =>
+  Effect.gen(function* () {
+    const dir = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "kinglet-sql-"));
+    const file = NodePath.join(dir, "kinglet.sqlite");
+    const before = Object.fromEntries(Object.entries(migrations).filter(([name]) => name < "0024"));
+    const statuses = {
+      synced: { _tag: "idle", lastSyncedAt: "2026-12-01T08:00:00.000Z" },
+      fresh: { _tag: "idle", lastSyncedAt: null },
+      failing: {
+        _tag: "error",
+        message: "Could not reach the mail server",
+        at: "2026-12-02T08:00:00.000Z",
+      },
+      revoked: {
+        _tag: "error",
+        message: "Sign in again",
+        at: "2026-12-03T08:00:00.000Z",
+        signInRequired: true,
+      },
+      busy: { _tag: "syncing" },
+    };
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      for (const [id, status] of Object.entries(statuses)) {
+        yield* sql`
+          INSERT INTO accounts (id, provider, preset, email, display_name, config_json,
+            sync_status_json, created_at)
+          VALUES (${id}, 'imap', 'custom', ${`${id}@example.com`}, 'Jane Doe', '{}',
+            ${JSON.stringify(status)}, '2026-12-01T00:00:00.000Z')
+        `;
+      }
+    }).pipe(
+      Effect.provide(
+        SqliteMigrator.layer({ loader: SqliteMigrator.fromRecord(before) }).pipe(
+          Layer.provideMerge(SqliteClient.layer({ filename: file })),
+        ),
+      ),
+    );
+    const rows = yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql<{
+        readonly id: string;
+        readonly last_synced_at: string | null;
+        readonly last_pass_at: string | null;
+        readonly last_error: string | null;
+      }>`SELECT id, last_synced_at, last_pass_at, last_error FROM accounts ORDER BY id`;
+    }).pipe(Effect.provide(makeSqlLayer(file)));
+    expect(
+      rows.map((row) => ({
+        ...row,
+        last_error: row.last_error === null ? null : JSON.parse(row.last_error),
+      })),
+    ).toEqual([
+      { id: "busy", last_synced_at: null, last_pass_at: null, last_error: null },
+      {
+        id: "failing",
+        last_synced_at: null,
+        last_pass_at: "2026-12-02T08:00:00.000Z",
+        last_error: {
+          message: "Could not reach the mail server",
+          at: "2026-12-02T08:00:00.000Z",
+          reason: "failed",
+        },
+      },
+      { id: "fresh", last_synced_at: null, last_pass_at: null, last_error: null },
+      {
+        id: "revoked",
+        last_synced_at: null,
+        last_pass_at: "2026-12-03T08:00:00.000Z",
+        last_error: {
+          message: "Sign in again",
+          at: "2026-12-03T08:00:00.000Z",
+          reason: "signInRequired",
+        },
+      },
+      {
+        id: "synced",
+        last_synced_at: "2026-12-01T08:00:00.000Z",
+        last_pass_at: "2026-12-01T08:00:00.000Z",
+        last_error: null,
+      },
+    ]);
+  }),
+);

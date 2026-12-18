@@ -78,7 +78,10 @@ const type = (text: string) =>
 
 describe("Agent access section", () => {
   it("sits under Connections after Accounts and has a deep link", () => {
-    expect(settingsGroups[3]).toEqual({ heading: "Connections", sections: ["accounts", "access"] });
+    expect(settingsGroups[3]).toEqual({
+      heading: "Connections",
+      sections: ["accounts", "access", "environments"],
+    });
     expect(sectionEntries.access.label).toBe("Agent access");
     expect(parseSettingsHash("#/settings/access")).toBe("access");
   });

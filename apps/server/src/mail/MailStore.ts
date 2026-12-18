@@ -1,10 +1,12 @@
 import {
   Account,
   AccountAuth,
+  AccountSyncError,
   Address,
   AttachmentInfo,
   ImapAccountConfig,
   SyncStatus,
+  type AccountHealth,
   type AccountId,
   type IsoDateTime,
   type MailboxId,
@@ -42,6 +44,7 @@ const decodeAddresses = decodeJson(Schema.Array(Address));
 const decodeConfig = decodeJson(ImapAccountConfig);
 const decodeSyncStatus = decodeJson(SyncStatus);
 const decodeAuth = decodeJson(AccountAuth);
+const decodeSyncError = decodeJson(AccountSyncError);
 const decodeAttachments = decodeJson(Schema.Array(AttachmentInfo));
 const decodeStrings = decodeJson(Schema.Array(Schema.String));
 
@@ -62,6 +65,18 @@ interface AccountRow {
   readonly auth_json: string;
   readonly created_at: string;
 }
+
+interface AccountHealthRow {
+  readonly id: string;
+  readonly email: string;
+  readonly last_pass_at: string | null;
+  readonly last_synced_at: string | null;
+  readonly last_error: string | null;
+}
+
+export type SyncPass =
+  | { readonly _tag: "ok"; readonly at: IsoDateTime }
+  | ({ readonly _tag: "error" } & AccountSyncError);
 
 interface MailboxRow {
   readonly id: string;
@@ -352,6 +367,32 @@ const make = Effect.gen(function* () {
       Effect.asVoid,
       orDie,
     );
+
+  const recordPass = (id: AccountId, pass: SyncPass) =>
+    (pass._tag === "ok"
+      ? sql`UPDATE accounts SET last_pass_at = ${pass.at}, last_synced_at = ${pass.at},
+          last_error = NULL WHERE id = ${id}`
+      : sql`UPDATE accounts SET last_pass_at = ${pass.at}, last_error = ${JSON.stringify({
+          message: pass.message,
+          at: pass.at,
+          reason: pass.reason,
+        })} WHERE id = ${id}`
+    ).pipe(Effect.asVoid, orDie);
+
+  const listAccountHealth = sql<AccountHealthRow>`
+    SELECT id, email, last_pass_at, last_synced_at, last_error FROM accounts ORDER BY created_at
+  `.pipe(
+    Effect.map((rows) =>
+      rows.map((row): AccountHealth => ({
+        accountId: row.id as AccountId,
+        email: row.email,
+        lastPassAt: row.last_pass_at as IsoDateTime | null,
+        lastSyncedAt: row.last_synced_at as IsoDateTime | null,
+        lastError: row.last_error === null ? null : decodeSyncError(row.last_error),
+      })),
+    ),
+    orDie,
+  );
 
   const listMailboxes = (accountId?: AccountId) =>
     (accountId === undefined
@@ -1568,6 +1609,8 @@ const make = Effect.gen(function* () {
     setSignature,
     setColor,
     setSyncStatus,
+    recordPass,
+    listAccountHealth,
     listMailboxes,
     getMailbox,
     replaceFolders,

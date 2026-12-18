@@ -3,8 +3,15 @@ import { Option } from "effect";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
 import { ServerConfig } from "../src/config/ServerConfig.ts";
+import { testEnvironment } from "./support/testApp.ts";
 
-const base = { host: "127.0.0.1", port: 4870, webDistDir: Option.none(), startedAt: new Date(0) };
+const base = {
+  environment: testEnvironment,
+  host: "127.0.0.1",
+  port: 4870,
+  webDistDir: Option.none(),
+  startedAt: new Date(0),
+};
 
 describe("ServerConfig.make", () => {
   it("defaults to ~/.kinglet", () => {

@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { IsoDateTime, UsageWindow } from "@kinglet/contracts";
+import type { EnvironmentHealth, IsoDateTime, UsageWindow } from "@kinglet/contracts";
 import { Deferred, Effect, type Scope, Stream } from "effect";
 import { describe, expect } from "vitest";
 import { AgentProviderError, type RuntimeEvent } from "../src/agents/AgentProvider.ts";
@@ -728,6 +728,132 @@ describe("catching up on new mail", () => {
         }),
       undefined,
       { automationRecheck: "100 millis" },
+    );
+  });
+});
+
+describe("automation health", () => {
+  const automationOf = (client: Client) =>
+    client["environment.get"]().pipe(Effect.map(({ health }) => health));
+
+  const waitFor = (client: Client, check: (health: EnvironmentHealth) => boolean) =>
+    eventually(
+      automationOf(client).pipe(Effect.map((health) => (check(health) ? health : undefined))),
+    );
+
+  it.live("is off while automatic triage is off, also with new mail", () => {
+    const claude = new FakeAgent("claude", labelling({}));
+    return withAutomation(claude, (client, fake) =>
+      Effect.gen(function* () {
+        yield* arrive(client, fake, "Lunch on Friday?");
+        yield* settle;
+        const health = yield* automationOf(client);
+        expect(health.automation).toEqual({ state: { _tag: "off" }, lastTriageAt: null });
+        expect(health.status).toBe("ok");
+      }),
+    );
+  });
+
+  it.live("is working during a triage turn and records when it succeeded", () => {
+    const release = Deferred.makeUnsafe<void>();
+    const answer = labelling({});
+    const claude = new FakeAgent("claude", (turn, n) =>
+      isTriage(turn.text)
+        ? Stream.unwrap(Deferred.await(release).pipe(Effect.as(answer(turn, n))))
+        : answer(turn, n),
+    );
+    return withAutomation(claude, (client, fake) =>
+      Effect.gen(function* () {
+        yield* switchOn(client, { autoTriage: true });
+        expect((yield* automationOf(client)).automation.state).toEqual({ _tag: "idle" });
+        yield* arrive(client, fake, "Lunch on Friday?");
+        const working = yield* waitFor(
+          client,
+          (health) => health.automation.state._tag === "working",
+        );
+        expect(working.status).toBe("ok");
+        expect(working.automation.lastTriageAt).toBeNull();
+        const before = Date.now();
+        yield* Deferred.succeed(release, undefined);
+        const done = yield* waitFor(client, (health) => health.automation.lastTriageAt !== null);
+        expect(done.automation.state).toEqual({ _tag: "idle" });
+        expect(Date.parse(done.automation.lastTriageAt ?? "")).toBeGreaterThanOrEqual(before);
+      }),
+    );
+  });
+
+  it.live("is held without an agent and needs attention", () => {
+    const claude = new FakeAgent("claude", labelling({}));
+    claude.installed = false;
+    return withAutomation(claude, (client, fake) =>
+      Effect.gen(function* () {
+        yield* switchOn(client, { autoTriage: true });
+        yield* arrive(client, fake, "Lunch on Friday?");
+        const held = yield* waitFor(client, (health) => health.automation.state._tag === "held");
+        expect(held.automation.state).toEqual({ _tag: "held", hold: { _tag: "noAgent" } });
+        expect(held.status).toBe("attention");
+      }),
+    );
+  });
+
+  it.live("is held by the usage limit with its pause text until the account is removed", () => {
+    const claude = new FakeAgent("claude", labelling({}));
+    claude.usageProbe = Effect.succeed({
+      plan: "max",
+      windows: [window("seven_day", "Weekly", 92)],
+      unavailable: null,
+    });
+    return withAutomation(claude, (client, fake) =>
+      Effect.gen(function* () {
+        yield* client["usage.refresh"]();
+        yield* switchOn(client, { autoTriage: true });
+        yield* arrive(client, fake, "Lunch on Friday?");
+        const held = yield* waitFor(client, (health) => health.automation.state._tag === "held");
+        expect(held.automation.state).toEqual({
+          _tag: "held",
+          hold: { _tag: "usageLimit", pause: "Weekly limit is 92% used" },
+        });
+        expect(held.status).toBe("degraded");
+        expect(claude.turns).toHaveLength(0);
+
+        const [account] = yield* client["accounts.list"]();
+        yield* client["accounts.remove"]({ accountId: account!.id });
+        const cleared = yield* waitFor(client, (health) => health.automation.state._tag === "idle");
+        expect(cleared.status).toBe("ok");
+      }),
+    );
+  });
+
+  it.live("is held by an agent error and does not count a skipped batch as triaged", () => {
+    const answer = labelling({});
+    const claude = new FakeAgent("claude", (turn, n) =>
+      isTriage(turn.text) && turn.text.includes("Broken on arrival")
+        ? Stream.fail(new AgentProviderError({ reason: "protocol", message: "Claude stopped" }))
+        : answer(turn, n),
+    );
+    return withAutomation(
+      claude,
+      (client, fake) =>
+        Effect.gen(function* () {
+          yield* switchOn(client, { autoTriage: true });
+          yield* arrive(client, fake, "Broken on arrival");
+          const held = yield* waitFor(client, (health) => health.automation.state._tag === "held");
+          expect(held.automation.state).toEqual({ _tag: "held", hold: { _tag: "agentError" } });
+          expect(held.status).toBe("degraded");
+          yield* eventually(
+            Effect.sync(() => (triageTurns(claude).length >= 3 ? true : undefined)),
+          );
+          const skipped = yield* waitFor(
+            client,
+            (health) => health.automation.state._tag === "idle",
+          );
+          expect(skipped.automation.lastTriageAt).toBeNull();
+
+          yield* arrive(client, fake, "Lunch on Friday?");
+          yield* waitFor(client, (health) => health.automation.lastTriageAt !== null);
+        }),
+      undefined,
+      { automationRecheck: "500 millis" },
     );
   });
 });

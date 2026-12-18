@@ -177,6 +177,32 @@ while a usage limit paused automation, while no agent was signed in or while a t
 triaged afterwards, up to 7 days back, in batches of 40. A run that Kinglet was closed during starts
 again on the messages that are still there; a run you stopped yourself does not.
 
+## Environments
+
+Each profile is an environment: the server that syncs it and runs its agents. **Settings →
+Environments** shows the one you are connected to, and the sidebar footer shows its name with a
+status dot that opens the section.
+
+| Field   | What                                                                                                                    |
+| ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Name    | Defaults to the computer's name (`scutil --get ComputerName`, else the host name without `.local`). Rename it in place. |
+| Runs    | "In this app", "Background host" or "Standalone server" (`pnpm start`, the `kinglet` CLI).                              |
+| Details | Version, system and how long the server has been running. No paths, ports or keys.                                      |
+| Health  | Each account's last check and last successful sync, which agents are available, and what automatic triage is doing.     |
+
+The identity is the profile's `userdata/profile-id` and the name lives in
+`userdata/environment.json`, so both move with the data folder.
+
+| Dot   | Status            | When                                                                                                     |
+| ----- | ----------------- | -------------------------------------------------------------------------------------------------------- |
+| Green | Working normally  | Everything else, also without accounts.                                                                  |
+| Amber | Partly working    | An account's last sync failed, or automatic triage is held by the usage limits or an agent error.        |
+| Red   | Needs attention   | An account needs a new sign-in or lost its mailbox, or automatic triage is on and no agent is available. |
+| Grey  | Not connected yet | The app is connecting, signed out or lost its connection; the label says which.                          |
+
+A retry in progress does not clear an account's last error. The last automatic triage counts from
+the server's start.
+
 ## Mac app
 
 Install: download `Kinglet-<version>-universal.dmg` from
