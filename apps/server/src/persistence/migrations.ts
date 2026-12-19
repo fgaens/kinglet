@@ -428,4 +428,9 @@ export const migrations = {
     `;
     yield* sql`CREATE INDEX mail_arrivals_message ON mail_arrivals (message_id)`;
   }),
+  "0028_device_previous_session": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE devices ADD COLUMN previous_session_hash TEXT`;
+    yield* sql`CREATE INDEX devices_previous_session ON devices (previous_session_hash)`;
+  }),
 };

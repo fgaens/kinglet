@@ -38,9 +38,9 @@ import {
   showPendingAtom,
   syncNowAtom,
 } from "../../state/mail.ts";
-import { AddAccountDialog } from "../mail/AddAccountDialog.tsx";
 import { GoogleClientForm, GuideLink } from "../mail/OAuthSignIn.tsx";
 import { ProviderIcon } from "../mail/ProviderIcon.tsx";
+import { LazyAddAccountDialog } from "../shell/LazyParts.tsx";
 import { Button } from "../ui/Button.tsx";
 import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
@@ -466,7 +466,7 @@ function HostAccountsSection() {
         />
         <SignInClients providers={providers} />
       </section>
-      <AddAccountDialog open={adding} onOpenChange={setAdding} />
+      <LazyAddAccountDialog open={adding} onOpenChange={setAdding} />
       <SignatureDialog
         account={signingAccount}
         onClose={() => setSigning(null)}

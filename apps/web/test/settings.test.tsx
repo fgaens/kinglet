@@ -13,6 +13,7 @@ import {
   SettingsPanel,
   type SectionEntry,
 } from "../src/components/settings/SettingsOverlay.tsx";
+import { LazySettingsOverlay } from "../src/components/shell/LazyParts.tsx";
 import { Info } from "lucide-react";
 import { shortcutFor } from "../src/hooks/useMailShortcuts.ts";
 import type { MessageActions } from "../src/hooks/useMessageActions.ts";
@@ -152,6 +153,39 @@ describe("SettingsOverlay", () => {
       document.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')?.click(),
     );
     expect(window.location.hash).toBe("");
+  });
+});
+
+describe("LazySettingsOverlay", () => {
+  it("loads nothing until Settings opens", () => {
+    render(<LazySettingsOverlay />);
+    expect(container.innerHTML).toBe("");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("opens Settings from a deep link", async () => {
+    window.history.replaceState(null, "", "/#/settings/about");
+    render(<LazySettingsOverlay />);
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("About");
+    act(() =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')?.click(),
+    );
+    expect(window.location.hash).toBe("");
+  });
+
+  it("opens Settings from a link followed later", async () => {
+    render(<LazySettingsOverlay />);
+    act(() => {
+      window.location.hash = "#/settings/appearance";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    });
   });
 });
 

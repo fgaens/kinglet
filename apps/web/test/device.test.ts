@@ -61,8 +61,35 @@ describe("detectListener", () => {
     );
   });
 
-  it("shows the link screen for a 401", async () => {
-    expect(await detectListener(answering(401), true)).toEqual({ _tag: "unlinked" });
+  it("shows the link screen for a 401 with the host's reason", async () => {
+    expect(await detectListener(answering(401), true)).toEqual({
+      _tag: "unlinked",
+      reason: "signedOut",
+    });
+    expect(await detectListener(answering(401, { reason: "replaced" }), true)).toEqual({
+      _tag: "unlinked",
+      reason: "replaced",
+    });
+    expect(await detectListener(answering(401, { reason: "signedOut" }), true)).toEqual({
+      _tag: "unlinked",
+      reason: "signedOut",
+    });
+    const text = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response("Link this device first", { status: 401 })),
+    );
+    expect(await detectListener(text, true)).toEqual({ _tag: "unlinked", reason: "signedOut" });
+  });
+
+  it("reads a session with the host's build and one from an older host without it", async () => {
+    const built = { ...session, build: "b7e3c1d9a2f4" };
+    expect(await detectListener(answering(200, built), true)).toEqual({
+      _tag: "linked",
+      session: built,
+    });
+    expect(await detectListener(answering(200, session), true)).toEqual({
+      _tag: "linked",
+      session,
+    });
   });
 
   it("reads the device session from a 200", async () => {
@@ -96,7 +123,10 @@ describe("prepareListener", () => {
 
   it("does nothing with a sign-in link on the remote address", async () => {
     window.history.replaceState(null, "", `/sign-in#key=${key}`);
-    expect(await prepareListener(window, answering(401))).toEqual({ _tag: "unlinked" });
+    expect(await prepareListener(window, answering(401))).toEqual({
+      _tag: "unlinked",
+      reason: "signedOut",
+    });
     expect(storedKey()).toBeNull();
     expect(window.location.pathname).toBe("/sign-in");
     expect(window.location.hash).toBe(`#key=${key}`);

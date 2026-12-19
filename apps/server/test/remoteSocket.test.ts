@@ -5,17 +5,24 @@ import {
   KingletRpcs,
   type AppNotification,
 } from "@kinglet/contracts";
-import { Deferred, Effect, Exit, Queue, Stream } from "effect";
+import { Clock, Deferred, Effect, Exit, Queue, Stream } from "effect";
 import { RpcClient } from "effect/rpc";
 import { SqlClient } from "effect/sql";
 import { describe, expect } from "vitest";
-import { Devices } from "../src/remote/Devices.ts";
+import { DEVICE_COOKIE, Devices } from "../src/remote/Devices.ts";
 import { RemoteAccess } from "../src/remote/RemoteAccess.ts";
 import { holdBack, jane, news } from "./support/delivery.ts";
 import { FakeAgent, reply } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
-import { connectDevice, pairDevice, pairingApp, remoteGet, remotePost } from "./support/pairing.ts";
+import {
+  connectDevice,
+  cookieValue,
+  pairDevice,
+  pairingApp,
+  remoteGet,
+  remotePost,
+} from "./support/pairing.ts";
 import { EXTERNAL_URL } from "./support/remote.ts";
 
 const upgrade = {
@@ -313,6 +320,29 @@ describe("remote socket", () => {
         ]);
       }),
     ).pipe(Effect.provide(pairingApp())),
+  );
+
+  it.live("refuses a socket upgrade with the previous secret once the renewal window passed", () =>
+    run((host) =>
+      Effect.gen(function* () {
+        const jane = yield* pairDevice(host, "Jane's MacBook Air");
+        const sql = yield* SqlClient.SqlClient;
+        const issued = new Date((yield* Clock.currentTimeMillis) - 31 * 86_400_000).toISOString();
+        yield* sql`UPDATE devices SET session_issued_at = ${issued}`;
+        const renewed = yield* remotePost("/api/device/renew", undefined, { cookie: jane.cookie });
+        const fresh = cookieValue(renewed, DEVICE_COOKIE) ?? "";
+        expect(fresh).not.toBe(jane.secret);
+        expect((yield* remoteGet("/ws", { ...upgrade, cookie: jane.cookie })).status).toBe(101);
+        yield* Effect.sleep("400 millis");
+        const refused = yield* remoteGet("/ws", { ...upgrade, cookie: jane.cookie });
+        expect(refused.status).toBe(401);
+        expect(JSON.parse(refused.body)).toEqual({ reason: "replaced" });
+        const current = `${DEVICE_COOKIE}=${fresh}`;
+        expect((yield* remoteGet("/ws", { ...upgrade, cookie: current })).status).toBe(101);
+        const { client } = yield* connected(current);
+        expect((yield* client["environment.get"]()).description.name).toBe("Jane's Mac mini");
+      }),
+    ).pipe(Effect.provide(pairingApp({ previousSecretGrace: "250 millis" }))),
   );
 
   it.live("reconnects a device with its new permissions", () =>

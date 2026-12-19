@@ -11,16 +11,16 @@ import {
   type DeviceSession,
   type PairingProblem,
 } from "@kinglet/contracts";
-import { Effect, Layer, Option, Schema, SubscriptionRef } from "effect";
+import { Effect, Layer, Option, Result, Schema, SubscriptionRef } from "effect";
 import { HttpRouter, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ServerConfig } from "../config/ServerConfig.ts";
 import { EnvironmentName } from "../environment/EnvironmentName.ts";
-import { StaticRoute } from "../http/HttpApp.ts";
 import { DEVICE_COOKIE, DEVICE_COOKIE_MAX_AGE_SECONDS, Devices } from "./Devices.ts";
 import { Pairing, PAIRING_COOKIE, type PairingRefused } from "./Pairing.ts";
 import { RemoteAccess } from "./RemoteAccess.ts";
 import { RemoteListener } from "./RemoteListener.ts";
 import { remoteRefusal, remoteSecurityHeaders } from "./remoteGuard.ts";
+import { readBuild, RemoteStaticRoute } from "./RemoteStatic.ts";
 import { linkFirst, LOGIN_HEADER, REMOTE_SOCKET_PATH, RemoteRpcRoute } from "./RemoteRpc.ts";
 
 const PAIRING_COOKIE_GRACE_SECONDS = 120;
@@ -119,11 +119,14 @@ const DeviceRoutes = Layer.effectDiscard(
     const config = yield* ServerConfig;
     const names = yield* EnvironmentName;
 
+    const build = yield* readBuild;
+
     const sessionOf = (device: Device, renew: boolean) =>
       Effect.map(SubscriptionRef.get(names.current), (name): DeviceSession => ({
         device: { id: device.id, name: device.name, permissions: device.permissions },
         environment: { id: config.environment.id, name },
         renew,
+        build,
       }));
 
     const authenticated = Effect.gen(function* () {
@@ -224,9 +227,9 @@ const DeviceRoutes = Layer.effectDiscard(
       DEVICE_PATH,
       Effect.gen(function* () {
         const grant = yield* authenticated;
-        if (Option.isNone(grant)) return linkFirst();
+        if (Result.isFailure(grant)) return linkFirst(grant.failure);
         return HttpServerResponse.jsonUnsafe(
-          yield* sessionOf(grant.value.device, grant.value.renew),
+          yield* sessionOf(grant.success.device, grant.success.renew),
         );
       }),
     );
@@ -235,10 +238,21 @@ const DeviceRoutes = Layer.effectDiscard(
       "POST",
       DEVICE_RENEW_PATH,
       Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
         const grant = yield* authenticated;
-        if (Option.isNone(grant)) return linkFirst();
-        const renewed = yield* devices.renew(grant.value.device.id);
-        if (Option.isNone(renewed)) return linkFirst();
+        if (Result.isFailure(grant)) return linkFirst(grant.failure);
+        if (grant.success.previous) {
+          return HttpServerResponse.jsonUnsafe(yield* sessionOf(grant.success.device, false));
+        }
+        const renewed = yield* devices.renew(
+          grant.success.device.id,
+          request.cookies[DEVICE_COOKIE] ?? "",
+        );
+        if (Option.isNone(renewed)) {
+          const current = yield* authenticated;
+          if (Result.isFailure(current)) return linkFirst(current.failure);
+          return HttpServerResponse.jsonUnsafe(yield* sessionOf(current.success.device, false));
+        }
         return withDeviceCookie(
           HttpServerResponse.jsonUnsafe(yield* sessionOf(renewed.value.device, false)),
           renewed.value.secret,
@@ -251,9 +265,11 @@ const DeviceRoutes = Layer.effectDiscard(
       DEVICE_SIGN_OUT_PATH,
       Effect.gen(function* () {
         const grant = yield* authenticated;
-        if (Option.isSome(grant)) yield* devices.revoke(grant.value.device.id);
+        if (Result.isSuccess(grant)) yield* devices.revoke(grant.success.device.id);
         return HttpServerResponse.expireCookieUnsafe(
-          Option.isSome(grant) ? HttpServerResponse.empty({ status: 204 }) : linkFirst(),
+          Result.isSuccess(grant)
+            ? HttpServerResponse.empty({ status: 204 })
+            : linkFirst(grant.failure),
           DEVICE_COOKIE,
           cookieOptions,
         );
@@ -274,7 +290,7 @@ export const RemoteRoutes = Layer.mergeAll(
   DeviceRoutes,
   RemoteRpcRoute,
   AbsentRoutes,
-  StaticRoute,
+  RemoteStaticRoute,
 );
 
 export const RemoteServe = Layer.effectDiscard(

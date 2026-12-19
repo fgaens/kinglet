@@ -229,9 +229,9 @@ describe("remote root", () => {
     const api = fakeApi({ statuses: ["approved"] });
     render(
       <RemoteRoot
-        initial={{ _tag: "unlinked" }}
+        initial={{ _tag: "unlinked", reason: "signedOut" }}
         api={api}
-        detect={() => Promise.resolve({ _tag: "unlinked" })}
+        detect={() => Promise.resolve({ _tag: "unlinked", reason: "signedOut" })}
         app={<StubApp />}
       />,
     );
@@ -248,7 +248,7 @@ describe("remote root", () => {
       <RemoteRoot
         initial={{ _tag: "linked", session: { ...session, renew: true } }}
         api={api}
-        detect={() => Promise.resolve({ _tag: "unlinked" })}
+        detect={() => Promise.resolve({ _tag: "unlinked", reason: "signedOut" })}
         app={<StubApp />}
       />,
     );
@@ -265,7 +265,7 @@ describe("remote root", () => {
       <RemoteRoot
         initial={{ _tag: "linked", session }}
         api={api}
-        detect={() => Promise.resolve({ _tag: "unlinked" })}
+        detect={() => Promise.resolve({ _tag: "unlinked", reason: "signedOut" })}
         app={<StubApp />}
       />,
     );
@@ -276,7 +276,9 @@ describe("remote root", () => {
   });
 
   it("shows Link this device and no mail once the session is revoked", async () => {
-    const detect = vi.fn<() => Promise<Listener>>(() => Promise.resolve({ _tag: "unlinked" }));
+    const detect = vi.fn<() => Promise<Listener>>(() =>
+      Promise.resolve({ _tag: "unlinked", reason: "signedOut" }),
+    );
     render(
       <RemoteRoot
         initial={{ _tag: "linked", session }}

@@ -2,12 +2,14 @@ import {
   DEVICE_PATH,
   DEVICE_RENEW_PATH,
   DEVICE_SIGN_OUT_PATH,
+  deviceRefusalReason,
   DeviceSession,
   PAIRING_COLLECT_PATH,
   PAIRING_PATH,
   PairingProblem,
   PairingStatus,
   PairingTicket,
+  type DeviceRefusalReason,
   type PairingState,
 } from "@kinglet/contracts";
 import { Option, Schema } from "effect";
@@ -15,7 +17,7 @@ import { takeKeyFromUrl } from "./session.ts";
 
 export type Listener =
   | { readonly _tag: "administrative" }
-  | { readonly _tag: "unlinked" }
+  | { readonly _tag: "unlinked"; readonly reason: DeviceRefusalReason }
   | { readonly _tag: "linked"; readonly session: DeviceSession }
   | { readonly _tag: "unavailable" };
 
@@ -78,7 +80,9 @@ export const detectListener = async (
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (response.status === 404) return { _tag: "administrative" };
-    if (response.status === 401) return { _tag: "unlinked" };
+    if (response.status === 401) {
+      return { _tag: "unlinked", reason: deviceRefusalReason(await readJson(response)) };
+    }
     if (response.status === 200) {
       const session = decodeSession(await readJson(response));
       if (Option.isSome(session)) return { _tag: "linked", session: session.value };

@@ -10,14 +10,17 @@ import {
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { ChevronRight, ExternalLink } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
 import { discoveryNotice, presetSignInHint } from "../../lib/accounts.ts";
 import { addAccountAtom, discoverAccountAtom } from "../../state/mail.ts";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { Field, Input, PasswordInput, Select } from "../ui/Field.tsx";
-import { OAuthSignIn } from "./OAuthSignIn.tsx";
 import { ProviderIcon } from "./ProviderIcon.tsx";
+
+const OAuthSignIn = lazy(() =>
+  import("./OAuthSignIn.tsx").then((module) => ({ default: module.OAuthSignIn })),
+);
 
 const emptyEndpoint = (port: number, security: ConnectionSecurity): ServerEndpoint => ({
   host: "",
@@ -303,12 +306,20 @@ export function AddAccountDialog(props: {
           {preset.oauth === null ? null : (
             <>
               {nameField}
-              <OAuthSignIn
-                provider={preset.oauth}
-                displayName={name}
-                loginHint={email.trim()}
-                onSignedIn={() => close(false)}
-              />
+              <Suspense
+                fallback={
+                  <p className="text-sm text-muted" role="status">
+                    Loading…
+                  </p>
+                }
+              >
+                <OAuthSignIn
+                  provider={preset.oauth}
+                  displayName={name}
+                  loginHint={email.trim()}
+                  onSignedIn={() => close(false)}
+                />
+              </Suspense>
               {passwordOpen ? (
                 <Divider label="or use an app password" />
               ) : (

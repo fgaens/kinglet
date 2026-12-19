@@ -17,18 +17,18 @@
 
 ## 2. Contracts
 
-- [ ] 2.1 Add an optional `build: string | null` to `DeviceSession` and the device endpoints' 401
+- [x] 2.1 Add an optional `build: string | null` to `DeviceSession` and the device endpoints' 401
   body `{ reason: "signedOut" | "replaced" }`. Test both round-trips, that a session from an older
   host without `build` still decodes, and that a 401 without a body reads as `signedOut`.
 
 ## 3. Server
 
-- [ ] 3.1 Add migration `0028_device_previous_session` and the renewal rule. Test in
-  `devices.test.ts` the design's renewal table including the 60-second window on the real clock
+- [x] 3.1 Add migration `0028_device_previous_session` and the renewal rule. Test in
+  `deviceSession.test.ts` the design's renewal table including the 60-second window on the real clock
   with a short test value, both 401 bodies, the migration on an existing profile, and in
   `remoteSocket.test.ts` that a socket upgrade with the previous secret after the window is
   refused.
-- [ ] 3.2 Make the remote listener's static route serve `.br` and `.gz` siblings with `vary` and
+- [x] 3.2 Make the remote listener's static route serve `.br` and `.gz` siblings with `vary` and
   the cache headers of the design, read `build.json` into `DeviceSession.build`, and add
   `worker-src 'self'; manifest-src 'self'` to the remote CSP. Test in `staticAssets.test.ts` each
   encoding, a missing `.br`, each path's cache header, the manifest's content type, files served
@@ -40,7 +40,7 @@
 - [ ] 4.1 Add the manifest, the touch icon and the PNG icons rendered from `icon.svg`, the status
   bar and `theme-color` tags, and `theme-color` updates in `appearance.js`. Add the static splash
   to `index.html`. Test in `install.test.tsx` the head tags and the splash.
-- [ ] 4.2 Add the Vite plugin that writes `.br`, `.gz`, `build.json`, the build id and the
+- [x] 4.2 Add the Vite plugin that writes `.br`, `.gz`, `build.json` with the build id and the
   precache list, and prints compressed sizes. Load `SettingsOverlay`, `AssistantPanel`,
   `FocusReply`, `AddAccountDialog` and `OAuthSignIn` with `React.lazy`. Test the plugin on a
   fixture build, and in `settings.test.tsx` that Settings still opens from a deep link.
