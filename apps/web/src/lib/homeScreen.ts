@@ -8,6 +8,7 @@ import {
   type UnreachableReason,
 } from "../worker/serviceWorker.ts";
 import { forgetHost } from "./connection.ts";
+import { forgetDrafts } from "./drafts.ts";
 
 export interface Platform {
   readonly userAgent: string;
@@ -52,6 +53,12 @@ export const appleDevice = (platform: Platform): "iPhone" | "iPad" | null => {
   if (/\biPhone\b/.test(platform.userAgent)) return "iPhone";
   if (/\b(iPad|Macintosh)\b/.test(platform.userAgent)) return "iPad";
   return null;
+};
+
+export const devicePlace = (platform: Platform) => {
+  const device = appleDevice(platform);
+  if (device !== null) return `this ${device}`;
+  return /\bMacintosh\b/.test(platform.userAgent) ? "this Mac" : "this device";
 };
 
 export const isAppleTouch = (platform: Platform) =>
@@ -114,6 +121,7 @@ export const removeWorker = async () => {
 
 export const forgetDevice = () => {
   forgetHost();
+  forgetDrafts();
   return removeWorker();
 };
 

@@ -65,13 +65,13 @@ gone". This ships on its own, before drafts.
 
 ## 4. PR: the device copy
 
-- [ ] 4.1 Web: add `lib/drafts.ts` with the copy written about 300 ms after a change and at once on
+- [x] 4.1 Web: add `lib/drafts.ts` with the copy written about 300 ms after a change and at once on
   `visibilitychange` and `pagehide`, removal on acknowledgement, the save of each entry on connect,
   the environment check and the quota failure, and replace group 3's "Not saved yet · retrying"
   with "Saved on this iPhone" ("this Mac", "this iPad", "this device") once the copy is written.
   Test in `draftCopy.test.ts` each case, including a copy for a draft sent and one deleted
   elsewhere becoming a new draft.
-- [ ] 4.2 Web: remove `kinglet.drafts` and `kinglet.openDraft` in `forgetDevice`. Extend
+- [x] 4.2 Web: remove `kinglet.drafts` and `kinglet.openDraft` in `forgetDevice`. Extend
   `homeScreen.test.tsx` and `connection.test.tsx` with the revoked-while-offline scenario and the
   Writing while offline scenario.
 

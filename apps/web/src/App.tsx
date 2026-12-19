@@ -19,7 +19,7 @@ import { Notice } from "./components/shell/Notice.tsx";
 import { SignInNotice } from "./components/shell/SignInNotice.tsx";
 import { useConnectionWatch } from "./hooks/useConnection.ts";
 import { useDesktopNotifications } from "./hooks/useDesktopNotifications.ts";
-import { useReopenDraft } from "./hooks/useDrafts.ts";
+import { useDraftCopies, useReopenDraft } from "./hooks/useDrafts.ts";
 import { useAssistantAllowed } from "./hooks/useDevice.ts";
 import { useMailShortcuts } from "./hooks/useMailShortcuts.ts";
 import { useMessageActions } from "./hooks/useMessageActions.ts";
@@ -44,6 +44,7 @@ export function App() {
   useDesktopNotifications();
   useMessageLink();
   useConnectionWatch();
+  useDraftCopies();
   useReopenDraft();
   const [assistantOpenValue, setAssistantOpen] = useAtom(assistantOpenAtom);
   const assistantAllowed = useAssistantAllowed();

@@ -23,14 +23,10 @@ import { Sidebar } from "../src/components/mail/Sidebar.tsx";
 import { AppShell } from "../src/components/shell/AppShell.tsx";
 import { useReopenDraft } from "../src/hooks/useDrafts.ts";
 import { useMessageActions } from "../src/hooks/useMessageActions.ts";
+import { OPEN_DRAFT_KEY } from "../src/lib/drafts.ts";
 import { formatListDate } from "../src/lib/format.ts";
 import { MAILBOXES_HASH } from "../src/lib/history.ts";
-import {
-  ENDED_NOTICE,
-  OPEN_DRAFT_KEY,
-  continuingNotice,
-  draftToReopen,
-} from "../src/state/drafts.ts";
+import { ENDED_NOTICE, continuingNotice, draftToReopen } from "../src/state/drafts.ts";
 import {
   composeAtom,
   draftAtom,

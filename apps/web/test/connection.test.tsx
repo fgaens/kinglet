@@ -1,17 +1,27 @@
-import { RegistryContext, scheduleTask } from "@effect/atom-react";
-import type { DeviceSession, Environment, IsoDateTime } from "@kinglet/contracts";
+import { RegistryContext, scheduleTask, useAtomSet } from "@effect/atom-react";
+import type {
+  AccountId,
+  DeviceSession,
+  DraftSaveInput,
+  Environment,
+  IsoDateTime,
+  MessageId,
+} from "@kinglet/contracts";
 import { Effect, Fiber } from "effect";
 import { AtomRegistry, type Atom } from "effect/reactivity";
-import { act, type ReactNode } from "react";
+import { act, useEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActionSheet } from "../src/components/mail/ActionSheet.tsx";
+import { ComposeDialog } from "../src/components/mail/ComposeDialog.tsx";
 import { BottomBar, Toolbar } from "../src/components/mail/Reader.tsx";
 import { ThisDeviceBlock } from "../src/components/settings/DevicesBlock.tsx";
 import { AppShell } from "../src/components/shell/AppShell.tsx";
 import { RemoteRoot } from "../src/components/shell/RemoteRoot.tsx";
 import { useConnectionWatch } from "../src/hooks/useConnection.ts";
+import { useDraftCopies } from "../src/hooks/useDrafts.ts";
 import { contactTime, LAST_HOST_KEY } from "../src/lib/connection.ts";
+import { DRAFT_COPIES_KEY, OPEN_DRAFT_KEY } from "../src/lib/drafts.ts";
 import {
   connectionStateAtom,
   deviceSessionAtom,
@@ -20,17 +30,25 @@ import {
 } from "../src/rpc/client.ts";
 import type { DeviceApi } from "../src/rpc/device.ts";
 import { environmentAtom } from "../src/state/environment.ts";
+import { composeAtom, type ComposeState } from "../src/state/mail.ts";
+import { savedAt, type FakeDrafts } from "./support/drafts.ts";
 import { fakeActions } from "./support/fakeActions.ts";
 import { resetViewport, setViewport, viewports, type Viewport } from "./support/viewport.ts";
 
 const reloads = vi.hoisted(() => ({ mail: 0, environment: 0 }));
+const drafts = vi.hoisted(() => ({ fake: null as FakeDrafts | null }));
 
 vi.mock("../src/state/mail.ts", async (importOriginal) => {
   const original = await importOriginal<typeof import("../src/state/mail.ts")>();
   const { Effect } = await import("effect");
-  const { Atom } = await import("effect/reactivity");
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const support = await import("./support/drafts.ts");
+  drafts.fake = support.fakeDrafts();
   return {
     ...original,
+    ...support.draftAtoms(drafts.fake),
+    accountsAtom: Atom.make(AsyncResult.success([])),
+    sendMailAtom: Atom.fn(() => Effect.void),
     reloadMailAtom: Atom.fn(() =>
       Effect.sync(() => {
         reloads.mail += 1;
@@ -127,6 +145,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 11, 19, 14, 32, 0));
   reloads.mail = 0;
   reloads.environment = 0;
+  drafts.fake!.reset();
   vi.mocked(retryConnection).mockClear();
   online = true;
   visibility = "visible";
@@ -448,5 +467,208 @@ describe("kinglet.lastHost", () => {
     });
     expect(signedOut).toHaveBeenCalledTimes(1);
     expect(stored()).toBeNull();
+  });
+});
+
+const iPhone =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+
+const reply: ComposeState = {
+  accountId: "acc-1" as AccountId,
+  to: "Bob Smith <bob@example.com>",
+  cc: "",
+  bcc: "",
+  subject: "Re: Lunch on Friday?",
+  text: "\n\nOn Fri, Bob Smith wrote:\n> Can we move lunch to Friday?",
+  replyToMessageId: "m1" as MessageId,
+  replyHeaders: { messageIdHeader: "<a@example.com>", references: [] },
+};
+
+const draftId = "6f1c2a3e-1b2c-4d5e-8f90-123456789abc";
+
+const fake = () => drafts.fake!;
+
+const whileOnline = (count: number) =>
+  Array.from(
+    { length: count },
+    () => (input: DraftSaveInput) =>
+      online
+        ? Effect.succeed({ id: input.id, version: 1, updatedAt: savedAt, copy: null })
+        : Effect.fail(new Error("socket closed")),
+  );
+
+const elapse = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+
+const typeReply = (text: string) =>
+  act(() => {
+    const body = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+      body,
+      `${text}${reply.text}`,
+    );
+    body.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+const sendButton = () =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
+    ["Send", "Offline", "Sending…"].includes(button.textContent ?? ""),
+  )!;
+
+const draftStatus = () => document.querySelector("[data-draft-status]")?.textContent ?? null;
+
+const keptCopy = () =>
+  JSON.parse(window.localStorage.getItem(DRAFT_COPIES_KEY) ?? "null") as {
+    environmentId: string;
+    drafts: Record<string, { content: { text: string } }>;
+  } | null;
+
+function Copies() {
+  useDraftCopies();
+  return null;
+}
+
+describe("writing while offline", () => {
+  beforeEach(() => {
+    Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => iPhone });
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, get: () => 5 });
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "userAgent");
+    Reflect.deleteProperty(navigator, "maxTouchPoints");
+  });
+
+  it("disables Send with Offline, keeps the reply on the iPhone and saves it when the connection returns", async () => {
+    fake().saveAnswers.push(...whileOnline(8));
+    start(
+      viewports.phonePortrait,
+      <>
+        <Copies />
+        <ComposeDialog />
+      </>,
+      [
+        [deviceSessionAtom, session],
+        [environmentAtom, environment],
+        [composeAtom, reply],
+      ],
+    );
+    network(false);
+    connection("disconnected");
+    typeReply("Friday works");
+    expect(sendButton().textContent).toBe("Offline");
+    expect(sendButton().disabled).toBe(true);
+    await elapse(300);
+    expect(keptCopy()?.drafts[Object.keys(keptCopy()!.drafts)[0]!]?.content.text).toBe(
+      `Friday works${reply.text}`,
+    );
+    await elapse(700);
+    expect(draftStatus()).toBe("Saved on this iPhone");
+    network(true);
+    connection("connected");
+    await elapse(5_000);
+    expect(draftStatus()).toBe("Saved");
+    expect(sendButton().textContent).toBe("Send");
+    expect(fake().saves.at(-1)?.content.text).toBe(`Friday works${reply.text}`);
+    expect(fake().versions.size).toBe(0);
+    expect(keptCopy()).toBeNull();
+  });
+
+  it("saves a reply kept on the iPhone when Kinglet opens again with a network", async () => {
+    window.localStorage.setItem(
+      DRAFT_COPIES_KEY,
+      JSON.stringify({
+        environmentId: environment.description.id,
+        drafts: {
+          [draftId]: {
+            baseVersion: 0,
+            content: {
+              accountId: "acc-1",
+              to: reply.to,
+              cc: "",
+              bcc: "",
+              subject: reply.subject,
+              text: `Friday works${reply.text}`,
+              replyToMessageId: "m1",
+              replyHeaders: reply.replyHeaders,
+              followUpDays: null,
+            },
+            changedAt: "2026-12-19T13:31:00.000Z",
+          },
+        },
+      }),
+    );
+    start(viewports.phonePortrait, <Copies />, [
+      [deviceSessionAtom, session],
+      [environmentAtom, environment],
+    ]);
+    await elapse(0);
+    expect(fake().saves).toEqual([
+      expect.objectContaining({
+        id: draftId,
+        baseVersion: 0,
+        content: expect.objectContaining({ text: `Friday works${reply.text}` }),
+      }),
+    ]);
+    expect(keptCopy()).toBeNull();
+  });
+});
+
+describe("revoked while offline", () => {
+  it("shows Link this device, forgets the host's name and loses the draft it could not save", async () => {
+    Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => iPhone });
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, get: () => 5 });
+    fake().saveAnswers.push(...whileOnline(8));
+    let setState: (state: ConnectionState) => void = () => undefined;
+    function Phone() {
+      const set = useAtomSet(connectionStateAtom);
+      const compose = useAtomSet(composeAtom);
+      useEffect(() => {
+        setState = set;
+        set("connected");
+        compose(reply);
+      }, [set, compose]);
+      return (
+        <>
+          <Watch />
+          <p>Inbox list</p>
+          <ComposeDialog />
+        </>
+      );
+    }
+    let answer: Awaited<ReturnType<Parameters<typeof RemoteRoot>[0]["detect"]>> = {
+      _tag: "linked",
+      session,
+    };
+    setViewport(viewports.phonePortrait);
+    act(() =>
+      root.render(
+        <RemoteRoot
+          initial={{ _tag: "linked", session }}
+          api={fakeApi()}
+          detect={() => Promise.resolve(answer)}
+          app={<Phone />}
+        />,
+      ),
+    );
+    await elapse(0);
+    expect(stored()?.hostName).toBe("Home Mac");
+    network(false);
+    act(() => setState("disconnected"));
+    typeReply("Friday works");
+    await elapse(1_000);
+    expect(draftStatus()).toBe("Saved on this iPhone");
+    expect(keptCopy()).not.toBeNull();
+    answer = { _tag: "unlinked", reason: "signedOut" };
+    network(true);
+    act(() => setState("signedOut"));
+    await elapse(0);
+    expect(document.querySelector("h1")?.textContent).toBe("Link this device");
+    expect(document.body.textContent).not.toContain("Inbox list");
+    expect(stored()).toBeNull();
+    expect(keptCopy()).toBeNull();
+    expect(window.localStorage.getItem(OPEN_DRAFT_KEY)).toBeNull();
+    expect(fake().versions.size).toBe(0);
+    Reflect.deleteProperty(navigator, "userAgent");
+    Reflect.deleteProperty(navigator, "maxTouchPoints");
   });
 });
