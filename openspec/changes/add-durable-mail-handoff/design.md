@@ -38,24 +38,38 @@ crash; accounts do not wait for each other's checks.
 ### `commitBatch`: one transaction, queue entries included
 
 `MailAutomation.commitBatch` replaces steps 2 to 5. Before the transaction it prepares, without
-writing: the rule thread for each picked rule (an existing one, or a new one with the provider
-that triaged), each run's text (`ruleNewMailText`), a `jobId` (`NodeCrypto.randomUUID()`) per
-picked rule, and the Reply Later rows for reply drafts. Then, holding `AgentStore`'s `queueLock`
-first and the transaction second:
+writing: each run's text (`ruleNewMailText`) and a `jobId` (`NodeCrypto.randomUUID()`) per picked
+rule that still exists, is on new mail and covers the account, and the Reply Later rows
+(`ReplyLater.prepare`: headers, subject, sender) for the newest 10 reply drafts of the batch. Then,
+holding `AgentStore`'s `queueLock` first and the transaction second:
 
 1. `UPDATE mailboxes SET automation_uid = :past WHERE id = :mailbox AND automation_uid = :from
-   AND uid_validity IS :validity`. Zero rows rolls back the whole batch. The next step plans again
-   from the stored labels and picks, without an agent turn.
+   AND uid_validity IS :validity RETURNING id` (`MailStore.setAutomationUid` now returns whether
+   it moved). Zero rows writes nothing else. The step returns "more", and the next step plans
+   again from the stored labels and picks, without an agent turn.
 2. `automation_handled` upserts, as `markHandled` does today.
-3. A missing rule thread is inserted. A queue entry `{ id, jobId, text, run, createdAt }` is
-   appended to the thread's `queue_json` unless an entry with that `jobId` is already there.
-4. Reply drafts: the `ReplyLater.addOne` writes and `setDraftPending` with `draft_auto = 1`, for
+3. The rule thread is looked up inside the transaction; a missing one is inserted with the
+   provider that triaged. A queue entry `{ id, jobId, text, run, createdAt }` is appended to the
+   thread's `queue_json` (`AgentStore.enqueueJob`) unless an entry with that `jobId` is already
+   there.
+4. Reply drafts: the `ReplyLater.write` part of adding (find or insert the entry, add its
+   headers) and `ReplyLaterStore.setAutoDraftPending` (`draft_auto = 1`), which only sets
    conversations without a pending draft. Across the steps of one check at most the 10 newest
-   stay pending; the commit clears older automatic pending drafts of the same check.
+   stay pending: for the older ones of the same check, an entry this check created is removed
+   from Reply Later again and an entry that was already there loses its automatic pending draft.
+   Both only apply while the draft is still the automatic pending one (`draft_auto = 1`); an entry
+   the user acted on in between stays as the user left it. This keeps today's behavior, where
+   only the 10 newest reach Reply Later at all.
 
-After the commit: `AgentThreads.startQueued(threadId, { newMailOnly: true })` per thread, and at
-the end of the check the pending drafts go to `ReplyDrafts`' in-memory queue with the usage guard,
-as today. If either is lost, startup picks them up from the database (below).
+After the commit: `AgentThreads.startQueued(threadId, { newMailOnly: true })` and
+`AgentThreads.queueChanged` per thread, then `ReplyLater.watchSent`, `check` and `changed` when
+drafts were added. At the end of the check the pending drafts go to `ReplyDrafts.queueAutomatic`,
+which queues them with the usage guard, as today. If either is lost, startup picks them up from
+the database (below).
+
+Cursor-only moves keep using `setAutomationUid` directly (automatic triage off, nothing to
+triage). The 3-failed-turns path moves the cursor through `commitBatch` with no handled ids, runs
+or drafts.
 
 The lock order, `queueLock` then the transaction, is fixed. Every other `queueLock` holder only
 runs plain statements, so no fiber can hold the connection while it waits for `queueLock`.
@@ -85,12 +99,19 @@ the identity that the outcome and phase 4b refer to.
 | `threads.unqueue` of an entry with `jobId` | a `Notice` "Removed from the queue" with `outcome: cancelled` |
 | `threads.sendQueued` | the entry starts now and keeps its `jobId` |
 | `takeNextUnlocked` skips the entry | the existing skip `Notice` with `jobId` and `outcome: skipped` |
+| `takeNextUnlocked` takes the entry | `AgentStore.takeQueued`: removes the entry, records the `UserMessage` and marks the thread running in one transaction under `queueLock`, so a crash cannot drop a taken entry before it is recorded |
+| `release` (a stop without a running turn) | `outcome: cancelled` on the last `UserMessage` with a `jobId`, then the status |
+| `retry` of a run with an outcome | the outcome is removed first, so the new run records its own |
+| recovery finds the run's messages gone | its `Notice` with `jobId` and `outcome: skipped` |
 | cut off by shutdown | nothing; recovery restarts it |
 
-Each write uses `putItem`, which updates by item id. The outcome goes in before the status, so a
-crash between them leaves a thread that looks interrupted but whose last run has an outcome.
-`resumeInterrupted` skips it. `enqueue` and `enqueueFirst` refuse a `jobId` that is already queued.
-`AgentThreads.runEnded` streams `{ jobId, threadId, outcome }` after each write, for phase 4b.
+Each write uses `putItem`, which updates by item id. The outcome is written on the last
+`UserMessage` of the thread when it carries the turn's `jobId` and has no outcome yet, so a second
+write for the same run is a no-op. The outcome goes in before the status, so a crash between them
+leaves a thread that looks interrupted but whose last run has an outcome. `resumeInterrupted`
+skips it. `enqueue` and `enqueueFirst` return the queued entry instead of adding a `jobId` that is
+already queued. `AgentThreads.runEnded` streams `{ jobId, threadId, outcome }` (`EndedRun`) after
+each write, for phase 4b. The contracts add `RunOutcome` for its type.
 
 ### Every rule pick is stored
 
@@ -106,24 +127,36 @@ ALTER TABLE reply_later ADD COLUMN draft_auto INTEGER NOT NULL DEFAULT 0;
 ```
 
 `askLocked` writes a pick for every entry with `needsRule` that has no label row, including the
-empty rule id that means "no rule", in the transaction that saves the labels. `plan` reads
-`coalesce(message_triage.rule_id, triage_rule_picks.rule_id)`. Labelled entries keep using
-`message_triage.rule_id`.
+empty rule id that means "no rule", in the transaction that saves the labels
+(`MailStore.saveTriageAnswers`, which replaces `saveTriageRules`). `plan` reads
+`coalesce(message_triage.rule_id, triage_rule_picks.rule_id)` (`MailStore.rulePicksAmong`).
+Entries with a label row keep using `message_triage.rule_id`, also when they are asked without a
+label (mail that moved to The Feed after it was labelled).
 
 ### Drafts survive a restart
 
 `ReplyDrafts` no longer calls `clearPendingDrafts(null)` at startup. It queues every pending
-draft again with its stored provider. Drafts with `draft_auto = 1` get the usage guard, as
-`draftFor` gives them today. User-requested drafts start without it. Leaving Focus & Reply still
-drops queued drafts.
+draft again with its stored provider (`ReplyLaterStore.pendingDrafts`). Drafts with
+`draft_auto = 1` get the usage guard, as `draftFor` gave them. User-requested drafts start
+without it; `setDraftPending` resets `draft_auto` to 0. The guard now lives in `ReplyDrafts`
+(`queueAutomatic`), which `MailAutomation` calls at the end of a check, and `draft` loses its
+`unless` option. When the provider's usage was not checked yet since the start, the guard refreshes
+it first, so a draft queued again at startup is held by a window that is already full. Leaving
+Focus & Reply still drops queued drafts.
 
 ### Per-account automation, one triage turn at a time
 
 `lock` becomes one `Semaphore` per account, created on first use. The state it protects is per
 account: the inbox cursor, `failedTurns` by mailbox and the check's draft list.
 `clearAutomationUids` takes every account's lock in account-id order. `forgetRemoved` gets its own
-lock. `working` becomes a count of checks in a turn. `commitBatch`'s compare-and-set on the cursor
-protects against any remaining interleaving.
+lock. `working` in `AutomationReport` becomes a count of checks in a turn; `Environment` reports
+working while it is above 0. `commitBatch`'s compare-and-set on the cursor protects against any
+remaining interleaving.
+
+A lock per account alone would not let checks overlap: the mail event loop and the recheck timer
+ran each check inline, one after the other. Both now request a check per account instead. A
+request forks the account's check unless one runs; a request during a running check makes it
+run once more when it ends, so a burst of events costs at most one extra check per account.
 
 The `MailTriage` semaphore stays global, on purpose. It runs at most one triage turn at a time on
 the user's subscription. It also holds the "One triage turn per message" guarantee, because
@@ -134,8 +167,11 @@ whole check. Phase 4b's deadline bounds what the user sees.
 ### Startup order
 
 1. `resumeInterrupted`, skipping runs whose outcome is recorded.
-2. `resumeHeld` for every rule thread, so entries committed just before a crash start.
-3. `ReplyDrafts` queues pending drafts again.
+2. `resumeHeld` for every rule thread, so entries committed just before a crash start. `MailRules`
+   runs it in its startup fiber after the interrupted threads started.
+3. `ReplyDrafts` queues pending drafts again. It does so when its own layer starts, which is before
+   `MailRules`; drafts and rule runs do not depend on each other, so the order between them does
+   not matter.
 4. Automation starts its checks. Stored labels and picks keep it from asking the agent again for
    mail above the cursor.
 

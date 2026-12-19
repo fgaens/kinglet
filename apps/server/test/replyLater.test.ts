@@ -6,14 +6,14 @@ import type {
   MessageListScope,
   ReplyLaterEntry,
 } from "@kinglet/contracts";
-import { Effect, Exit, Fiber, Queue, Stream, type Scope } from "effect";
+import { Deferred, Effect, Exit, Fiber, Queue, Stream, type Scope } from "effect";
 import { describe, expect } from "vitest";
 import type { RuntimeEvent } from "../src/agents/AgentProvider.ts";
 import { cleanDraft, replyDraftPrompt } from "../src/agents/replyDraftPrompt.ts";
 import { FakeAgent, reply, type Script } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
-import { makeTestApp } from "./support/testApp.ts";
+import { makeTempHome, makeTestApp } from "./support/testApp.ts";
 
 const bob = { name: "Bob Doe", address: "bob@example.com" };
 const replyLaterScope: MessageListScope = { _tag: "replyLater" };
@@ -488,6 +488,230 @@ describe("Reply Later drafts", () => {
           expect((yield* pile)[0]?.draft).toBeNull();
         }),
       [agent],
+    );
+  });
+});
+
+const isTriage = (text: string) => text.includes("<emails>");
+
+const askingForReplies: Script = (turn, n) => {
+  const emails = JSON.parse(
+    turn.text.slice(turn.text.indexOf("<emails>") + 8, turn.text.indexOf("</emails>")),
+  ) as ReadonlyArray<{ readonly id: string }>;
+  return reply(
+    "s",
+    JSON.stringify(
+      emails.map((email) => ({ id: email.id, category: "reply", reason: "Asks a question" })),
+    ),
+  )(turn, n);
+};
+
+const drafting =
+  (draft: Script): Script =>
+  (turn, n) =>
+    isTriage(turn.text) ? askingForReplies(turn, n) : draft(turn, n);
+
+const draftTurns = (agent: FakeAgent) => agent.turns.filter((turn) => !isTriage(turn.text));
+
+const nearlyFull = Effect.succeed({
+  plan: "max",
+  windows: [
+    {
+      id: "seven_day",
+      kind: "weekly" as const,
+      label: "Weekly",
+      usedPercent: 92,
+      resetsAt: null,
+      windowDurationMins: null,
+    },
+  ],
+  unavailable: null,
+});
+
+const restarting = <A, E>(
+  options: { readonly home: string; readonly fake: FakeMailServer; readonly agent: FakeAgent },
+  body: (client: Client) => Effect.Effect<A, E, Scope.Scope>,
+) =>
+  Effect.gen(function* () {
+    const client = yield* makeClient;
+    if ((yield* client["accounts.list"]()).length === 0) yield* client["accounts.addImap"](input);
+    yield* inboxScope(client);
+    yield* eventually(
+      client["messages.list"]({ scope: { _tag: "allInboxes" }, limit: 50 }).pipe(
+        Effect.map((result) => (result.messages.length > 0 ? true : undefined)),
+      ),
+    );
+    return yield* body(client);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      makeTestApp({ fake: options.fake, home: options.home, agents: [options.agent.adapter] }),
+    ),
+  );
+
+const pendingAutomaticDraft = (options: {
+  readonly home: string;
+  readonly fake: FakeMailServer;
+  readonly agent: FakeAgent;
+}) =>
+  restarting(options, (client) =>
+    Effect.gen(function* () {
+      yield* client["settings.update"]({
+        patch: { assistant: { autoTriage: true, autoDraft: true } },
+      });
+      yield* Effect.sleep("300 millis");
+      options.fake.deliver("INBOX", "Lunch on Friday?", {
+        from: bob,
+        date: new Date(),
+        messageId: "<lunch@example.com>",
+      });
+      options.fake.signal();
+      yield* eventually(
+        client["replyLater.list"]().pipe(
+          Effect.map((list) => (list[0]?.draft?.status === "pending" ? true : undefined)),
+        ),
+      );
+      yield* eventually(
+        Effect.sync(() => (draftTurns(options.agent).length === 1 ? true : undefined)),
+      );
+    }),
+  );
+
+describe("Reply Later drafts after a restart", () => {
+  it.live("writes a pending automatic draft", () => {
+    const home = makeTempHome();
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Quarterly report", { messageId: "<report@example.com>" });
+    const agent = new FakeAgent(
+      "claude",
+      drafting(() => Stream.never),
+    );
+    return Effect.gen(function* () {
+      yield* pendingAutomaticDraft({ home, fake, agent });
+      agent.script = drafting(reply("s", "Friday works."));
+      yield* restarting({ home, fake, agent }, (client) =>
+        Effect.gen(function* () {
+          const draft = yield* draftOf(client["replyLater.list"](), "Lunch on Friday?", "ready");
+          expect(draft).toMatchObject({ text: "Friday works.", provider: "claude" });
+          expect(draftTurns(agent)).toHaveLength(2);
+          expect(agent.turns.filter((turn) => isTriage(turn.text))).toHaveLength(1);
+          expect(fake.sent).toEqual([]);
+        }),
+      );
+    });
+  });
+
+  it.live("leaves a pending automatic draft unwritten while the usage guard pauses", () => {
+    const home = makeTempHome();
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Quarterly report", { messageId: "<report@example.com>" });
+    const agent = new FakeAgent(
+      "claude",
+      drafting(() => Stream.never),
+    );
+    return Effect.gen(function* () {
+      yield* pendingAutomaticDraft({ home, fake, agent });
+      agent.script = drafting(reply("s", "Friday works."));
+      agent.usageProbe = nearlyFull;
+      yield* restarting({ home, fake, agent }, (client) =>
+        Effect.gen(function* () {
+          const entry = yield* eventually(
+            client["replyLater.list"]().pipe(
+              Effect.map((list) =>
+                list.length === 1 && list[0]?.draft === null ? list[0] : undefined,
+              ),
+            ),
+          );
+          yield* Effect.sleep("200 millis");
+          expect(entry.subject).toBe("Lunch on Friday?");
+          expect((yield* client["replyLater.list"]())[0]?.draft).toBeNull();
+          expect(draftTurns(agent)).toHaveLength(1);
+        }),
+      );
+    });
+  });
+
+  it.live("writes a pending draft the user asked for, also while the usage guard pauses", () => {
+    const home = makeTempHome();
+    const fake = new FakeMailServer();
+    lunch(fake);
+    const agent = new FakeAgent("claude", () => Stream.never);
+    return Effect.gen(function* () {
+      yield* restarting({ home, fake, agent }, (client) =>
+        Effect.gen(function* () {
+          const scope = yield* inboxScope(client);
+          const { messages } = yield* client["messages.list"]({ scope, limit: 10 });
+          const lunchId = messages.find((message) => message.subject === "Lunch on Friday?")!.id;
+          const [id] = (yield* client["replyLater.add"]({ messageIds: [lunchId] })).ids;
+          yield* client["replyLater.draft"]({ id: id!, provider: "claude" });
+          yield* eventually(Effect.sync(() => (agent.turns.length === 1 ? true : undefined)));
+        }),
+      );
+      agent.script = reply("s", "Sounds good.");
+      agent.usageProbe = nearlyFull;
+      yield* restarting({ home, fake, agent }, (client) =>
+        Effect.gen(function* () {
+          const draft = yield* draftOf(client["replyLater.list"](), "Lunch on Friday?", "ready");
+          expect(draft.text).toBe("Sounds good.");
+          expect(agent.turns).toHaveLength(2);
+        }),
+      );
+    });
+  });
+});
+
+describe("Reply Later automatic drafts", () => {
+  it.live("writes a draft the user asks for after cancelling a held automatic one", () => {
+    const home = makeTempHome();
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Quarterly report", { messageId: "<report@example.com>" });
+    const release = Deferred.makeUnsafe<void>();
+    const agent = new FakeAgent("claude", () => Stream.never);
+    agent.script = drafting((turn, n) =>
+      draftTurns(agent).length === 1
+        ? Stream.unwrap(Deferred.await(release).pipe(Effect.as(reply("s", "Noted.")(turn, n))))
+        : reply("s", "Friday works.")(turn, n),
+    );
+    return restarting({ home, fake, agent }, (client) =>
+      Effect.gen(function* () {
+        const scope = yield* inboxScope(client);
+        const { messages } = yield* client["messages.list"]({ scope, limit: 10 });
+        const reportId = messages.find((message) => message.subject === "Quarterly report")!.id;
+        const [reportEntry] = (yield* client["replyLater.add"]({ messageIds: [reportId] })).ids;
+        yield* client["replyLater.draft"]({ id: reportEntry!, provider: "claude" });
+        yield* eventually(Effect.sync(() => (draftTurns(agent).length === 1 ? true : undefined)));
+        yield* client["settings.update"]({
+          patch: { assistant: { autoTriage: true, autoDraft: true } },
+        });
+        yield* Effect.sleep("300 millis");
+        fake.deliver("INBOX", "Lunch on Friday?", {
+          from: bob,
+          date: new Date(),
+          messageId: "<lunch@example.com>",
+        });
+        fake.signal();
+        yield* eventually(
+          client["replyLater.list"]().pipe(
+            Effect.map((list) =>
+              list.find((entry) => entry.subject === "Lunch on Friday?")?.draft?.status ===
+              "pending"
+                ? true
+                : undefined,
+            ),
+          ),
+        );
+        yield* Effect.sleep("200 millis");
+        agent.usageProbe = nearlyFull;
+        yield* client["usage.refresh"]();
+        yield* client["replyLater.cancelDrafts"]();
+        expect(yield* client["replyLater.draftAll"]({ provider: "claude" })).toEqual({
+          queued: 1,
+        });
+        yield* Deferred.succeed(release, undefined);
+        const draft = yield* draftOf(client["replyLater.list"](), "Lunch on Friday?", "ready");
+        expect(draft.text).toBe("Friday works.");
+        expect(draftTurns(agent)).toHaveLength(2);
+      }),
     );
   });
 });

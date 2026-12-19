@@ -1,5 +1,6 @@
 import {
   ReplyLaterError,
+  automationPause,
   bodyAsText,
   type AgentProviderKind,
   type IsoDateTime,
@@ -12,6 +13,7 @@ import { MailSync } from "../mail/MailSync.ts";
 import { ReplyLater } from "../mail/ReplyLater.ts";
 import { ReplyLaterStore } from "../mail/ReplyLaterStore.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
+import { AgentUsage } from "./AgentUsage.ts";
 import { OneShotTurns } from "./OneShotTurns.ts";
 import { withWritingStyle } from "./prompts.ts";
 import {
@@ -31,11 +33,41 @@ const make = Effect.gen(function* () {
   const events = yield* MailEvents;
   const turns = yield* OneShotTurns;
   const settings = yield* ServerSettingsStore;
+  const usage = yield* AgentUsage;
   const queue = yield* Queue.unbounded<ReplyLaterId>();
   const running = yield* Ref.make<ReplyLaterId | null>(null);
   const guards = new Map<ReplyLaterId, Effect.Effect<string | null>>();
 
-  yield* entries.clearPendingDrafts(null);
+  const pausedFor = (provider: AgentProviderKind) =>
+    usage.snapshot.pipe(
+      Effect.flatMap((snapshot) =>
+        snapshot.find((entry) => entry.provider === provider)?.checkedAt === null
+          ? usage.refresh
+          : Effect.succeed(snapshot),
+      ),
+      Effect.map((snapshot) =>
+        automationPause(
+          snapshot.find((entry) => entry.provider === provider)?.windows ?? [],
+          new Date(),
+        ),
+      ),
+    );
+
+  const queueAutomatic = (
+    drafts: ReadonlyArray<{ readonly id: ReplyLaterId; readonly provider: AgentProviderKind }>,
+  ) =>
+    Effect.gen(function* () {
+      for (const draft of drafts) guards.set(draft.id, pausedFor(draft.provider));
+      yield* Queue.offerAll(
+        queue,
+        drafts.map((draft) => draft.id),
+      );
+    });
+
+  for (const pending of yield* entries.pendingDrafts) {
+    if (pending.auto) guards.set(pending.id, pausedFor(pending.provider));
+    yield* Queue.offer(queue, pending.id);
+  }
 
   const generate = (id: ReplyLaterId) =>
     Effect.gen(function* () {
@@ -149,6 +181,7 @@ const make = Effect.gen(function* () {
 
   const enqueue = (ids: ReadonlyArray<ReplyLaterId>, provider: AgentProviderKind) =>
     Effect.gen(function* () {
+      for (const id of ids) guards.delete(id);
       yield* entries.setDraftPending(ids, provider, now());
       yield* replyLater.changed;
       yield* Queue.offerAll(queue, ids);
@@ -157,9 +190,8 @@ const make = Effect.gen(function* () {
   const draft = Effect.fn("ReplyDrafts.draft")(function* (
     id: ReplyLaterId,
     provider: AgentProviderKind,
-    options: { readonly unless?: Effect.Effect<string | null> } = {},
   ) {
-    if (options.unless === undefined) guards.delete(id);
+    guards.delete(id);
     const listed = (yield* replyLater.list).find((entry) => entry.id === id);
     if (listed === undefined) {
       return yield* new ReplyLaterError({
@@ -169,7 +201,6 @@ const make = Effect.gen(function* () {
     }
     if (listed.draft?.status === "pending") return;
     yield* turns.available(provider).pipe(Effect.mapError(unavailable));
-    if (options.unless !== undefined) guards.set(id, options.unless);
     yield* enqueue([id], provider);
   });
 
@@ -199,11 +230,12 @@ const make = Effect.gen(function* () {
   });
 
   const cancelQueued = Effect.fn("ReplyDrafts.cancelQueued")(function* () {
+    guards.clear();
     const cleared = yield* entries.clearPendingDrafts(yield* Ref.get(running));
     if (cleared > 0) yield* replyLater.changed;
   });
 
-  return { draft, draftAll, discard, cancelQueued };
+  return { draft, draftAll, discard, cancelQueued, queueAutomatic };
 });
 
 export class ReplyDrafts extends Context.Service<ReplyDrafts, Effect.Success<typeof make>>()(

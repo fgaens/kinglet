@@ -383,4 +383,15 @@ export const migrations = {
       )
     `;
   }),
+  "0026_durable_handoff": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE triage_rule_picks (
+        message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        rule_id TEXT NOT NULL,
+        picked_at TEXT NOT NULL
+      )
+    `;
+    yield* sql`ALTER TABLE reply_later ADD COLUMN draft_auto INTEGER NOT NULL DEFAULT 0`;
+  }),
 };

@@ -10,7 +10,7 @@ import {
 } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Semaphore } from "effect";
 import { MailEvents } from "../mail/MailEvents.ts";
-import { MailStore, type StoredTriage } from "../mail/MailStore.ts";
+import { MailStore, type RulePick, type StoredTriage } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 import { AgentProviders } from "./AgentProviders.ts";
@@ -41,6 +41,7 @@ export type NewMailOutcome =
 interface Plan {
   readonly entry: NewMailEntry;
   readonly stored: StoredTriage | undefined;
+  readonly picked: string | null;
   readonly allowed: ReadonlyArray<MailRuleId>;
   readonly needsLabel: boolean;
   readonly needsRule: boolean;
@@ -48,10 +49,7 @@ interface Plan {
 
 const asks = (plan: Plan) => plan.needsLabel || plan.needsRule;
 
-const storedRule = (plan: Plan) => {
-  const ruleId = plan.stored?.ruleId ?? null;
-  return plan.allowed.find((allowed) => allowed === ruleId) ?? null;
-};
+const storedRule = (plan: Plan) => plan.allowed.find((allowed) => allowed === plan.picked) ?? null;
 
 const knownAnswer = (plan: Plan): NewMailAnswer => ({
   label: plan.entry.label ? (plan.stored ?? null) : null,
@@ -104,6 +102,7 @@ const make = Effect.gen(function* () {
   const plan = Effect.fn("MailTriage.plan")(function* (entries: ReadonlyArray<NewMailEntry>) {
     const ids = entries.map((entry) => entry.id);
     const stored = yield* store.triageAmong(ids);
+    const picks = yield* store.rulePicksAmong(ids);
     const accounts = new Map(
       (yield* store.getMessages(ids)).map(
         (message) => [message.summary.id, message.summary.accountId] as const,
@@ -114,14 +113,16 @@ const make = Effect.gen(function* () {
       const accountId = accounts.get(entry.id);
       if (accountId === undefined) return [];
       const own = stored.get(entry.id);
+      const picked = own?.ruleId ?? picks.get(entry.id) ?? null;
       const allowed = rules.filter((rule) => ruleCovers(rule, accountId)).map((rule) => rule.id);
       return [
         {
           entry,
           stored: own,
+          picked,
           allowed,
           needsLabel: entry.label && own === undefined,
-          needsRule: allowed.length > 0 && (own?.ruleId ?? null) === null,
+          needsRule: allowed.length > 0 && picked === null,
         },
       ];
     });
@@ -179,7 +180,8 @@ const make = Effect.gen(function* () {
     }
     const triagedAt = new Date().toISOString() as IsoDateTime;
     const labels = new Map<MessageId, StoredTriage>();
-    const rulePicks: Array<{ readonly messageId: MessageId; readonly ruleId: string }> = [];
+    const labelRules: Array<RulePick> = [];
+    const picks: Array<RulePick> = [];
     for (const entry of asking) {
       const answer = parsed.get(entry.entry.id);
       if (answer === undefined) continue;
@@ -193,12 +195,15 @@ const make = Effect.gen(function* () {
           triagedAt,
           ruleId,
         });
-      } else if (entry.entry.label && entry.stored !== undefined && ruleId !== null) {
-        rulePicks.push({ messageId: entry.entry.id, ruleId });
+      } else if (ruleId !== null) {
+        (entry.stored === undefined ? picks : labelRules).push({
+          messageId: entry.entry.id,
+          ruleId,
+        });
       }
     }
-    if (labels.size > 0) yield* store.saveTriage([...labels.values()]);
-    if (rulePicks.length > 0) yield* store.saveTriageRules(rulePicks);
+    if (labels.size > 0 || labelRules.length > 0 || picks.length > 0)
+      yield* store.saveTriageAnswers({ labels: [...labels.values()], rules: labelRules, picks });
     if (labels.size > 0) yield* events.publish({ _tag: "TriageChanged" });
     return answered(plans, (entry) => {
       if (!asks(entry)) return knownAnswer(entry);

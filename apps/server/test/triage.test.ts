@@ -1,8 +1,10 @@
 import { it } from "@effect/vitest";
-import type { MailRuleId, MessageId, TriageError } from "@kinglet/contracts";
+import type { MailRule, MailRuleId, MessageId, TriageError } from "@kinglet/contracts";
 import { Effect, Exit, type Scope } from "effect";
 import { describe, expect } from "vitest";
+import { MailTriage } from "../src/agents/MailTriage.ts";
 import { parseTriage } from "../src/agents/triagePrompt.ts";
+import { MailStore } from "../src/mail/MailStore.ts";
 import { FakeAgent, reply, type Script } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
@@ -79,18 +81,20 @@ const labelAll =
 
 const withTriage = <A, E>(
   agent: FakeAgent,
-  body: (client: Client) => Effect.Effect<A, E, Scope.Scope>,
+  body: (client: Client) => Effect.Effect<A, E, Scope.Scope | MailTriage | MailStore>,
+  more: ReadonlyArray<string> = [],
 ) => {
   const fake = new FakeMailServer();
   fake.deliver("INBOX", "Lunch on Friday?");
   fake.deliver("INBOX", "Your receipt");
+  for (const subject of more) fake.deliver("INBOX", subject);
   return Effect.gen(function* () {
     const client = yield* makeClient;
     yield* client["accounts.addImap"](input);
     const scope = yield* inboxScope(client);
     yield* eventually(
       client["messages.list"]({ scope, limit: 10 }).pipe(
-        Effect.map((result) => (result.messages.length === 2 ? result : undefined)),
+        Effect.map((result) => (result.messages.length === 2 + more.length ? result : undefined)),
       ),
     );
     return yield* body(client);
@@ -142,6 +146,82 @@ describe("mail triage", () => {
         expect(failure(exit)).toMatchObject({ reason: "unavailable", message: "Sign in first" });
         expect(codex.turns).toHaveLength(0);
       }),
+    );
+  });
+});
+
+const newsletters: MailRule = {
+  id: "rule-newsletters" as MailRuleId,
+  name: "Newsletters",
+  prompt: "Move newsletters to Trash.",
+  accountIds: [],
+  level: "cleanup",
+  onNewMail: true,
+};
+
+const picking =
+  (rules: Record<string, string>): Script =>
+  (turn) => {
+    const emails = JSON.parse(
+      turn.text.slice(turn.text.indexOf("<emails>") + 8, turn.text.indexOf("</emails>")),
+    ) as ReadonlyArray<{ readonly id: string; readonly subject: string }>;
+    return reply(
+      "s",
+      JSON.stringify(
+        emails.map((email) => ({
+          id: email.id,
+          category: "read",
+          reason: "Because",
+          ...(rules[email.subject] === undefined ? {} : { rule: rules[email.subject] }),
+        })),
+      ),
+    )(turn, 1);
+  };
+
+describe("rule picks for mail without a label", () => {
+  it.live("stores every pick, also no rule, and asks no second turn for the same mail", () => {
+    const claude = new FakeAgent(
+      "claude",
+      picking({ "This week in news": newsletters.id, "Your statement": newsletters.id }),
+    );
+    return withTriage(
+      claude,
+      (client) =>
+        Effect.gen(function* () {
+          yield* client["settings.update"]({
+            patch: { assistant: { autoTriage: true, rules: [newsletters] } },
+          });
+          const scope = yield* inboxScope(client);
+          const { messages } = yield* client["messages.list"]({ scope, limit: 10 });
+          const idOf = (subject: string) =>
+            messages.find((message) => message.subject === subject)!.id;
+          const feed = idOf("This week in news");
+          const paperTrail = idOf("Your statement");
+          const screened = idOf("Your account has been deleted");
+          const entries = [feed, paperTrail, screened].map((id) => ({ id, label: false }));
+          const triage = yield* MailTriage;
+          const store = yield* MailStore;
+
+          const first = yield* triage.newMail("claude", entries);
+          expect(claude.turns).toHaveLength(1);
+          expect(first._tag === "answered" && [...first.answers.values()]).toEqual([
+            { label: null, ruleId: newsletters.id },
+            { label: null, ruleId: newsletters.id },
+            { label: null, ruleId: null },
+          ]);
+          const picks = yield* store.rulePicksAmong([feed, paperTrail, screened]);
+          expect([feed, paperTrail, screened].map((id) => picks.get(id))).toEqual([
+            newsletters.id,
+            newsletters.id,
+            "",
+          ]);
+          expect(yield* client["triage.list"]()).toEqual([]);
+
+          const again = yield* triage.newMail("claude", entries);
+          expect(claude.turns).toHaveLength(1);
+          expect(again).toEqual(first);
+        }),
+      ["This week in news", "Your statement", "Your account has been deleted"],
     );
   });
 });

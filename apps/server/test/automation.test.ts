@@ -1,8 +1,10 @@
 import { it } from "@effect/vitest";
-import type { EnvironmentHealth, IsoDateTime, UsageWindow } from "@kinglet/contracts";
-import { Deferred, Effect, type Scope, Stream } from "effect";
+import type { EnvironmentHealth, IsoDateTime, MessageId, UsageWindow } from "@kinglet/contracts";
+import { Deferred, Effect, type Scope, Stream, SubscriptionRef } from "effect";
 import { describe, expect } from "vitest";
 import { AgentProviderError, type RuntimeEvent } from "../src/agents/AgentProvider.ts";
+import { MailAutomation } from "../src/agents/MailAutomation.ts";
+import { MailStore } from "../src/mail/MailStore.ts";
 import { FakeAgent, reply, type Script } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
@@ -48,7 +50,10 @@ const draftTurns = (agent: FakeAgent) => agent.turns.filter((turn) => !isTriage(
 
 const withAutomation = <A, E>(
   agent: FakeAgent,
-  body: (client: Client, fake: FakeMailServer) => Effect.Effect<A, E, Scope.Scope>,
+  body: (
+    client: Client,
+    fake: FakeMailServer,
+  ) => Effect.Effect<A, E, Scope.Scope | MailAutomation | MailStore>,
   seed: (fake: FakeMailServer) => void = () => undefined,
   options: Pick<TestAppOptions, "automationRecheck"> = {},
 ) => {
@@ -674,6 +679,62 @@ describe("catching up on new mail", () => {
     });
   });
 
+  it.live("keeps a dropped Reply Later entry whose draft the user discarded", () => {
+    const home = makeTempHome();
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Already there", { from: jane });
+    const mail = Array.from({ length: 50 }, (_, index) => `Question ${index + 1}`);
+    const answer = labelling(Object.fromEntries(mail.map((subject) => [subject, "reply"])));
+    const release = Deferred.makeUnsafe<void>();
+    const claude = new FakeAgent("claude", answer);
+    claude.script = (turn, n) =>
+      isTriage(turn.text) && triageTurns(claude).length === 2
+        ? Stream.unwrap(Deferred.await(release).pipe(Effect.as(answer(turn, n))))
+        : answer(turn, n);
+    const options = { fake, home, agents: [claude.adapter] };
+    return Effect.gen(function* () {
+      yield* session(options, (client) =>
+        Effect.gen(function* () {
+          yield* client["accounts.addImap"](input);
+          yield* inboxReady(client);
+          yield* switchOn(client, { autoTriage: true, autoDraft: true });
+        }),
+      );
+      mail.forEach((subject, index) =>
+        fake.deliver("INBOX", subject, { from: jane, date: minutesAgo(80 - index) }),
+      );
+      yield* session(options, (client) =>
+        Effect.gen(function* () {
+          const first = yield* eventually(
+            client["replyLater.list"]().pipe(
+              Effect.map((entries) =>
+                entries.length === 10 && triageTurns(claude).length === 2 ? entries : undefined,
+              ),
+            ),
+          );
+          const discarded = first.find((entry) => entry.subject === "Question 31")!;
+          yield* client["replyLater.discardDraft"]({ id: discarded.id });
+          yield* Deferred.succeed(release, undefined);
+          const drafted = yield* eventually(
+            client["replyLater.list"]().pipe(
+              Effect.map((entries) =>
+                entries.filter((entry) => entry.draft?.status === "ready").length === 10
+                  ? entries
+                  : undefined,
+              ),
+            ),
+          );
+          yield* settle;
+          expect(draftTurns(claude)).toHaveLength(10);
+          expect(drafted.map((entry) => entry.subject).toSorted()).toEqual(
+            [...mail.slice(40), "Question 31"].toSorted(),
+          );
+          expect(drafted.find((entry) => entry.subject === "Question 31")?.draft).toBeNull();
+        }),
+      );
+    });
+  });
+
   it.live("handles held-back mail once an agent signs in", () => {
     const claude = new FakeAgent("claude", labelling({}));
     claude.authenticated = false;
@@ -856,4 +917,129 @@ describe("automation health", () => {
       { automationRecheck: "500 millis" },
     );
   });
+});
+
+const idsOf = (turn: { readonly text: string } | undefined) =>
+  turn === undefined
+    ? []
+    : (
+        JSON.parse(
+          turn.text.slice(turn.text.indexOf("<emails>") + 8, turn.text.indexOf("</emails>")),
+        ) as ReadonlyArray<{ readonly id: MessageId }>
+      ).map((email) => email.id);
+
+const withSecondAccount = (client: Client) =>
+  Effect.gen(function* () {
+    yield* client["accounts.addImap"]({
+      ...input,
+      email: "jane.doe@example.com",
+      displayName: "Work",
+    });
+    yield* eventually(
+      client["messages.list"]({ scope: { _tag: "allInboxes" }, limit: 50 }).pipe(
+        Effect.map((result) => (result.messages.length === 2 ? true : undefined)),
+      ),
+    );
+  });
+
+const accountOf = (turn: { readonly text: string } | undefined) =>
+  Effect.gen(function* () {
+    const store = yield* MailStore;
+    const [message] = yield* store.getMessages(idsOf(turn).slice(0, 1));
+    return message?.summary.accountId;
+  });
+
+describe("automation per account", () => {
+  it.live(
+    "starts the second account's check after the current turn of the first, one turn at a time",
+    () => {
+      const release = Deferred.makeUnsafe<void>();
+      const answer = labelling({});
+      let active = 0;
+      let most = 0;
+      const claude = new FakeAgent("claude", (turn, n) => {
+        if (!isTriage(turn.text)) return answer(turn, n);
+        const first = triageTurns(claude).length === 1;
+        return Stream.unwrap(
+          Effect.gen(function* () {
+            active++;
+            most = Math.max(most, active);
+            yield* first ? Deferred.await(release) : Effect.sleep("20 millis");
+            return answer(turn, n).pipe(
+              Stream.ensuring(
+                Effect.sync(() => {
+                  active--;
+                }),
+              ),
+            );
+          }),
+        );
+      });
+      const mail = Array.from({ length: 45 }, (_, index) => `Mail ${index + 1}`);
+      return withAutomation(claude, (client, fake) =>
+        Effect.gen(function* () {
+          const automation = yield* MailAutomation;
+          yield* withSecondAccount(client);
+          yield* switchOn(client, { autoTriage: true });
+          mail.forEach((subject) =>
+            fake.deliver("INBOX", subject, { from: jane, date: new Date() }),
+          );
+          fake.signal();
+          yield* eventually(
+            Effect.sync(() => (triageTurns(claude).length === 1 ? true : undefined)),
+          );
+          yield* eventually(
+            SubscriptionRef.get(automation.report).pipe(
+              Effect.map((report) => (report.working === 2 ? true : undefined)),
+            ),
+          );
+          yield* Effect.sleep("100 millis");
+          yield* Deferred.succeed(release, undefined);
+          yield* eventually(
+            Effect.sync(() => (triageTurns(claude).length >= 4 ? true : undefined)),
+          );
+          yield* settle;
+
+          const turns = triageTurns(claude);
+          const accounts = yield* Effect.forEach(turns, accountOf);
+          expect(turns).toHaveLength(4);
+          expect(accounts[1]).not.toBe(accounts[0]);
+          expect(accounts[2]).toBe(accounts[0]);
+          expect(accounts[3]).toBe(accounts[1]);
+          expect(turns.map((turn) => idsOf(turn).length)).toEqual([40, 40, 5, 5]);
+          expect(most).toBe(1);
+          expect((yield* SubscriptionRef.get(automation.report)).working).toBe(0);
+        }),
+      );
+    },
+    20_000,
+  );
+
+  it.live(
+    "triages only later mail of both accounts when it is turned on during their checks",
+    () => {
+      const claude = new FakeAgent("claude", labelling({}));
+      return withAutomation(claude, (client, fake) =>
+        Effect.gen(function* () {
+          yield* withSecondAccount(client);
+          fake.deliver("INBOX", "While it was off", { from: jane, date: new Date() });
+          fake.signal();
+          yield* switchOn(client, { autoTriage: true });
+          yield* settle;
+          expect(claude.turns).toHaveLength(0);
+
+          fake.deliver("INBOX", "Lunch on Friday?", { from: jane, date: new Date() });
+          fake.signal();
+          yield* eventually(
+            Effect.sync(() => (triageTurns(claude).length === 2 ? true : undefined)),
+          );
+          yield* settle;
+          const turns = triageTurns(claude);
+          expect(turns.map(subjectsOf)).toEqual([["Lunch on Friday?"], ["Lunch on Friday?"]]);
+          const accounts = yield* Effect.forEach(turns, accountOf);
+          expect(accounts[0]).not.toBe(accounts[1]);
+        }),
+      );
+    },
+  );
 });

@@ -11,6 +11,7 @@ import type {
   MessageId,
   ThreadDetail,
   ThreadId,
+  ThreadItemId,
 } from "@kinglet/contracts";
 import { Deferred, Effect, Fiber, Layer, Option, type Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
@@ -32,15 +33,18 @@ import {
   RULE_NO_SEND_REFUSAL,
   RULE_READ_ONLY_REFUSAL,
 } from "../src/agents/mcp/MailTools.ts";
+import { AgentStore } from "../src/agents/AgentStore.ts";
+import { AgentThreads, type EndedRun } from "../src/agents/AgentThreads.ts";
 import { McpRoute } from "../src/agents/mcp/McpRoute.ts";
 import { ruleRunPrompt, ruleRunText } from "../src/agents/rulePrompt.ts";
+import { ShutdownSignal } from "../src/config/ShutdownSignal.ts";
 import { MailStore } from "../src/mail/MailStore.ts";
 import { LOAD_BATCH, MailSync } from "../src/mail/MailSync.ts";
 import { FakeAgent, reply } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
 import { call, connect, messageIdOf } from "./support/mcpClient.ts";
-import { buildTestApp, makeTempHome, makeTestApp } from "./support/testApp.ts";
+import { buildTestApp, makeTempHome, makeTestApp, type TestAppOptions } from "./support/testApp.ts";
 
 const SINCE = "2026-01-01T00:00:00.000Z" as IsoDateTime;
 const news = { name: "Weekly News", address: "news@example.org" };
@@ -167,7 +171,9 @@ const seeded = () => {
 };
 
 const withRules = <A, E>(
-  body: (harness: Harness) => Effect.Effect<A, E, Scope.Scope | MailStore>,
+  body: (
+    harness: Harness,
+  ) => Effect.Effect<A, E, Scope.Scope | MailStore | AgentStore | AgentThreads>,
   options: {
     readonly agentReady?: boolean;
     readonly others?: ReadonlyArray<FakeAgent>;
@@ -175,6 +181,7 @@ const withRules = <A, E>(
     readonly fake?: FakeMailServer;
     readonly home?: string;
     readonly setup?: boolean;
+    readonly app?: Pick<TestAppOptions, "shutdownSignal">;
   } = {},
 ) => {
   const fake = options.fake ?? seeded();
@@ -185,6 +192,7 @@ const withRules = <A, E>(
       fake,
       agents: [agent.adapter, ...(options.others ?? []).map((other) => other.adapter)],
       ...(options.home === undefined ? {} : { home: options.home }),
+      ...options.app,
     },
     AgentMcp.layer,
   );
@@ -1208,4 +1216,322 @@ describe("rule prompt", () => {
     expect(prompt).toContain("- Archive of jane@example.com, folderId archive");
     expect(prompt).toContain("- Inbox of jane@example.org, folderId inbox");
   });
+});
+
+const onNewMail = newsletters({ onNewMail: true });
+
+const newMailThread = Effect.gen(function* () {
+  const agents = yield* AgentStore;
+  return yield* agents.insertThread({
+    provider: "claude",
+    mode: "approval-required",
+    title: onNewMail.name,
+    contextMessageId: null,
+    ruleId: onNewMail.id,
+  });
+});
+
+const newMailRun = (harness: Harness, subject: string) =>
+  Effect.gen(function* () {
+    const store = yield* MailStore;
+    const inbox = yield* inboxScope(harness.client);
+    if (inbox._tag !== "mailbox") return yield* Effect.die("no inbox");
+    const message = (yield* store.inboxMessagesAbove(inbox.mailboxId, 0)).find(
+      (entry) => entry.summary.subject === subject,
+    );
+    if (message === undefined) return yield* Effect.die(`no message ${subject}`);
+    return {
+      text: `Run on new mail "${subject}"`,
+      run: { ruleId: onNewMail.id, scope: { messageIds: [message.summary.id] } },
+    };
+  });
+
+const queueNewMail = (harness: Harness, threadId: ThreadId, jobId: string, subject: string) =>
+  Effect.gen(function* () {
+    const agents = yield* AgentStore;
+    const { text, run } = yield* newMailRun(harness, subject);
+    return yield* agents.enqueue(threadId, text, run, jobId);
+  });
+
+const collectEnded = Effect.gen(function* () {
+  const threads = yield* AgentThreads;
+  const ended: Array<EndedRun> = [];
+  yield* threads.runEnded.pipe(
+    Stream.runForEach((run) => Effect.sync(() => ended.push(run))),
+    Effect.forkScoped,
+  );
+  yield* Effect.sleep("50 millis");
+  return ended;
+});
+
+const runMessages = (detail: ThreadDetail) =>
+  detail.items.flatMap((item) =>
+    item._tag === "UserMessage"
+      ? [{ jobId: item.jobId ?? null, outcome: item.outcome ?? null }]
+      : [],
+  );
+
+const noticesOf = (detail: ThreadDetail) =>
+  detail.items.flatMap((item) => (item._tag === "Notice" ? [item.text] : []));
+
+describe("outcomes of runs on new mail", () => {
+  it.live("records succeeded, failed and cancelled once each", () =>
+    withRules((harness) =>
+      Effect.gen(function* () {
+        const threads = yield* AgentThreads;
+        const ended = yield* collectEnded;
+        yield* harness.saveRules([onNewMail]);
+        const thread = yield* newMailThread;
+        yield* queueNewMail(harness, thread.id, "job-1", "Your statement");
+        yield* queueNewMail(harness, thread.id, "job-2", "Lunch on Thursday?");
+        yield* queueNewMail(harness, thread.id, "job-3", "Your statement");
+        yield* threads.startQueued(thread.id, { newMailOnly: true });
+        yield* harness.turn(1);
+        yield* harness.finish;
+        yield* harness.turn(2);
+        yield* harness.crash;
+        yield* harness.turn(3);
+        yield* harness.client["threads.interrupt"]({ threadId: thread.id });
+        const detail = yield* idle(harness, thread.id);
+        expect(runMessages(detail)).toEqual([
+          { jobId: "job-1", outcome: "succeeded" },
+          { jobId: "job-2", outcome: "failed" },
+          { jobId: "job-3", outcome: "cancelled" },
+        ]);
+        yield* eventually(Effect.sync(() => (ended.length === 3 ? true : undefined)));
+        yield* Effect.sleep("100 millis");
+        expect(ended).toEqual([
+          { jobId: "job-1", threadId: thread.id, outcome: "succeeded" },
+          { jobId: "job-2", threadId: thread.id, outcome: "failed" },
+          { jobId: "job-3", threadId: thread.id, outcome: "cancelled" },
+        ]);
+      }),
+    ),
+  );
+
+  it.live("keeps the job id when sent right away and records skipped once its rule is gone", () =>
+    withRules((harness) =>
+      Effect.gen(function* () {
+        const threads = yield* AgentThreads;
+        const ended = yield* collectEnded;
+        yield* harness.saveRules([onNewMail]);
+        const thread = yield* newMailThread;
+        const now = yield* queueNewMail(harness, thread.id, "job-1", "Your statement");
+        yield* harness.client["threads.sendQueued"]({ threadId: thread.id, queuedId: now.id });
+        yield* harness.turn(1);
+        yield* harness.finish;
+        yield* idle(harness, thread.id);
+
+        yield* queueNewMail(harness, thread.id, "job-2", "Lunch on Thursday?");
+        yield* harness.saveRules([]);
+        yield* threads.startQueued(thread.id, { newMailOnly: true });
+        const detail = yield* idle(harness, thread.id);
+        expect(detail.thread.queued).toEqual([]);
+        expect(runMessages(detail)).toEqual([{ jobId: "job-1", outcome: "succeeded" }]);
+        expect(detail.items.at(-1)).toMatchObject({
+          _tag: "Notice",
+          text: '"Run on new mail "Lunch on Thursday?"" did not start: the rule was deleted.',
+          jobId: "job-2",
+          outcome: "skipped",
+        });
+        expect(harness.agent.turns).toHaveLength(1);
+        yield* eventually(Effect.sync(() => (ended.length === 2 ? true : undefined)));
+        expect(ended).toEqual([
+          { jobId: "job-1", threadId: thread.id, outcome: "succeeded" },
+          { jobId: "job-2", threadId: thread.id, outcome: "skipped" },
+        ]);
+      }),
+    ),
+  );
+
+  it.live(
+    "records nothing when Kinglet closes during the run, which starts again with its job id",
+    () => {
+      const home = makeTempHome();
+      const fake = seeded();
+      const gated = gatedAgent();
+      const signal = { received: false };
+      const shutdownSignal = Layer.succeed(ShutdownSignal, { received: () => signal.received });
+      return Effect.gen(function* () {
+        const threadId = yield* withRules(
+          (harness) =>
+            Effect.gen(function* () {
+              const threads = yield* AgentThreads;
+              const ended = yield* collectEnded;
+              yield* harness.saveRules([onNewMail]);
+              const thread = yield* newMailThread;
+              yield* queueNewMail(harness, thread.id, "job-1", "Your statement");
+              yield* threads.startQueued(thread.id, { newMailOnly: true });
+              yield* harness.turn(1);
+              signal.received = true;
+              yield* harness.crash;
+              yield* Effect.sleep("200 millis");
+              expect(runMessages(yield* harness.detail(thread.id))).toEqual([
+                { jobId: "job-1", outcome: null },
+              ]);
+              expect(ended).toEqual([]);
+              return thread.id;
+            }),
+          { fake, home, gated, app: { shutdownSignal } },
+        );
+        yield* withRules(
+          (harness) =>
+            Effect.gen(function* () {
+              yield* harness.turn(2);
+              yield* gated.finishTurn(2);
+              const detail = yield* idle(harness, threadId);
+              expect(runMessages(detail)).toEqual([
+                { jobId: "job-1", outcome: null },
+                { jobId: "job-1", outcome: "succeeded" },
+              ]);
+              expect(noticesOf(detail)).toEqual([
+                "Kinglet was closed during this run, so it starts again.",
+              ]);
+            }),
+          { fake, home, gated, setup: false },
+        );
+      });
+    },
+    20_000,
+  );
+
+  it.live(
+    "records skipped for a cut-off run whose messages went to Trash before the restart",
+    () => {
+      const home = makeTempHome();
+      const fake = seeded();
+      const gated = gatedAgent();
+      const signal = { received: false };
+      const shutdownSignal = Layer.succeed(ShutdownSignal, { received: () => signal.received });
+      return Effect.gen(function* () {
+        const threadId = yield* withRules(
+          (harness) =>
+            Effect.gen(function* () {
+              const threads = yield* AgentThreads;
+              yield* harness.saveRules([onNewMail]);
+              const thread = yield* newMailThread;
+              const queued = yield* queueNewMail(harness, thread.id, "job-1", "Your statement");
+              yield* threads.startQueued(thread.id, { newMailOnly: true });
+              yield* harness.turn(1);
+              signal.received = true;
+              yield* harness.crash;
+              yield* Effect.sleep("200 millis");
+              const messageIds =
+                queued.run !== undefined && "messageIds" in queued.run.scope
+                  ? queued.run.scope.messageIds
+                  : [];
+              yield* harness.client["messages.delete"]({ messageIds: [...messageIds] });
+              return thread.id;
+            }),
+          { fake, home, gated, app: { shutdownSignal } },
+        );
+        fake.deliver("INBOX", "Your next statement", { from: bank, date: march(7) });
+        yield* withRules(
+          (harness) =>
+            Effect.gen(function* () {
+              yield* Effect.sleep("300 millis");
+              const detail = yield* idle(harness, threadId);
+              expect(harness.agent.turns).toHaveLength(1);
+              expect(detail.items.at(-1)).toMatchObject({
+                _tag: "Notice",
+                text: '"Run on new mail "Your statement"" did not start again: its messages are gone.',
+                jobId: "job-1",
+                outcome: "skipped",
+              });
+            }),
+          { fake, home, gated, setup: false },
+        );
+      });
+    },
+    20_000,
+  );
+
+  it.live(
+    "does not start a run again whose outcome was recorded before the status changed",
+    () => {
+      const home = makeTempHome();
+      const fake = seeded();
+      const gated = gatedAgent();
+      return Effect.gen(function* () {
+        const threadId = yield* withRules(
+          (harness) =>
+            Effect.gen(function* () {
+              const threads = yield* AgentThreads;
+              const agents = yield* AgentStore;
+              yield* harness.saveRules([onNewMail]);
+              const thread = yield* newMailThread;
+              yield* queueNewMail(harness, thread.id, "job-1", "Your statement");
+              yield* threads.startQueued(thread.id, { newMailOnly: true });
+              yield* harness.turn(1);
+              yield* harness.finish;
+              yield* idle(harness, thread.id);
+              yield* agents.setStatus(thread.id, { _tag: "running" });
+              return thread.id;
+            }),
+          { fake, home, gated },
+        );
+        yield* withRules(
+          (harness) =>
+            Effect.gen(function* () {
+              yield* Effect.sleep("300 millis");
+              const detail = yield* idle(harness, threadId);
+              expect(harness.agent.turns).toHaveLength(1);
+              expect(detail.thread.queued).toEqual([]);
+              expect(runMessages(detail)).toEqual([{ jobId: "job-1", outcome: "succeeded" }]);
+              expect(noticesOf(detail)).toEqual([]);
+            }),
+          { fake, home, gated, setup: false },
+        );
+      });
+    },
+    20_000,
+  );
+
+  it.live(
+    "starts a cut-off run once when its entry was still in the queue",
+    () => {
+      const home = makeTempHome();
+      const fake = seeded();
+      const gated = gatedAgent();
+      return Effect.gen(function* () {
+        const threadId = yield* withRules(
+          (harness) =>
+            Effect.gen(function* () {
+              const agents = yield* AgentStore;
+              yield* harness.saveRules([onNewMail]);
+              const thread = yield* newMailThread;
+              const queued = yield* queueNewMail(harness, thread.id, "job-1", "Your statement");
+              yield* agents.putItem(thread.id, {
+                _tag: "UserMessage",
+                id: "item-1" as ThreadItemId,
+                text: queued.text,
+                ...(queued.run === undefined ? {} : { run: queued.run }),
+                jobId: "job-1",
+                createdAt: queued.createdAt,
+              });
+              yield* agents.setStatus(thread.id, { _tag: "running" });
+              return thread.id;
+            }),
+          { fake, home, gated },
+        );
+        yield* withRules(
+          (harness) =>
+            Effect.gen(function* () {
+              yield* harness.turn(1);
+              yield* gated.finishTurn(1);
+              const detail = yield* idle(harness, threadId);
+              yield* Effect.sleep("200 millis");
+              expect(harness.agent.turns).toHaveLength(1);
+              expect(detail.thread.queued).toEqual([]);
+              expect(runMessages(detail)).toEqual([
+                { jobId: "job-1", outcome: null },
+                { jobId: "job-1", outcome: "succeeded" },
+              ]);
+            }),
+          { fake, home, gated, setup: false },
+        );
+      });
+    },
+    20_000,
+  );
 });

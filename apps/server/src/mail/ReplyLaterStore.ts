@@ -292,9 +292,56 @@ const make = Effect.gen(function* () {
       ? Effect.void
       : sql`
           UPDATE reply_later SET draft_status = 'pending', draft_text = '', draft_error = NULL,
-            draft_provider = ${provider}, draft_for = NULL, draft_updated_at = ${at}
+            draft_provider = ${provider}, draft_for = NULL, draft_updated_at = ${at}, draft_auto = 0
           WHERE ${sql.in("id", ids)}
         `.pipe(Effect.asVoid, orDie);
+
+  const setAutoDraftPending = (id: ReplyLaterId, provider: AgentProviderKind, at: IsoDateTime) =>
+    sql<{ readonly id: string }>`
+      UPDATE reply_later SET draft_status = 'pending', draft_text = '', draft_error = NULL,
+        draft_provider = ${provider}, draft_for = NULL, draft_updated_at = ${at}, draft_auto = 1
+      WHERE id = ${id} AND draft_status IS NOT 'pending'
+      RETURNING id
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      orDie,
+    );
+
+  const clearAutoDrafts = (ids: ReadonlyArray<ReplyLaterId>) =>
+    ids.length === 0
+      ? Effect.void
+      : sql`
+          UPDATE reply_later SET draft_status = NULL, draft_text = NULL, draft_error = NULL,
+            draft_provider = NULL, draft_for = NULL, draft_updated_at = NULL, draft_auto = 0
+          WHERE ${sql.in("id", ids)} AND draft_status = 'pending' AND draft_auto = 1
+        `.pipe(Effect.asVoid, orDie);
+
+  const deleteAutoDraftEntries = (ids: ReadonlyArray<ReplyLaterId>) =>
+    ids.length === 0
+      ? Effect.void
+      : sql`
+          DELETE FROM reply_later
+          WHERE ${sql.in("id", ids)} AND draft_status = 'pending' AND draft_auto = 1
+        `.pipe(Effect.asVoid, orDie);
+
+  const pendingDrafts = sql<{
+    readonly id: string;
+    readonly draft_provider: string;
+    readonly draft_auto: number;
+  }>`
+    SELECT id, draft_provider, draft_auto FROM reply_later
+    WHERE draft_status = 'pending' AND draft_provider IS NOT NULL
+    ORDER BY draft_updated_at, rowid
+  `.pipe(
+    Effect.map((rows) =>
+      rows.map((row) => ({
+        id: row.id as ReplyLaterId,
+        provider: row.draft_provider as AgentProviderKind,
+        auto: row.draft_auto === 1,
+      })),
+    ),
+    orDie,
+  );
 
   const setDraftResult = (id: ReplyLaterId, result: DraftResult) =>
     Effect.gen(function* () {
@@ -348,6 +395,10 @@ const make = Effect.gen(function* () {
     extendHeaders,
     removeRepliedInSent,
     setDraftPending,
+    setAutoDraftPending,
+    clearAutoDrafts,
+    deleteAutoDraftEntries,
+    pendingDrafts,
     setDraftResult,
     clearDraft,
     clearPendingDrafts,

@@ -1,12 +1,25 @@
 import { it } from "@effect/vitest";
-import type { AssistantThread, ThreadId } from "@kinglet/contracts";
-import { Effect, Queue, Stream } from "effect";
+import type {
+  AssistantThread,
+  IsoDateTime,
+  MailRuleId,
+  MessageId,
+  QueuedMessage,
+  ThreadId,
+  ThreadItemId,
+} from "@kinglet/contracts";
+import { Deferred, Effect, Fiber, Layer, Queue, type Scope, Stream } from "effect";
+import { SqlClient } from "effect/sql";
+import * as NodePath from "node:path";
 import { describe, expect } from "vitest";
 import type { RuntimeEvent } from "../src/agents/AgentProvider.ts";
+import { AgentStore } from "../src/agents/AgentStore.ts";
+import { AgentThreads, type EndedRun } from "../src/agents/AgentThreads.ts";
+import { makeSqlLayer } from "../src/persistence/Sql.ts";
 import { FakeAgent } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, makeClient, type Client } from "./support/mailClient.ts";
-import { makeTestApp } from "./support/testApp.ts";
+import { makeTempHome, makeTestApp } from "./support/testApp.ts";
 
 const gated = (release: Queue.Queue<void>) => (_input: unknown, turn: number) =>
   Stream.concat(
@@ -144,5 +157,135 @@ describe("message queue", () => {
         expect(missing.reason).toBe("notFound");
       }),
     ),
+  );
+});
+
+const ruleId = "rule-newsletters" as MailRuleId;
+
+const job = (jobId: string, n = 1): QueuedMessage & { readonly jobId: string } => ({
+  id: `queued-${jobId}-${n}` as ThreadItemId,
+  jobId,
+  text: 'Run on new mail "This week in news"',
+  run: { ruleId, scope: { messageIds: ["message-1" as MessageId] } },
+  createdAt: "2026-12-19T09:00:00.000Z" as IsoDateTime,
+});
+
+const ruleThread = Effect.gen(function* () {
+  const store = yield* AgentStore;
+  return yield* store.insertThread({
+    provider: "claude",
+    mode: "approval-required",
+    title: "Newsletters",
+    contextMessageId: null,
+    ruleId,
+  });
+});
+
+const withStore = <A, E>(
+  body: Effect.Effect<A, E, AgentStore | SqlClient.SqlClient | Scope.Scope>,
+) =>
+  body.pipe(
+    Effect.scoped,
+    Effect.provide(
+      AgentStore.layer.pipe(
+        Layer.provideMerge(makeSqlLayer(NodePath.join(makeTempHome(), "kinglet.sqlite"))),
+      ),
+    ),
+  );
+
+describe("jobs in the queue", () => {
+  it.live("holds a job once, also when recovery queues it again first", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* AgentStore;
+        const thread = yield* ruleThread;
+        const first = job("job-1");
+        expect(yield* store.enqueueJob(thread.id, first)).toBe(true);
+        expect(yield* store.enqueueJob(thread.id, job("job-1", 2))).toBe(false);
+        expect(yield* store.enqueue(thread.id, first.text, first.run, "job-1")).toEqual(first);
+        expect(yield* store.enqueueFirst(thread.id, first.text, first.run, "job-1")).toEqual(first);
+        const second = yield* store.enqueueFirst(thread.id, first.text, first.run, "job-2");
+        yield* store.enqueue(thread.id, "Later");
+        yield* store.enqueue(thread.id, "Later");
+        const queue = yield* store.listQueued(thread.id);
+        expect(queue.map((message) => message.jobId ?? null)).toEqual([
+          "job-2",
+          "job-1",
+          null,
+          null,
+        ]);
+        expect(queue[0]).toEqual(second);
+      }),
+    ),
+  );
+
+  it.live("loses no entry when an update waits for a transaction that holds the queue lock", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* AgentStore;
+        const sql = yield* SqlClient.SqlClient;
+        const thread = yield* ruleThread;
+        const entered = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        const committing = yield* store.queueLock
+          .withPermits(1)(
+            sql.withTransaction(
+              Effect.gen(function* () {
+                yield* store.enqueueJob(thread.id, job("job-1"));
+                yield* Deferred.succeed(entered, undefined);
+                yield* Deferred.await(finish);
+              }),
+            ),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        let done = false;
+        const waiting = yield* store.enqueue(thread.id, "Later").pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              done = true;
+            }),
+          ),
+          Effect.forkChild,
+        );
+        yield* Effect.sleep("100 millis");
+        expect(done).toBe(false);
+        yield* Deferred.succeed(finish, undefined);
+        yield* Fiber.join(committing);
+        yield* Fiber.join(waiting);
+        const queue = yield* store.listQueued(thread.id);
+        expect(queue.map((message) => message.jobId ?? message.text)).toEqual(["job-1", "Later"]);
+      }),
+    ),
+  );
+
+  it.live("records a run on new mail removed from the queue as cancelled", () =>
+    Effect.gen(function* () {
+      const client = yield* makeClient;
+      const store = yield* AgentStore;
+      const threads = yield* AgentThreads;
+      const ended: Array<EndedRun> = [];
+      yield* threads.runEnded.pipe(
+        Stream.runForEach((run) => Effect.sync(() => ended.push(run))),
+        Effect.forkScoped,
+      );
+      yield* Effect.sleep("50 millis");
+      const thread = yield* ruleThread;
+      const waiting = job("job-1");
+      yield* store.enqueueJob(thread.id, waiting);
+      yield* client["threads.unqueue"]({ threadId: thread.id, queuedId: waiting.id });
+      const detail = yield* client["threads.get"]({ threadId: thread.id });
+      expect(detail.thread.queued).toEqual([]);
+      expect(detail.items).toMatchObject([
+        {
+          _tag: "Notice",
+          text: '"Run on new mail "This week in news"" was removed from the queue.',
+          jobId: "job-1",
+          outcome: "cancelled",
+        },
+      ]);
+      yield* eventually(Effect.sync(() => (ended.length > 0 ? true : undefined)));
+      expect(ended).toEqual([{ jobId: "job-1", threadId: thread.id, outcome: "cancelled" }]);
+    }).pipe(Effect.scoped, Effect.provide(makeTestApp({ fake: new FakeMailServer() }))),
   );
 });
