@@ -4,10 +4,12 @@ import {
   replyHeadersOf,
   snoozeOptions,
   type Account,
+  type DraftId,
   type IsoDateTime,
   type MessageDetail,
   type MessageId,
   type ReplyLaterEntry,
+  type SavedDraft,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -22,7 +24,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useDraftStore } from "../../hooks/useDrafts.ts";
 import { useNow } from "../../hooks/useNow.ts";
 import { useReplyLater } from "../../hooks/useReplyLater.ts";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
@@ -38,8 +41,11 @@ import {
   type FocusState,
 } from "../../lib/focusReply.ts";
 import { displayName, formatFullDate } from "../../lib/format.ts";
+import { composeFromSaved, findReplyDraft } from "../../state/drafts.ts";
 import {
   accountsAtom,
+  draftsAtom,
+  getDraftAtom,
   messageDetailAtom,
   noticeAtom,
   snoozeAtom,
@@ -56,7 +62,7 @@ import {
 } from "../../state/replyLater.ts";
 import { Button } from "../ui/Button.tsx";
 import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
-import { ComposeForm, sameCompose } from "./ComposeDialog.tsx";
+import { ComposeForm, closedNotice, sameCompose } from "./ComposeDialog.tsx";
 import { HtmlBody, PlainTextBody } from "./EmailBody.tsx";
 import { draftStatusText } from "./ReplyLaterBar.tsx";
 
@@ -70,6 +76,8 @@ export const retarget = (
   latest: ComposeState,
   next: ComposeState,
 ): ComposeState | null => (sameCompose(initial, latest) ? next : null);
+
+export const KEPT_NOTICE = "Reply kept in Drafts";
 
 export const summaryText = (counts: Record<FocusOutcome, number>) =>
   (
@@ -255,45 +263,78 @@ function DraftControls(props: {
   );
 }
 
+function useSavedReply(detail: MessageDetail | null) {
+  const list = useAtomValue(draftsAtom);
+  const store = useDraftStore();
+  const getDraft = useAtomSet(getDraftAtom, { mode: "promiseExit" });
+  const [saved, setSaved] = useState<SavedDraft | null | undefined>(undefined);
+  const started = useRef(false);
+  const lookUp = useEffectEvent(async (shown: MessageDetail) => {
+    const match = AsyncResult.isSuccess(list) ? findReplyDraft(list.value, shown) : null;
+    if (match === null) {
+      setSaved(null);
+      return;
+    }
+    const exit = await getDraft({ payload: { id: match.id } });
+    setSaved(Exit.isSuccess(exit) && exit.value !== null ? store.adopt(exit.value) : null);
+  });
+  const ready = detail !== null && AsyncResult.isNotInitial(list);
+  useEffect(() => {
+    if (!ready || detail === null || started.current) return;
+    started.current = true;
+    void lookUp(detail);
+  }, [ready, detail]);
+  return saved;
+}
+
 function ReplyPane(props: {
   readonly entry: ReplyLaterEntry;
   readonly detail: MessageDetail | null;
   readonly account: Account | undefined;
   readonly onSent: () => void;
   readonly onExit: () => void;
-  readonly onDirtyChange: (dirty: boolean) => void;
+  readonly onDraftChange: (id: DraftId | null) => void;
 }) {
   const [loaded, setLoaded] = useState(props.detail);
   if (props.detail !== null && props.detail !== loaded) setLoaded(props.detail);
   const detail = props.detail ?? loaded;
-  if (detail === null || props.account === undefined) {
+  const saved = useSavedReply(detail);
+  if (detail === null || props.account === undefined || saved === undefined) {
     return <p className="p-6 text-sm text-muted">Loading…</p>;
   }
-  return <ReplyEditor {...props} detail={detail} account={props.account} />;
+  return <ReplyEditor {...props} detail={detail} account={props.account} saved={saved} />;
 }
 
 function ReplyEditor(props: {
   readonly entry: ReplyLaterEntry;
   readonly detail: MessageDetail;
   readonly account: Account;
+  readonly saved: SavedDraft | null;
   readonly onSent: () => void;
   readonly onExit: () => void;
-  readonly onDirtyChange: (dirty: boolean) => void;
+  readonly onDraftChange: (id: DraftId | null) => void;
 }) {
   const { entry, detail, account } = props;
   const draftText = entry.draft?.status === "ready" ? entry.draft.text : null;
+  const setNotice = useAtomSet(noticeAtom);
   const [mode, setMode] = useState<"reply" | "replyAll">("reply");
   const [version, setVersion] = useState(0);
-  const [initial, setInitial] = useState(() => composeFor(detail, account, "reply", draftText));
+  const [initial, setInitial] = useState(() =>
+    props.saved === null
+      ? composeFor(detail, account, "reply", draftText)
+      : composeFromSaved(props.saved),
+  );
   const [latest, setLatest] = useState(initial);
   const [target, setTarget] = useState(detail.summary.id);
   const [pendingDraft, setPendingDraft] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
-  const { onDirtyChange } = props;
+  const draftId = latest.draftId ?? null;
+  const kept = dirty || draftId !== null;
+  const { onDraftChange } = props;
   useEffect(() => {
-    onDirtyChange(dirty);
-    return () => onDirtyChange(false);
-  }, [dirty, onDirtyChange]);
+    onDraftChange(draftId);
+    return () => onDraftChange(null);
+  }, [draftId, onDraftChange]);
 
   const restart = (next: ComposeState) => {
     setInitial(next);
@@ -303,7 +344,7 @@ function ReplyEditor(props: {
 
   if (target !== detail.summary.id) {
     setTarget(detail.summary.id);
-    const fresh = dirty
+    const fresh = kept
       ? null
       : retarget(initial, latest, composeFor(detail, account, mode, draftText));
     if (fresh !== null) restart(fresh);
@@ -322,7 +363,7 @@ function ReplyEditor(props: {
   };
 
   const applyDraft = (text: string) => {
-    if (dirty) setPendingDraft(text);
+    if (kept) setPendingDraft(text);
     else replaceWithDraft(text);
   };
 
@@ -362,11 +403,19 @@ function ReplyEditor(props: {
         key={`${entry.id}:${version}`}
         initial={initial}
         replyTo={{ messageId: detail.summary.id, headers: replyHeadersOf(detail) }}
+        saving
         onClose={props.onExit}
         onSent={props.onSent}
         onChange={(value) => {
           setLatest(value);
+          if ((value.draftId ?? null) !== (initial.draftId ?? null))
+            setInitial({ ...initial, draftId: value.draftId ?? null });
           if (!sameCompose(initial, value)) setDirty(true);
+        }}
+        onEnded={(text) => {
+          setNotice({ id: Date.now(), text });
+          setDirty(false);
+          restart(composeFor(detail, account, mode, draftText));
         }}
         showDiscard={false}
       />
@@ -393,7 +442,7 @@ function FocusItem(props: {
   readonly accounts: ReadonlyArray<Account>;
   readonly onOutcome: (outcome: FocusOutcome) => void;
   readonly onExit: () => void;
-  readonly onDirtyChange: (dirty: boolean) => void;
+  readonly onDraftChange: (id: DraftId | null) => void;
 }) {
   const { entry } = props;
   const detail = AsyncResult.getOrElse(
@@ -437,7 +486,7 @@ function FocusItem(props: {
           account={props.accounts.find((account) => account.id === entry.accountId)}
           onSent={() => props.onOutcome("sent")}
           onExit={props.onExit}
-          onDirtyChange={props.onDirtyChange}
+          onDraftChange={props.onDraftChange}
         />
       </div>
     </>
@@ -493,20 +542,25 @@ export function FocusReply() {
 
   const popup = useRef<HTMLDivElement>(null);
   const cancelDrafts = useAtomSet(cancelDraftsAtom, { mode: "promiseExit" });
-  const [confirming, setConfirming] = useState(false);
-  const dirty = useRef(false);
-  const markDirty = useCallback((value: boolean) => {
-    dirty.current = value;
+  const store = useDraftStore();
+  const setNotice = useAtomSet(noticeAtom);
+  const reply = useRef<DraftId | null>(null);
+  const trackReply = useCallback((value: DraftId | null) => {
+    reply.current = value;
   }, []);
+  const keepReply = () => {
+    const kept = reply.current;
+    reply.current = null;
+    if (kept === null) return;
+    void store.close(kept).then((status) => {
+      const text = closedNotice(status, KEPT_NOTICE);
+      if (text !== null) setNotice({ id: Date.now(), text });
+    });
+  };
   const exit = () => {
-    dirty.current = false;
-    setConfirming(false);
+    keepReply();
     setState(null);
     void cancelDrafts({ payload: undefined, reactivityKeys: replyLaterKeys });
-  };
-  const requestExit = () => {
-    if (dirty.current) setConfirming(true);
-    else exit();
   };
   const id = state === null ? null : currentId(state);
   const entry = id === null ? undefined : waiting.find((candidate) => candidate.id === id);
@@ -515,7 +569,7 @@ export function FocusReply() {
     <BaseDialog.Root
       open={state !== null}
       onOpenChange={(open) => {
-        if (!open) requestExit();
+        if (!open) exit();
       }}
     >
       <BaseDialog.Portal>
@@ -527,7 +581,7 @@ export function FocusReply() {
         >
           {state === null ? null : (
             <>
-              <FocusHeader state={state} entries={replyLater.entries} onExit={requestExit} />
+              <FocusHeader state={state} entries={replyLater.entries} onExit={exit} />
               {finished(state) ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
                   <Check className="size-8 text-accent" />
@@ -547,23 +601,16 @@ export function FocusReply() {
                   entry={entry}
                   accounts={accounts}
                   onExit={exit}
-                  onDirtyChange={markDirty}
-                  onOutcome={(outcome) => setState(record(state, outcome, available))}
+                  onDraftChange={trackReply}
+                  onOutcome={(outcome) => {
+                    if (outcome === "sent") reply.current = null;
+                    else keepReply();
+                    setState(record(state, outcome, available));
+                  }}
                 />
               )}
             </>
           )}
-          <ConfirmDialog
-            open={confirming}
-            onOpenChange={setConfirming}
-            title="Leave Focus & Reply?"
-            description="The reply you are writing is not saved anywhere."
-            confirmLabel="Leave"
-            onConfirm={() => {
-              exit();
-              return Promise.resolve(null);
-            }}
-          />
         </BaseDialog.Popup>
       </BaseDialog.Portal>
     </BaseDialog.Root>

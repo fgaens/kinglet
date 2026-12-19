@@ -313,8 +313,9 @@ icon reaches nothing: remove it, open the new address in Safari, add Kinglet aga
 | Signed out or revoked                 | Link this device; the app's cached files are deleted.                                                                                           |
 
 The app caches only its own code and icons, never mail; without the host nothing can be read or
-sent. New-mail notifications are not offered on iPhone and iPad yet: the bell and the Settings
-switch are hidden there.
+sent, and only a draft the host has not confirmed yet is kept (see [Drafts](#drafts)). New-mail
+notifications are not offered on iPhone and iPad yet: the bell and the Settings switch are hidden
+there.
 
 | Window                                                        | Layout                                                     |
 | ------------------------------------------------------------- | ---------------------------------------------------------- |
@@ -330,15 +331,46 @@ switch are hidden there.
 | Write                 | Compose fills the screen with Cancel and Send at the top, above the keyboard.                                  |
 | Links                 | `#/message/<id>` opens that message where it is now.                                                           |
 
-| Connection                           | What you see                                                                                             |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| A drop shorter than 2 seconds        | Nothing.                                                                                                 |
-| After 2 seconds                      | "Reconnecting…" at the top. Archive, Delete, Send and the other changes are disabled; nothing is queued. |
-| After 10 seconds, or no network      | "Can't reach Home Mac · Last contact 14:32 · Retry". The mail on screen stays.                           |
-| Back after more than 30 seconds away | The lists, counts and host health reload.                                                                |
+| Connection                           | What you see                                                                                                 |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| A drop shorter than 2 seconds        | Nothing.                                                                                                     |
+| After 2 seconds                      | "Reconnecting…" at the top. Archive, Delete, Send and the other changes are disabled; only draft saves wait. |
+| After 10 seconds, or no network      | "Can't reach Home Mac · Last contact 14:32 · Retry". The mail on screen stays.                               |
+| Back after more than 30 seconds away | The lists, counts and host health reload.                                                                    |
 
-The device keeps only the host's name and the time of the last contact (`kinglet.lastHost`), never
-mail, and forgets them on sign-out or revocation. An unsent message lives only in the open page.
+The device keeps the host's name and the time of the last contact (`kinglet.lastHost`) and its
+unconfirmed drafts (`kinglet.drafts`), and forgets them on sign-out or revocation.
+
+### Drafts
+
+Compose, Reply and Focus & Reply save what you write on the host, so a reply started on the
+iPhone can be finished on the Mac. **Drafts** in the sidebar (on a phone in Mailboxes) lists the
+open drafts of all accounts with the device and time of the last save. The account's IMAP Drafts
+folder is not used.
+
+| When                                                    | What happens                                                                                   |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Typing                                                  | Saved 1 second after you stop, at least every 5 seconds. The status next to Send says "Saved". |
+| Close, Esc, Cancel; Skip, Done, Snooze or Exit in Focus | Saved at once: "Draft saved" or "Reply kept in Drafts". Only **Delete draft** removes it.      |
+| App to the background, Cmd+Q on the Mac                 | Saved at once. The Mac app waits up to 2 seconds for the host before it quits.                 |
+| Reply to a message that has a draft reply               | The newest draft opens: "Continuing your draft from 14:32". Focus & Reply starts from it too.  |
+| Kinglet ends with compose open, back within 24 hours    | Compose opens again with the draft.                                                            |
+| Send                                                    | The host saves and sends in one step, also when the device disconnects, and never sends twice. |
+
+A reply you open and close untouched makes no draft. The host keeps every save. When another
+device changed, sent or deleted the draft meanwhile, your text becomes a new draft marked **Copy
+from Jane's iPhone** (the device that saved it), and compose says why: "Changed on Home Mac
+meanwhile. Your text is kept as a separate draft." Delete the one you don't want. An open draft
+without unsaved changes follows the other device: "Updated on Jane's iPhone · 14:32".
+
+Until the host confirms the latest text, the device keeps a copy in `localStorage` within about
+300 ms of a change; the status reads "Saved on this iPhone". When the connection returns it saves
+the copy and removes it. A device that is signed out or revoked loses copies it could not save.
+When the host stopped during a send and cannot find the message in Sent, the draft says "Kinglet
+stopped while sending this. Check Sent before sending it again."
+
+Limits: 1,000 open drafts, 256 KB of text and 10,000 characters per address field or subject.
+A sent or deleted draft is forgotten after 30 days; removing an account deletes its drafts.
 
 ## Mac app
 

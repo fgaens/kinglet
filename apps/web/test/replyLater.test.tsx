@@ -1,5 +1,7 @@
+import { RegistryContext, scheduleTask } from "@effect/atom-react";
 import type {
   AccountId,
+  DraftId,
   IsoDateTime,
   MailboxId,
   MessageDetail,
@@ -9,10 +11,16 @@ import type {
   ReplyLaterEntry,
   ReplyLaterId,
 } from "@kinglet/contracts";
+import { AsyncResult, AtomRegistry, type Atom } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { retarget, summaryText } from "../src/components/mail/FocusReply.tsx";
+import {
+  FocusReply,
+  KEPT_NOTICE,
+  retarget,
+  summaryText,
+} from "../src/components/mail/FocusReply.tsx";
 import {
   DraftBadge,
   ReplyLaterStrip,
@@ -32,15 +40,48 @@ import {
   startFocus,
   summary,
 } from "../src/lib/focusReply.ts";
-import { scopeKeys } from "../src/state/mail.ts";
+import { providersAtom } from "../src/state/agents.ts";
+import {
+  accountsAtom,
+  draftsAtom,
+  messageDetailAtom,
+  noticeAtom,
+  scopeKeys,
+} from "../src/state/mail.ts";
 import {
   entryIds,
+  focusReplyAtom,
   pileMessageIds,
   replyCandidates,
+  replyLaterAtom,
   rowReplyLater,
 } from "../src/state/replyLater.ts";
+import { savedDraft, summaryOf, type FakeDrafts } from "./support/drafts.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const drafts = vi.hoisted(() => ({ fake: null as FakeDrafts | null }));
+
+vi.mock("../src/state/mail.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/state/mail.ts")>();
+  const support = await import("./support/drafts.ts");
+  drafts.fake = support.fakeDrafts();
+  return { ...original, ...support.draftAtoms(drafts.fake) };
+});
+
+vi.mock("../src/state/replyLater.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/state/replyLater.ts")>();
+  const { Effect } = await import("effect");
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  return {
+    ...original,
+    replyLaterAtom: Atom.make(AsyncResult.success<ReadonlyArray<ReplyLaterEntry>>([])),
+    cancelDraftsAtom: Atom.fn(() => Effect.void),
+    removeFromReplyLaterAtom: Atom.fn(() => Effect.void),
+  };
+});
+
+const fake = () => drafts.fake!;
 
 const at = "2026-12-13T09:00:00.000Z" as IsoDateTime;
 const bob = { name: "Bob Doe", address: "bob@example.com" };
@@ -281,5 +322,232 @@ describe("Reply later in the message list", () => {
     expect(sameScope({ _tag: "replyLater" }, { _tag: "replyLater" })).toBe(true);
     expect(sameScope({ _tag: "replyLater" }, { _tag: "allInboxes" })).toBe(false);
     expect(scopeKeys({ _tag: "replyLater" })).toEqual(["messages:replyLater"]);
+  });
+});
+
+describe("Focus & Reply drafts", () => {
+  const account = {
+    id: "a1" as AccountId,
+    email: "jane@example.com",
+    displayName: "Jane Doe",
+    signature: "",
+    color: null,
+    preset: "custom",
+    auth: { _tag: "password" },
+    syncStatus: { _tag: "idle" },
+  };
+  const draftA = "6f1c2a3e-1b2c-4d5e-8f90-123456789abc" as DraftId;
+  const second = entry({
+    id: r2,
+    messageId: "m5" as MessageId,
+    messageIds: ["m5" as MessageId],
+    subject: "Quarterly report",
+  });
+  const newer: MessageDetail = {
+    ...detail,
+    summary: {
+      ...detail.summary,
+      id: "m2" as MessageId,
+      date: "2026-12-13T10:00:00.000Z" as IsoDateTime,
+    },
+    messageIdHeader: "<saturday@example.com>",
+    inReplyTo: "<lunch@example.com>",
+    references: ["<lunch@example.com>"],
+    text: "Or Saturday?",
+  };
+  const iphoneDraft = savedDraft({
+    id: draftA,
+    accountId: "a1" as AccountId,
+    to: "Bob Doe <bob@example.com>",
+    text: "Friday works for me\n\nOn Sun, Bob Doe wrote:\n> Shall we meet at noon?",
+    replyHeaders: { messageIdHeader: "<lunch@example.com>", references: [] },
+  });
+
+  let registry: AtomRegistry.AtomRegistry;
+
+  beforeEach(() => {
+    fake().reset();
+    localStorage.clear();
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
+    });
+    vi.setSystemTime(new Date("2026-12-19T14:40:00.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const wait = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+
+  const open = async (
+    options: {
+      readonly entries?: ReadonlyArray<ReplyLaterEntry>;
+      readonly saved?: ReadonlyArray<ReturnType<typeof savedDraft>>;
+    } = {},
+  ) => {
+    for (const saved of options.saved ?? []) fake().stored.set(saved.id, saved);
+    const entries = options.entries ?? [entry({}), second];
+    const values: ReadonlyArray<readonly [Atom.Atom<unknown>, unknown]> = [
+      [focusReplyAtom, startFocus(entries.map((item) => item.id))],
+      [replyLaterAtom, AsyncResult.success(entries)],
+      [accountsAtom, AsyncResult.success([account])],
+      [providersAtom, AsyncResult.success([])],
+      [draftsAtom, AsyncResult.success((options.saved ?? []).map(summaryOf))],
+      [messageDetailAtom("m1" as MessageId), AsyncResult.success(detail)],
+      [messageDetailAtom("m2" as MessageId), AsyncResult.success(newer)],
+    ];
+    registry = AtomRegistry.make({ initialValues: values, scheduleTask });
+    registry.mount(messageDetailAtom("m2" as MessageId));
+    render(
+      <RegistryContext.Provider value={registry}>
+        <FocusReply />
+      </RegistryContext.Provider>,
+    );
+    await wait(0);
+  };
+
+  const body = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+
+  const type = (text: string) =>
+    act(() => {
+      const element = body()!;
+      const value = `${text}${element.value}`;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        element,
+        value,
+      );
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+  const click = (text: string) =>
+    act(async () => {
+      [...document.querySelectorAll("button")]
+        .filter((button) => button.textContent?.trim() === text)
+        .at(-1)
+        ?.click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+  const notice = () => registry.get(noticeAtom)?.text ?? null;
+
+  const progress = () => document.querySelector('[aria-label="Progress"]')?.textContent ?? null;
+
+  it("keeps the reply on Skip and moves on", async () => {
+    await open();
+    type("Let me check my calendar");
+    await click("Skip");
+    expect(fake().saves).toHaveLength(1);
+    expect(fake().saves[0]).toMatchObject({
+      baseVersion: 0,
+      content: { accountId: "a1", replyToMessageId: "m1", to: "Bob Doe <bob@example.com>" },
+    });
+    expect(fake().saves[0]!.content.text.startsWith("Let me check my calendar")).toBe(true);
+    expect(notice()).toBe(KEPT_NOTICE);
+    expect(progress()).toBe("2 of 2");
+    expect(fake().sends).toEqual([]);
+  });
+
+  it("makes no draft for an untouched reply", async () => {
+    await open();
+    await click("Skip");
+    await wait(10_000);
+    expect(fake().saves).toEqual([]);
+    expect(notice()).toBeNull();
+    expect(progress()).toBe("2 of 2");
+  });
+
+  it("closes on Exit without asking and keeps the reply", async () => {
+    await open();
+    type("Friday is fine.");
+    await click("Exit");
+    expect(document.body.textContent).not.toContain("Leave Focus & Reply?");
+    expect(registry.get(focusReplyAtom)).toBeNull();
+    expect(fake().saves).toHaveLength(1);
+    expect(fake().saves[0]!.content.text.startsWith("Friday is fine.")).toBe(true);
+    expect(notice()).toBe(KEPT_NOTICE);
+  });
+
+  it("sends the reply through its draft", async () => {
+    await open();
+    type("Friday is fine.");
+    await wait(1_000);
+    await click("Send");
+    expect(fake().sends).toHaveLength(1);
+    expect(fake().sends[0]).toMatchObject({
+      id: fake().saves[0]!.id,
+      baseVersion: 1,
+      content: { replyToMessageId: "m1" },
+    });
+    expect(notice()).toBe("Message sent");
+    expect(progress()).toBe("2 of 2");
+  });
+
+  it("starts from the reply written on the iPhone and offers the AI draft with a confirmation", async () => {
+    await open({
+      entries: [entry({ draft: draft({ text: "Noon works." }) }), second],
+      saved: [iphoneDraft],
+    });
+    expect(fake().gets).toEqual([draftA]);
+    expect(body()?.value).toBe(iphoneDraft.text);
+    await click("Use draft");
+    expect(document.body.textContent).toContain("Replace your text with the AI draft?");
+    expect(body()?.value).toBe(iphoneDraft.text);
+    await wait(10_000);
+    expect(fake().saves).toEqual([]);
+    await click("Skip");
+    expect(notice()).toBe(KEPT_NOTICE);
+    expect(fake().saves).toEqual([]);
+  });
+
+  it("finds the reply by Message-ID after the original moved and replies to the shown message", async () => {
+    await open({ saved: [{ ...iphoneDraft, replyToMessageId: "m9" as MessageId }] });
+    expect(fake().gets).toEqual([draftA]);
+    expect(body()?.value).toBe(iphoneDraft.text);
+    await wait(1_000);
+    expect(fake().saves).toHaveLength(1);
+    expect(fake().saves[0]).toMatchObject({
+      id: draftA,
+      baseVersion: 1,
+      content: { replyToMessageId: "m1", text: iphoneDraft.text },
+    });
+  });
+
+  it("saves the new reply target once when a newer message arrives", async () => {
+    await open();
+    type("Friday is fine.");
+    await wait(1_000);
+    expect(fake().saves).toHaveLength(1);
+    const typed = body()!.value;
+    act(() =>
+      registry.set(
+        replyLaterAtom as unknown as Atom.Writable<
+          AsyncResult.AsyncResult<ReadonlyArray<ReplyLaterEntry>>
+        >,
+        AsyncResult.success([
+          entry({
+            messageId: "m2" as MessageId,
+            messageIds: ["m1" as MessageId, "m2" as MessageId],
+          }),
+          second,
+        ]),
+      ),
+    );
+    await wait(1_000);
+    expect(body()?.value).toBe(typed);
+    await wait(10_000);
+    expect(fake().saves).toHaveLength(2);
+    expect(fake().saves[1]).toMatchObject({
+      id: fake().saves[0]!.id,
+      baseVersion: 1,
+      content: {
+        text: typed,
+        replyToMessageId: "m2",
+        replyHeaders: {
+          messageIdHeader: "<saturday@example.com>",
+          references: ["<lunch@example.com>"],
+        },
+      },
+    });
   });
 });
