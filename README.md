@@ -203,6 +203,43 @@ The identity is the profile's `userdata/profile-id` and the name lives in
 A retry in progress does not clear an account's last error. The last automatic triage counts from
 the server's start.
 
+### Linked devices
+
+A second Mac or a browser on your tailnet can use a host's mail without its own server. The host
+listens on a second loopback port (`4871` by default) that only answers through a
+[Tailscale Serve](https://tailscale.com/kb/1312/serve) HTTPS address. Nothing is opened to the
+internet.
+
+| Step               | Where                                                                | What happens                                                                                             |
+| ------------------ | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Turn on            | Host: **Settings → Environments → Remote access**                    | Enter the `https://<machine>.<tailnet>.ts.net` address and the port; copy the `tailscale serve` command. |
+| Forward            | Host terminal                                                        | `tailscale serve --bg --https=443 http://127.0.0.1:4871`. Kinglet checks that the address reaches it.    |
+| Ask to link        | Device: open the address, or **Kinglet → Connect to Existing Host…** | The device shows a 6-digit code.                                                                         |
+| Approve            | Host: **Devices → Link a device**                                    | Type the code within 5 minutes. Five wrong codes close the window.                                       |
+| Use                | Device                                                               | The Inbox opens. The session stays signed in until 90 days without use.                                  |
+| Revoke or sign out | Host: **Devices**, or the device's own entry                         | Its connection closes within a second; other devices stay connected.                                     |
+| Turn off           | Host: **Remote access**                                              | Every device connection closes; `tailscale serve --https=443 off` removes the forwarding.                |
+
+| Permission  | Default | Allows                                                                                        |
+| ----------- | ------- | --------------------------------------------------------------------------------------------- |
+| `mail`      | always  | Reading, sending, archiving, labels, rules and settings as read-only, new-mail notifications. |
+| `assistant` | off     | Assistant conversations, triage, rule runs, reply drafts and suggestions.                     |
+
+Host-only actions (accounts, sign-ins, settings changes, agent access, remote access and devices)
+are never available on a linked device; it shows "Managed on <name>" instead.
+
+Limits:
+
+- **Funnel:** requests through Tailscale Funnel are refused with 403 and reported in the Remote
+  access block.
+- **Port:** the remote port is never moved; a taken port is reported.
+- **Revoking:** it cannot remove mail a device already received.
+- **Copied profile:** a profile copied to another machine drops its linked devices and remote
+  access setting and gets a new sign-in key. Agent access tokens keep working.
+- **Desktop app:** connects to one saved host at a time and is matched by the host's environment
+  id; it refuses to show mail from a different host at the saved address. Turn off Run in
+  Background first.
+
 ## Mac app
 
 Install: download `Kinglet-<version>-universal.dmg` from
