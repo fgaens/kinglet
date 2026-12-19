@@ -31,7 +31,7 @@ import { Notifier } from "../../src/notifications/Notifier.ts";
 import { OAuthClients } from "../../src/oauth/OAuthClients.ts";
 import { OAuthLogins } from "../../src/oauth/OAuthLogins.ts";
 import { makeSqlLayer } from "../../src/persistence/Sql.ts";
-import { Devices } from "../../src/remote/Devices.ts";
+import { Devices, PREVIOUS_SECRET_GRACE, PreviousSecretGrace } from "../../src/remote/Devices.ts";
 import { Pairing } from "../../src/remote/Pairing.ts";
 import { RemoteAccess, type RemoteAccessOptions } from "../../src/remote/RemoteAccess.ts";
 import { RemoteListener } from "../../src/remote/RemoteListener.ts";
@@ -94,6 +94,7 @@ export interface TestAppOptions {
   readonly host?: string;
   readonly fetchProbe?: RemoteAccessOptions["fetchProbe"];
   readonly database?: string;
+  readonly previousSecretGrace?: Duration.Input;
 }
 
 export const makeTestApp = (options: TestAppOptions = {}) => buildTestApp(options, AgentMcp.none);
@@ -164,6 +165,7 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
         providers,
         options.unsubscribe ?? UnsubscribeTransport.layer,
         options.discovery ?? DiscoveryTransport.none,
+        Layer.succeed(PreviousSecretGrace, options.previousSecretGrace ?? PREVIOUS_SECRET_GRACE),
       ),
     ),
     Layer.provideMerge(

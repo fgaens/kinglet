@@ -417,9 +417,9 @@ describe("kinglet.lastHost", () => {
     act(() =>
       root.render(
         <RemoteRoot
-          initial={{ _tag: "unlinked" }}
+          initial={{ _tag: "unlinked", reason: "signedOut" }}
           api={fakeApi()}
-          detect={() => Promise.resolve({ _tag: "unlinked" })}
+          detect={() => Promise.resolve({ _tag: "unlinked", reason: "signedOut" })}
           app={<p>Inbox</p>}
         />,
       ),

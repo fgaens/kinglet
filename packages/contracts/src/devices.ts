@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { IsoDateTime } from "./baseSchemas.ts";
 
@@ -131,8 +132,23 @@ export const DeviceSession = Schema.Struct({
   }),
   environment: Schema.Struct({ id: Schema.String, name: Schema.String }),
   renew: Schema.Boolean,
+  build: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type DeviceSession = typeof DeviceSession.Type;
+
+export const DeviceRefusalReason = Schema.Literals(["signedOut", "replaced"]);
+export type DeviceRefusalReason = typeof DeviceRefusalReason.Type;
+
+export const DeviceRefusal = Schema.Struct({ reason: DeviceRefusalReason });
+export type DeviceRefusal = typeof DeviceRefusal.Type;
+
+const decodeRefusal = Schema.decodeUnknownOption(DeviceRefusal);
+
+export const deviceRefusalReason = (body: unknown): DeviceRefusalReason =>
+  Option.match(decodeRefusal(body), {
+    onNone: () => "signedOut",
+    onSome: (refusal) => refusal.reason,
+  });
 
 const browserOf = (agent: string) => {
   if (/\bEdg(e|A|iOS)?\//.test(agent)) return "Edge";

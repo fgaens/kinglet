@@ -4,8 +4,10 @@ import {
   DeviceRpcs,
   rpcAccess,
   type DevicePermission,
+  type DeviceRefusal,
+  type DeviceRefusalReason,
 } from "@kinglet/contracts";
-import { Context, Deferred, Effect, Layer, Option, Stream } from "effect";
+import { Context, Deferred, Effect, Layer, Option, Result, Stream } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { DEVICE_COOKIE, Devices, type DeviceSocket } from "./Devices.ts";
@@ -14,7 +16,8 @@ import { RemoteAccess } from "./RemoteAccess.ts";
 export const REMOTE_SOCKET_PATH = "/ws";
 export const LOGIN_HEADER = "tailscale-user-login";
 
-export const linkFirst = () => HttpServerResponse.text("Link this device first", { status: 401 });
+export const linkFirst = (reason: DeviceRefusalReason = "signedOut") =>
+  HttpServerResponse.jsonUnsafe({ reason } satisfies DeviceRefusal, { status: 401 });
 
 export class RemoteCaller extends Context.Service<
   RemoteCaller,
@@ -99,8 +102,8 @@ export const RemoteRpcRoute = Layer.effectDiscard(
           request.cookies[DEVICE_COOKIE],
           request.headers[LOGIN_HEADER],
         );
-        if (Option.isNone(grant)) return linkFirst();
-        const socket = yield* devices.bindSocket(grant.value.device.id);
+        if (Result.isFailure(grant)) return linkFirst(grant.failure);
+        const socket = yield* devices.bindSocket(grant.success.device.id);
         if (Option.isNone(socket)) return linkFirst();
         return yield* Effect.raceFirst(
           httpEffect.pipe(Effect.provideService(BoundSocket, socket.value)),

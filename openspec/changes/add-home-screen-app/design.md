@@ -65,7 +65,8 @@ standalone and does register.
 | `/api/*`, `/ws`, anything else | not intercepted |
 
 - The Vite plugin writes the build id and the precache list (HTML, scripts, styles, icons,
-  manifest, `appearance.js`) into `sw.js`, and the build id into `dist/build.json`. Install
+  manifest, `appearance.js`) into `dist/build.json` as `{ "build", "precache" }`, and from there
+  into `sw.js`. The build id is a digest of the precached files. Install
   precaches with `cache: "reload"`. Activate deletes caches of other build ids, then
   `skipWaiting` and `clients.claim`.
 - The worker stores only the precache list's responses. No mail, session or API answer is in any
@@ -129,12 +130,15 @@ so.
 ### A secret held by two apps
 
 Chosen: detect and explain. The `devices` table gains `previous_session_hash`. Renewal moves the
-current digest there and writes the new one with `session_issued_at`.
+current digest there and writes the new one with `session_issued_at`. It renews only while the
+presented secret is still the current one, so two tabs of one browser that renew at the same time
+renew once; the other tab gets the session without a new cookie. The window is a setting of
+`Devices` (`PreviousSecretGrace`) so tests can shorten it.
 
 | Secret presented | Within 60 s of the renewal | Later |
 | --- | --- | --- |
 | current | accepted | accepted |
-| previous | accepted, without another renewal (a request of the same jar in flight) | 401 `{ "reason": "replaced" }` |
+| previous | accepted, without another renewal (a request of the same jar in flight); a renew request gets the session without a cookie | 401 `{ "reason": "replaced" }` |
 | other | 401 `{ "reason": "signedOut" }` | the same |
 
 The app that receives `replaced` shows Link this device with "Another Kinglet app on this device
@@ -151,10 +155,15 @@ ignore the column.
 - The remote listener's static route serves `file.br` or `file.gz` when the request accepts it,
   with `content-encoding` and `vary: accept-encoding`, and sets: `/assets/*`
   `public, max-age=31536000, immutable`; `/`, `/index.html`, `/sw.js`, `/manifest.webmanifest`,
-  `/build.json`, `/appearance.js` `no-cache`; icons `max-age=86400`. The administrative listener
-  keeps today's static route.
+  `/build.json`, `/appearance.js` and the page served for a client route `no-cache`; icons
+  (`/icons/*`, `/apple-touch-icon.png`, `/icon.svg`) `max-age=86400`; any other file `no-cache`.
+  Only text files (HTML, scripts, styles, JSON, SVG, the manifest) are served compressed. Static
+  files need no device session. The administrative listener keeps today's static route.
 - `SettingsOverlay`, `AssistantPanel`, `FocusReply`, `AddAccountDialog` and `OAuthSignIn` load
-  with `React.lazy`. `MarkdownPreview` already does.
+  with `React.lazy`. `MarkdownPreview` already does. Each mounts when first opened and stays
+  mounted, so later closes keep their animation. Until its chunk arrives, an overlay or the
+  assistant pane shows "Loading…". The desktop app loads the build over HTTP from the server, so
+  the chunks resolve as they do in a browser.
 
 ### Notifications on iPhone and iPad
 
@@ -186,7 +195,7 @@ Phase 6 adds **Enable alerts**.
 | Level | What |
 | --- | --- |
 | contracts | `DeviceSession.build` and the 401 body round-trip |
-| server | `staticAssets.test.ts`: each encoding, a missing `.br`, cache headers per path on the remote listener, the administrative listener unchanged, files served without a device cookie, `/api/*` still `no-store`, the CSP's `worker-src` and `manifest-src`. `devices.test.ts`: the renewal table with the 60-second window, `replaced` and `signedOut` bodies, the migration on an existing profile. `remoteSocket.test.ts`: a socket upgrade with the previous secret after 60 s is refused |
+| server | `staticAssets.test.ts`: each encoding, a missing `.br`, cache headers per path on the remote listener, the administrative listener unchanged, files served without a device cookie, `/api/*` still `no-store`, the CSP's `worker-src` and `manifest-src`. `deviceSession.test.ts`: the renewal table with the 60-second window, `replaced` and `signedOut` bodies, the migration on an existing profile. `remoteSocket.test.ts`: a socket upgrade with the previous secret after 60 s is refused |
 | web | `serviceWorker.test.ts` with a fake `self`, `caches` and `fetch`: each navigation fallback (error, timeout, 502, 503, 403), precache hit and miss, pass-through of `/api/*` and `/ws`, no non-build response stored, the cached shell's CSP header, cleanup on activate, the kill switch. `install.test.tsx`: each hint row, standalone, the default names, registration only where the table says. `homeScreen.test.tsx`: splash, unreachable at once after a cached shell, the 4-second remote timeout, the 30-second retry, build id comparison and `registration.update()`, reload and the compose banner, removal on 401 and sign-out, the replaced text. `notifications.test.tsx`: no bell on iPhone and iPad |
 | manual | task 1.1 and task 5.2 on a real iPhone, iPad and Mac |
 

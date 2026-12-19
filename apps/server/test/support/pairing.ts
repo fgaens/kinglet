@@ -1,6 +1,6 @@
 import { NodeHttpServer, NodeWS } from "@effect/platform-node";
 import type { PairingTicket, PairingWindow } from "@kinglet/contracts";
-import { Deferred, Effect, Fiber, Layer, Queue, Schedule, Stream } from "effect";
+import { Deferred, type Duration, Effect, Fiber, Layer, Queue, Schedule, Stream } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
@@ -42,6 +42,8 @@ export interface PairingAppOptions {
   readonly remote?: boolean;
   readonly agents?: ReadonlyArray<AgentProviderAdapter>;
   readonly fake?: FakeMailServer;
+  readonly webDistDir?: string;
+  readonly previousSecretGrace?: Duration.Input;
 }
 
 export const pairingApp = (options: PairingAppOptions = {}) =>
@@ -56,10 +58,13 @@ export const pairingApp = (options: PairingAppOptions = {}) =>
     Layer.provideMerge(
       makeTestApp({
         home: options.home ?? makeTempHome(),
-        webDistDir: webRoot,
+        webDistDir: options.webDistDir ?? webRoot,
         ...(options.agents === undefined ? {} : { agents: options.agents }),
         ...(options.environment === undefined ? {} : { environment: options.environment }),
         ...(options.fake === undefined ? {} : { fake: options.fake }),
+        ...(options.previousSecretGrace === undefined
+          ? {}
+          : { previousSecretGrace: options.previousSecretGrace }),
       }),
     ),
     Layer.provideMerge(NodeHttpServer.layerTest),

@@ -46,8 +46,8 @@ import { replyLaterAtom, waitingEntries } from "../../state/replyLater.ts";
 import { screenerSummaryAtom } from "../../state/screener.ts";
 import { destinationSummaryAtom } from "../../state/senders.ts";
 import { settingsAtom } from "../../state/settings.ts";
+import { LazyAddAccountDialog } from "../shell/LazyParts.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
-import { AddAccountDialog } from "./AddAccountDialog.tsx";
 import { ProviderIcon } from "./ProviderIcon.tsx";
 import { SearchField } from "./SearchBar.tsx";
 import { useSelectScope } from "../../hooks/useSelectScope.ts";
@@ -332,7 +332,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
       >
         <Plus className="size-4" /> Add account
       </button>
-      <AddAccountDialog open={adding} onOpenChange={setAdding} />
+      <LazyAddAccountDialog open={adding} onOpenChange={setAdding} />
     </nav>
   );
 }

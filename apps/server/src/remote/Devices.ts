@@ -4,6 +4,7 @@ import {
   DevicePermission,
   type Device,
   type DeviceId,
+  type DeviceRefusalReason,
   type IsoDateTime,
   type RpcAccess,
 } from "@kinglet/contracts";
@@ -11,9 +12,11 @@ import {
   Clock,
   Context,
   Deferred,
+  Duration,
   Effect,
   Layer,
   Option,
+  Result,
   Schema,
   Semaphore,
   SubscriptionRef,
@@ -28,6 +31,7 @@ const DAY_MS = 86_400_000;
 export const DEVICE_IDLE_LIMIT_MS = 90 * DAY_MS;
 export const DEVICE_RENEW_AFTER_MS = 30 * DAY_MS;
 export const DEVICE_COOKIE_MAX_AGE_SECONDS = 400 * 86_400;
+export const PREVIOUS_SECRET_GRACE: Duration.Input = "60 seconds";
 const LAST_USE_INTERVAL_MS = 60_000;
 
 interface Row {
@@ -52,7 +56,13 @@ export interface NewDevice {
 export interface DeviceGrant {
   readonly device: Device;
   readonly renew: boolean;
+  readonly previous: boolean;
 }
+
+export class PreviousSecretGrace extends Context.Reference<Duration.Input>(
+  "kinglet/remote/PreviousSecretGrace",
+  { defaultValue: () => PREVIOUS_SECRET_GRACE },
+) {}
 
 export interface IssuedSession {
   readonly device: Device;
@@ -102,6 +112,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const config = yield* ServerConfig;
   const instance = config.environment.instance;
+  const previousGraceMs = Duration.toMillis(yield* PreviousSecretGrace);
 
   if (instance !== null) {
     yield* Effect.ignore(sql`DELETE FROM devices WHERE instance <> ${instance}`);
@@ -282,42 +293,51 @@ const make = Effect.gen(function* () {
     secret: string | undefined,
     login: string | undefined,
   ) {
-    if (instance === null || secret === undefined || secret === "")
-      return Option.none<DeviceGrant>();
-    const found = yield* sql<Row>`
-      SELECT ${columns} FROM devices
-      WHERE session_hash = ${hashSecret(secret)} AND instance = ${instance}
+    const signedOut = Result.fail<DeviceRefusalReason>("signedOut");
+    if (instance === null || secret === undefined || secret === "") return signedOut;
+    const hash = hashSecret(secret);
+    const found = yield* sql<Row & { readonly previous: number }>`
+      SELECT ${columns}, session_hash IS NOT ${hash} AS previous FROM devices
+      WHERE (session_hash = ${hash} OR previous_session_hash = ${hash}) AND instance = ${instance}
     `.pipe(Effect.orDie);
     const row = found[0];
-    if (row === undefined || row.collected_at === null) return Option.none<DeviceGrant>();
+    if (row === undefined || row.collected_at === null) return signedOut;
     const now = yield* Clock.currentTimeMillis;
     const lastUse = Date.parse(row.last_used_at ?? row.collected_at);
     if (now - lastUse >= DEVICE_IDLE_LIMIT_MS) {
       yield* sql`DELETE FROM devices WHERE id = ${row.id}`.pipe(Effect.orDie);
       yield* refresh;
-      return Option.none<DeviceGrant>();
+      return signedOut;
     }
-    if (row.login !== null && login !== row.login) return Option.none<DeviceGrant>();
-    let current = row;
+    if (row.login !== null && login !== row.login) return signedOut;
+    const previous = row.previous !== 0;
+    const issuedAt = Date.parse(row.session_issued_at ?? row.collected_at);
+    if (previous && now - issuedAt >= previousGraceMs) {
+      return Result.fail<DeviceRefusalReason>("replaced");
+    }
+    let current: Row = row;
     if (row.last_used_at === null || now - Date.parse(row.last_used_at) >= LAST_USE_INTERVAL_MS) {
       const at = iso(now);
       yield* sql`UPDATE devices SET last_used_at = ${at} WHERE id = ${row.id}`.pipe(Effect.orDie);
       current = { ...row, last_used_at: at };
       yield* refresh;
     }
-    const issuedAt = Date.parse(current.session_issued_at ?? row.collected_at);
-    return Option.some<DeviceGrant>({
+    return Result.succeed<DeviceGrant>({
       device: toDevice(current),
-      renew: now - issuedAt >= DEVICE_RENEW_AFTER_MS,
+      renew: !previous && now - issuedAt >= DEVICE_RENEW_AFTER_MS,
+      previous,
     });
   });
 
-  const renew = Effect.fn("Devices.renew")(function* (id: DeviceId) {
+  const renew = Effect.fn("Devices.renew")(function* (id: DeviceId, presented: string) {
     const secret = newSecret();
     const at = iso(yield* Clock.currentTimeMillis);
     const updated = yield* sql<Row>`
-      UPDATE devices SET session_hash = ${hashSecret(secret)}, session_issued_at = ${at}
+      UPDATE devices
+      SET previous_session_hash = session_hash, session_hash = ${hashSecret(secret)},
+        session_issued_at = ${at}
       WHERE id = ${id} AND instance = ${instance} AND collected_at IS NOT NULL
+        AND session_hash = ${hashSecret(presented)}
       RETURNING ${columns}
     `.pipe(Effect.orDie);
     const row = updated[0];

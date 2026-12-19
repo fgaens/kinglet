@@ -33,6 +33,6 @@ export const remoteSecurityHeaders = (address: RemoteAddress | null) => ({
   "content-security-policy":
     address === null
       ? "default-src 'none'; frame-ancestors 'none'"
-      : `default-src 'self'; script-src 'self'; connect-src ${address.origin} wss://${address.host}; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; media-src https:; object-src 'none'; frame-ancestors 'none'`,
+      : `default-src 'self'; script-src 'self'; connect-src ${address.origin} wss://${address.host}; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; media-src https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-ancestors 'none'`,
   "referrer-policy": "no-referrer",
 });

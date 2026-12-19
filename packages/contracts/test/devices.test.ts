@@ -8,6 +8,8 @@ import {
   DeviceError,
   DeviceName,
   deviceNameProblem,
+  DeviceRefusal,
+  deviceRefusalReason,
   DeviceSession,
   PairingCode,
   PairingMatch,
@@ -100,6 +102,28 @@ describe("device schemas", () => {
     expect(
       Schema.decodeUnknownSync(DeviceError)(Schema.encodeSync(DeviceError)(error)),
     ).toMatchObject({ reason: "wrongCode", message: "The code does not match." });
+  });
+
+  it("round-trips the build a host serves and reads a session from an older host", () => {
+    const built = { ...session, build: "b7e3c1d9a2f4" };
+    expect(roundTrip(DeviceSession, built)).toEqual(built);
+    expect(roundTrip(DeviceSession, { ...session, build: null })).toEqual({
+      ...session,
+      build: null,
+    });
+    const older = Schema.decodeUnknownSync(DeviceSession)(JSON.parse(JSON.stringify(session)));
+    expect(older).toEqual(session);
+    expect("build" in older).toBe(false);
+  });
+
+  it("round-trips the refusal of the device endpoints and reads a missing body as signed out", () => {
+    for (const reason of ["signedOut", "replaced"] as const) {
+      expect(roundTrip(DeviceRefusal, { reason })).toEqual({ reason });
+      expect(deviceRefusalReason({ reason })).toBe(reason);
+    }
+    expect(() => Schema.decodeUnknownSync(DeviceRefusal)({ reason: "revoked" })).toThrow();
+    for (const body of [null, undefined, "Link this device first", {}, { reason: "revoked" }])
+      expect(deviceRefusalReason(body)).toBe("signedOut");
   });
 
   it("rejects an unknown permission", () => {

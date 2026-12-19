@@ -1,8 +1,6 @@
 import { useAtom, useAtomMount, useAtomValue } from "@effect/atom-react";
-import { AssistantPanel } from "./components/assistant/AssistantPanel.tsx";
 import { ComposeDialog } from "./components/mail/ComposeDialog.tsx";
 import { FeedView } from "./components/mail/FeedView.tsx";
-import { FocusReply } from "./components/mail/FocusReply.tsx";
 import { MessageMenuHost } from "./components/mail/MessageContextMenu.tsx";
 import { PaperTrailView } from "./components/mail/PaperTrailView.tsx";
 import { FollowUpList } from "./components/mail/FollowUpList.tsx";
@@ -10,8 +8,12 @@ import { MessageList } from "./components/mail/MessageList.tsx";
 import { Reader } from "./components/mail/Reader.tsx";
 import { ScreenerView } from "./components/mail/ScreenerView.tsx";
 import { Sidebar } from "./components/mail/Sidebar.tsx";
-import { SettingsOverlay } from "./components/settings/SettingsOverlay.tsx";
 import { AppShell, type Pane } from "./components/shell/AppShell.tsx";
+import {
+  LazyAssistantPanel,
+  LazyFocusReply,
+  LazySettingsOverlay,
+} from "./components/shell/LazyParts.tsx";
 import { Notice } from "./components/shell/Notice.tsx";
 import { SignInNotice } from "./components/shell/SignInNotice.tsx";
 import { useConnectionWatch } from "./hooks/useConnection.ts";
@@ -98,7 +100,8 @@ export function App() {
         wideList={destination === "feed"}
         assistant={(navigate) =>
           assistantAllowed ? (
-            <AssistantPanel
+            <LazyAssistantPanel
+              open={assistantOpen}
               onClose={() => {
                 setAssistantOpen(false);
                 navigate("list");
@@ -110,8 +113,8 @@ export function App() {
       {assistantAllowed ? <AgentEvents /> : null}
       <ComposeDialog />
       <MessageMenuHost />
-      <FocusReply />
-      <SettingsOverlay />
+      <LazyFocusReply />
+      <LazySettingsOverlay />
       <Notice />
       <SignInNotice />
     </>

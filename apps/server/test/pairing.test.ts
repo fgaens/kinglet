@@ -417,6 +417,7 @@ describe("approval and collection", () => {
           device: { id: device.id, name: "Jane's MacBook Air", permissions: ["mail"] },
           environment: { id: testEnvironment.id, name: "Jane's Mac mini" },
           renew: false,
+          build: null,
         });
         const line = cookieLine(collected, DEVICE_COOKIE) ?? "";
         expect(line).toMatch(/; Max-Age=34560000/);
