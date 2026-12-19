@@ -23,6 +23,7 @@ export const AppNotification = Schema.Union([
     reason: AttentionReason,
     message: Schema.NullOr(Schema.String),
   }),
+  Schema.TaggedStruct("AlertWithdrawn", { messageIds: Schema.Array(MessageId) }),
 ]);
 export type AppNotification = typeof AppNotification.Type;
 
@@ -98,5 +99,7 @@ export const notificationContent = (
           target: { _tag: "thread", threadId: notification.threadId },
         },
       ];
+    case "AlertWithdrawn":
+      return [];
   }
 };

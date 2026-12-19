@@ -9,6 +9,7 @@ import { Clock, Deferred, Effect, Exit, Queue, Stream } from "effect";
 import { RpcClient } from "effect/rpc";
 import { SqlClient } from "effect/sql";
 import { describe, expect } from "vitest";
+import { MailArrivals } from "../src/mail/MailArrivals.ts";
 import { DEVICE_COOKIE, Devices } from "../src/remote/Devices.ts";
 import { RemoteAccess } from "../src/remote/RemoteAccess.ts";
 import { holdBack, jane, news } from "./support/delivery.ts";
@@ -217,6 +218,59 @@ describe("remote socket", () => {
       }),
     ).pipe(Effect.provide(pairingApp({ agents: [claude.adapter] })));
   });
+
+  it.live(
+    "sends a withdrawn alert to a device without the assistant",
+    () => {
+      const fake = new FakeMailServer();
+      fake.deliver("INBOX", "Already there", { from: jane });
+      return run((host) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const arrivals = yield* MailArrivals;
+          yield* host["accounts.addImap"](input);
+          yield* eventually(
+            host["accounts.list"]().pipe(
+              Effect.map((accounts) =>
+                accounts.length === 1 &&
+                accounts[0]!.syncStatus._tag === "idle" &&
+                accounts[0]!.syncStatus.lastSyncedAt !== null
+                  ? true
+                  : undefined,
+              ),
+            ),
+          );
+          const paired = yield* pairDevice(host, "Jane's MacBook Air");
+          const { client } = yield* connected(paired.cookie);
+          const received = yield* Queue.unbounded<AppNotification>();
+          yield* client["notifications.events"]().pipe(
+            Stream.runForEach((notification) => Queue.offer(received, notification)),
+            Effect.forkScoped,
+          );
+          yield* Effect.sleep("100 millis");
+          fake.deliver("INBOX", "Lunch on Friday?", { from: jane, date: new Date() });
+          fake.signal();
+          const announced = yield* Queue.take(received).pipe(Effect.timeout("5 seconds"));
+          if (announced._tag !== "NewMail") return yield* Effect.die(announced._tag);
+          const messageId = announced.messages[0]!.messageId;
+          const [arrival] = yield* arrivals.list();
+          yield* sql`UPDATE mail_arrivals SET job_id = 'job-rule' WHERE id = ${arrival!.id}`;
+          yield* arrivals.markMovedByJob("job-rule", [
+            {
+              id: messageId,
+              mailboxId: arrival!.mailboxId,
+              messageIdHeader: arrival!.messageIdHeader,
+            },
+          ]);
+          expect(yield* Queue.take(received).pipe(Effect.timeout("5 seconds"))).toEqual({
+            _tag: "AlertWithdrawn",
+            messageIds: [messageId],
+          });
+        }),
+      ).pipe(Effect.provide(pairingApp({ fake })));
+    },
+    20_000,
+  );
 
   it.live("refuses a local call and changes nothing", () =>
     run((host) =>

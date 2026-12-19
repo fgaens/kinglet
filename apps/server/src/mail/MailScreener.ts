@@ -123,7 +123,7 @@ const make = Effect.gen(function* () {
       const folder = yield* screenedOutFolder(accountId);
       yield* actions.move(ids, { _tag: "mailbox", mailboxId: folder });
     }
-    return refs.length;
+    return refs;
   }).pipe(
     Effect.mapError((error) =>
       error._tag === "ScreenerError"
@@ -174,9 +174,11 @@ const make = Effect.gen(function* () {
       const decisions = decideAutomatically(undecided, own, contacted);
       if (decisions.length > 0) yield* senders.autoDecide(decisions, now());
       const moved = current.screener.moveScreenedOut
-        ? yield* moveDenied.pipe(
-            Effect.catch((error) => Effect.logWarning(error.message).pipe(Effect.as(0))),
-          )
+        ? (yield* moveDenied.pipe(
+            Effect.catch((error) =>
+              Effect.logWarning(error.message).pipe(Effect.as([] as ReadonlyArray<MessageRef>)),
+            ),
+          )).length
         : 0;
       if (decisions.length > 0 || moved > 0) yield* refresh;
     });
@@ -258,7 +260,7 @@ const make = Effect.gen(function* () {
         message: "Give at least one sender address",
       });
     }
-    yield* lock.withPermits(1)(
+    return yield* lock.withPermits(1)(
       Effect.gen(function* () {
         yield* senders.userDecide(normalized, decision, now());
         if (decision === "allowed" && destination !== undefined) {
@@ -267,11 +269,11 @@ const make = Effect.gen(function* () {
         }
         const moving =
           decision === "allowed"
-            ? moveBack(normalized)
+            ? moveBack(normalized).pipe(Effect.as([] as ReadonlyArray<MessageRef>))
             : current.screener.moveScreenedOut
-              ? Effect.asVoid(moveDenied)
-              : Effect.void;
-        yield* moving.pipe(Effect.ensuring(refresh));
+              ? moveDenied
+              : Effect.succeed([] as ReadonlyArray<MessageRef>);
+        return yield* moving.pipe(Effect.ensuring(refresh));
       }),
     );
   });

@@ -2,12 +2,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { it } from "@effect/vitest";
-import type { AccountId, DeliveryHold, IsoDateTime, MailRule } from "@kinglet/contracts";
+import type { AccountId, DeliveryHold, IsoDateTime, MailRule, MessageId } from "@kinglet/contracts";
 import { Effect, Option, Schedule } from "effect";
 import { SqlClient } from "effect/sql";
 import { describe, expect } from "vitest";
 import { AgentStore } from "../src/agents/AgentStore.ts";
-import { MailArrivals } from "../src/mail/MailArrivals.ts";
+import { MailArrivals, type Arrival } from "../src/mail/MailArrivals.ts";
 import { MailEvents } from "../src/mail/MailEvents.ts";
 import { MailStore } from "../src/mail/MailStore.ts";
 import { MailSync } from "../src/mail/MailSync.ts";
@@ -30,7 +30,30 @@ import {
 } from "./support/delivery.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, input } from "./support/mailClient.ts";
+import { call, connect } from "./support/mcpClient.ts";
 import { makeTempHome } from "./support/testApp.ts";
+
+type AlertStep = readonly ["NewMail" | "AlertWithdrawn", MessageId];
+
+const alertSequence = (received: DeliveryHarness["received"]) =>
+  received.flatMap((notification): ReadonlyArray<AlertStep> =>
+    notification._tag === "NewMail"
+      ? notification.messages.map((message) => ["NewMail", message.messageId] as const)
+      : notification._tag === "AlertWithdrawn"
+        ? notification.messageIds.map((messageId) => ["AlertWithdrawn", messageId] as const)
+        : [],
+  );
+
+const withdrawn = (received: DeliveryHarness["received"]) =>
+  alertSequence(received).flatMap(([tag, messageId]) =>
+    tag === "AlertWithdrawn" ? [messageId] : [],
+  );
+
+const movedOf = (arrival: Arrival) => ({
+  id: arrival.messageId!,
+  mailboxId: arrival.mailboxId,
+  messageIdHeader: arrival.messageIdHeader,
+});
 
 describe("the first experiment", () => {
   it.live(
@@ -344,6 +367,10 @@ describe("the first experiment", () => {
             expect(done.processedAt).not.toBeNull();
             yield* settle;
             expect(harness.announced()).toEqual(["This week in news"]);
+            expect(alertSequence(harness.received)).toEqual([
+              ["NewMail", weekly],
+              ["AlertWithdrawn", weekly],
+            ]);
             expect(changes()).toBe(before + 1);
           }),
         { app: { deliveryDeadline: "1500 millis" } },
@@ -1341,6 +1368,167 @@ describe("messages.locate", () => {
             });
             expect(harness.announced()).toEqual(["This week in news"]);
           }),
+        { app: { deliveryDeadline: "1500 millis" } },
+      );
+    },
+    20_000,
+  );
+});
+
+describe("withdrawn alerts", () => {
+  it.live(
+    "sends no alert for a message its rule moves between the decision and the alert",
+    () => {
+      const agent = deliveryAgent({ "Lunch on Friday?": { category: "reply" } });
+      agent.gateTriage = true;
+      return withDelivery(agent, (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const arrivals = yield* MailArrivals;
+          yield* harness.client["settings.update"]({
+            patch: { notifications: { newMail: "smart" } },
+          });
+          const [lunch] = yield* harness.arrive([["Lunch on Friday?", { from: jane }]]);
+          const pending = yield* harness.arrivalWhen(
+            lunch!,
+            (entry) => entry.releaseReason === "immediate",
+          );
+          expect(pending.alert).toBe("pending");
+          yield* eventually(
+            Effect.sync(() => (agent.triageTurns().length === 1 ? true : undefined)),
+          );
+          yield* sql`UPDATE mail_arrivals SET job_id = 'job-rule' WHERE id = ${pending.id}`;
+          const settled = yield* arrivals.decidePending([pending.id], { final: true });
+          expect(settled.items.map((entry) => entry.item.subject)).toEqual(["Lunch on Friday?"]);
+          yield* arrivals.markMovedByJob("job-rule", [movedOf(pending)]);
+          yield* arrivals.publish(settled);
+          yield* agent.openTriage(1);
+          yield* settle;
+          expect(harness.announced()).toEqual([]);
+          expect(alertSequence(harness.received).every(([tag]) => tag !== "NewMail")).toBe(true);
+          expect(yield* harness.arrivalOf(lunch!)).toMatchObject({
+            alert: "announce",
+            movedByJob: true,
+          });
+        }),
+      );
+    },
+    20_000,
+  );
+
+  it.live(
+    "withdraws nothing for a quiet arrival or for a move by another job",
+    () =>
+      withDelivery(deliveryAgent(), (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const arrivals = yield* MailArrivals;
+          yield* harness.client["senders.setNotify"]({
+            addresses: [shop.address],
+            notify: "never",
+          });
+          const [sale, lunch] = yield* harness.arrive([
+            ["Big sale", { from: shop }],
+            ["Lunch on Friday?", { from: jane }],
+          ]);
+          const quiet = yield* harness.arrivalWhen(sale!, (entry) => entry.alert !== "pending");
+          const announced = yield* harness.arrivalWhen(
+            lunch!,
+            (entry) => entry.alert !== "pending",
+          );
+          expect([quiet.alert, announced.alert]).toEqual(["quiet", "announce"]);
+          yield* harness.announcedNow(["Lunch on Friday?"]);
+          yield* sql`UPDATE mail_arrivals SET job_id = 'job-rule'
+            WHERE ${sql.in("id", [quiet.id, announced.id])}`;
+          expect(yield* arrivals.markMovedByJob("job-other", [movedOf(announced)])).toEqual([]);
+          expect(yield* arrivals.markMovedByJob("job-rule", [movedOf(quiet)])).toEqual([]);
+          yield* settle;
+          expect(withdrawn(harness.received)).toEqual([]);
+          expect((yield* harness.arrivalOf(sale!)).movedByJob).toBe(true);
+          expect((yield* harness.arrivalOf(lunch!)).movedByJob).toBe(false);
+        }),
+      ),
+    20_000,
+  );
+
+  it.live(
+    "withdraws the alert of an arrival found by its Message-ID header",
+    () =>
+      withDelivery(deliveryAgent(), (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const arrivals = yield* MailArrivals;
+          const header = "<lunch-friday@example.com>";
+          const [lunch] = yield* harness.arrive([
+            ["Lunch on Friday?", { from: jane, messageId: header }],
+          ]);
+          const announced = yield* harness.arrivalWhen(
+            lunch!,
+            (entry) => entry.alert === "announce",
+          );
+          yield* harness.announcedNow(["Lunch on Friday?"]);
+          yield* sql`UPDATE mail_arrivals SET job_id = 'job-rule', message_id = 'm-before-resync'
+            WHERE id = ${announced.id}`;
+          const marked = yield* arrivals.markMovedByJob("job-rule", [
+            { id: lunch!, mailboxId: harness.inboxId, messageIdHeader: header },
+          ]);
+          expect(marked.map((arrival) => arrival.id)).toEqual([announced.id]);
+          expect(
+            yield* arrivals.markMovedByJob("job-rule", [
+              { id: lunch!, mailboxId: harness.inboxId, messageIdHeader: header },
+            ]),
+          ).toEqual([]);
+          yield* settle;
+          expect(alertSequence(harness.received)).toEqual([
+            ["NewMail", lunch],
+            ["AlertWithdrawn", lunch],
+          ]);
+        }),
+      ),
+    20_000,
+  );
+
+  it.live(
+    "withdraws and counts the alert of a sender its rule screens out",
+    () => {
+      const agent = deliveryAgent({ "This week in news": { rule: newsletters.id } });
+      agent.gateTriage = true;
+      agent.gateRuns = true;
+      return withDelivery(
+        agent,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* harness.client["settings.update"]({
+              patch: { screener: { enabled: true, moveScreenedOut: true } },
+            });
+            yield* harness.client["screener.decide"]({
+              addresses: [news.address],
+              decision: "allowed",
+            });
+            yield* harness.saveRules([newsletters]);
+            const [weekly] = yield* harness.arrive([["This week in news", { from: news }]]);
+            yield* harness.arrivalWhen(weekly!, (entry) => entry.alert === "announce");
+            yield* harness.announcedNow(["This week in news"]);
+            yield* agent.openTriage(1);
+            const run = yield* harness.runTurn(1);
+            if (run.mcp === null) return yield* Effect.die("no MCP endpoint");
+            const mcp = yield* connect(run.mcp);
+            const result = yield* call(mcp, "screen_sender", {
+              address: news.address,
+              decision: "deny",
+            });
+            expect(result.isError).toBe(false);
+            yield* agent.finishRun(1);
+            const done = yield* harness.arrivalWhen(
+              weekly!,
+              (entry) => entry.processing === "done",
+            );
+            expect(done).toMatchObject({ alert: "announce", movedByJob: true });
+            yield* settle;
+            expect(withdrawn(harness.received)).toEqual([weekly]);
+            const health = yield* harness.client["environment.get"]();
+            expect(health.health.delivery.week.movedAfterAlert).toBe(1);
+          }).pipe(Effect.scoped, Effect.orDie),
         { app: { deliveryDeadline: "1500 millis" } },
       );
     },

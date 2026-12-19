@@ -91,4 +91,10 @@ describe("notificationContent", () => {
       target: { _tag: "thread", threadId: "t1" },
     });
   });
+
+  it("shows nothing for a withdrawn alert", () => {
+    expect(
+      notificationContent({ _tag: "AlertWithdrawn", messageIds: ["m1" as MessageId] }),
+    ).toEqual([]);
+  });
 });

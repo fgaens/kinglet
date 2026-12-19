@@ -428,8 +428,8 @@ describe("new-mail notification clicks on a paired device without the assistant"
       this.title = title;
       shown.push({ title, click: () => this.onClick() });
     }
-    addEventListener(_type: string, listener: () => void) {
-      this.onClick = listener;
+    addEventListener(type: string, listener: () => void) {
+      if (type === "click") this.onClick = listener;
     }
     close() {
       return undefined;
@@ -528,5 +528,124 @@ describe("new-mail notification clicks on a paired device without the assistant"
       messageId: "m-news-archived",
       notice: "Moved to Archive by Newsletters",
     });
+  });
+});
+
+describe("withdrawn new-mail notifications", () => {
+  const shown: Array<FakeNotification> = [];
+
+  class FakeNotification {
+    static permission = "granted";
+    readonly title: string;
+    readonly tag: string;
+    closed = 0;
+    private readonly listeners = new Map<string, Array<() => void>>();
+    constructor(title: string, options: { readonly tag: string }) {
+      this.title = title;
+      this.tag = options.tag;
+      shown.push(this);
+    }
+    addEventListener(type: string, listener: () => void) {
+      this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+    }
+    dispatch(type: string) {
+      for (const listener of this.listeners.get(type) ?? []) listener();
+    }
+    close() {
+      this.closed += 1;
+      this.dispatch("close");
+    }
+  }
+
+  beforeEach(() => {
+    shown.length = 0;
+    locating.calls.length = 0;
+    locating.answer = { _tag: "found", messageId: "m-lunch" };
+    Object.defineProperty(window, "Notification", { configurable: true, value: FakeNotification });
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    vi.spyOn(window, "focus").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(window, "Notification");
+    vi.restoreAllMocks();
+  });
+
+  function Shown() {
+    useDesktopNotifications();
+    return null;
+  }
+
+  const mount = () =>
+    render(
+      <RegistryProvider
+        initialValues={[
+          [notificationsEnabledAtom, true],
+          [notificationEventsAtom, AsyncResult.success(undefined)],
+        ]}
+      >
+        <Shown />
+      </RegistryProvider>,
+    );
+
+  const mail = (id: string, from: string, subject: string) => ({
+    messageId: id as MessageId,
+    accountId: "a1" as AccountId,
+    from,
+    subject,
+    reason: null,
+  });
+
+  const withdraw = (...ids: ReadonlyArray<string>) =>
+    act(() =>
+      emitAppNotification({ _tag: "AlertWithdrawn", messageIds: ids.map((id) => id as MessageId) }),
+    );
+
+  it("closes the notification of a message a rule moved and keeps the others", () => {
+    mount();
+    act(() =>
+      emitAppNotification({
+        _tag: "NewMail",
+        messages: [
+          mail("m-news", "Weekly News", "This week in news"),
+          mail("m-lunch", "Jane Doe", "Lunch on Friday?"),
+        ],
+      }),
+    );
+    expect(shown.map((entry) => entry.tag)).toEqual(["message:m-news", "message:m-lunch"]);
+    withdraw("m-news");
+    expect(shown.map((entry) => entry.closed)).toEqual([1, 0]);
+    withdraw("m-news");
+    expect(shown.map((entry) => entry.closed)).toEqual([1, 0]);
+  });
+
+  it("keeps a new-mail summary open when a rule moves one of its messages", () => {
+    mount();
+    act(() =>
+      emitAppNotification({
+        _tag: "NewMail",
+        messages: [1, 2, 3, 4].map((n) => mail(`m${n}`, `Sender ${n}`, "Hello")),
+      }),
+    );
+    expect(shown.map((entry) => entry.tag)).toEqual(["new-mail"]);
+    withdraw("m2");
+    expect(shown[0]?.closed).toBe(0);
+  });
+
+  it("no longer holds a notification the user clicked", async () => {
+    mount();
+    act(() =>
+      emitAppNotification({
+        _tag: "NewMail",
+        messages: [mail("m-lunch", "Jane Doe", "Lunch on Friday?")],
+      }),
+    );
+    await act(async () => {
+      shown[0]?.dispatch("click");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(shown[0]?.closed).toBe(1);
+    withdraw("m-lunch");
+    expect(shown[0]?.closed).toBe(1);
   });
 });

@@ -197,7 +197,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "screener.summary": () => screener.summary,
       "screener.senders": ({ decision }) => screener.listSenders(decision),
       "screener.decide": ({ addresses, decision, destination }) =>
-        screener.decide(addresses, decision, destination),
+        Effect.asVoid(screener.decide(addresses, decision, destination)),
       "screener.suggest": ({ provider }) => suggestions.run(provider),
       "senders.summary": () => destinations.summary,
       "senders.list": (input) => destinations.list(input),
@@ -247,7 +247,11 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
         Stream.unwrap(
           Effect.map(Effect.serviceOption(RemoteCaller), (caller) =>
             Option.isSome(caller) && !caller.value.permissions.includes("assistant")
-              ? Stream.filter(notifier.stream, (notification) => notification._tag === "NewMail")
+              ? Stream.filter(
+                  notifier.stream,
+                  (notification) =>
+                    notification._tag === "NewMail" || notification._tag === "AlertWithdrawn",
+                )
               : notifier.stream,
           ),
         ),
