@@ -77,7 +77,10 @@ const permissionsFor = (assistant: boolean): ReadonlyArray<DevicePermission> =>
 const toDevice = (row: Row): Device => ({
   id: row.id as DeviceId,
   name: row.name,
-  permissions: Option.getOrElse(decodePermissions(row.permissions), () => ["mail" as const]),
+  permissions: Option.getOrElse(
+    decodePermissions(row.permissions),
+    (): ReadonlyArray<DevicePermission> => [],
+  ),
   userAgent: row.user_agent,
   login: row.login,
   pairedAt: row.created_at as IsoDateTime,
