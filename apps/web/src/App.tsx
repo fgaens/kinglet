@@ -1,5 +1,6 @@
 import { useAtom, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { ComposeDialog } from "./components/mail/ComposeDialog.tsx";
+import { DraftList } from "./components/mail/DraftList.tsx";
 import { FeedView } from "./components/mail/FeedView.tsx";
 import { MessageMenuHost } from "./components/mail/MessageContextMenu.tsx";
 import { PaperTrailView } from "./components/mail/PaperTrailView.tsx";
@@ -18,6 +19,7 @@ import { Notice } from "./components/shell/Notice.tsx";
 import { SignInNotice } from "./components/shell/SignInNotice.tsx";
 import { useConnectionWatch } from "./hooks/useConnection.ts";
 import { useDesktopNotifications } from "./hooks/useDesktopNotifications.ts";
+import { useReopenDraft } from "./hooks/useDrafts.ts";
 import { useAssistantAllowed } from "./hooks/useDevice.ts";
 import { useMailShortcuts } from "./hooks/useMailShortcuts.ts";
 import { useMessageActions } from "./hooks/useMessageActions.ts";
@@ -26,7 +28,7 @@ import { useScreenerActions } from "./hooks/useScreenerActions.ts";
 import { useSearch } from "./hooks/useSearch.ts";
 import { agentEventsAtom, assistantOpenAtom } from "./state/agents.ts";
 import { environmentEventsAtom } from "./state/environment.ts";
-import { listViewAtom, mailEventsAtom, selectedScopeAtom } from "./state/mail.ts";
+import { draftsAtom, listViewAtom, mailEventsAtom, selectedScopeAtom } from "./state/mail.ts";
 import { settingsEventsAtom } from "./state/settings.ts";
 
 function AgentEvents() {
@@ -36,11 +38,13 @@ function AgentEvents() {
 
 export function App() {
   useAtomMount(mailEventsAtom);
+  useAtomMount(draftsAtom);
   useAtomMount(settingsEventsAtom);
   useAtomMount(environmentEventsAtom);
   useDesktopNotifications();
   useMessageLink();
   useConnectionWatch();
+  useReopenDraft();
   const [assistantOpenValue, setAssistantOpen] = useAtom(assistantOpenAtom);
   const assistantAllowed = useAssistantAllowed();
   const assistantOpen = assistantAllowed && assistantOpenValue;
@@ -66,6 +70,8 @@ export function App() {
         list={(navigate) =>
           listView === "followUps" ? (
             <FollowUpList onShowFolders={() => navigate("sidebar")} />
+          ) : listView === "drafts" ? (
+            <DraftList onShowFolders={() => navigate("sidebar")} />
           ) : screener !== null ? (
             <ScreenerView
               view={listView === "screenedOut" ? "denied" : "pending"}

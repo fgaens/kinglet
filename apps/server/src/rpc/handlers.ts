@@ -1,5 +1,5 @@
 import { KingletRpcs, type IsoDateTime } from "@kinglet/contracts";
-import { Effect, Option, Stream } from "effect";
+import { Effect, Option, Stream, SubscriptionRef } from "effect";
 import { AgentUsage } from "../agents/AgentUsage.ts";
 import { AgentEvents } from "../agents/AgentEvents.ts";
 import { AgentThreads } from "../agents/AgentThreads.ts";
@@ -11,6 +11,9 @@ import { WritingStyle } from "../agents/WritingStyle.ts";
 import { AccessTokens } from "../agents/AccessTokens.ts";
 import { ServerConfig } from "../config/ServerConfig.ts";
 import { Environment } from "../environment/Environment.ts";
+import { EnvironmentName } from "../environment/EnvironmentName.ts";
+import { DraftSends } from "../mail/DraftSends.ts";
+import { DraftStore, type DraftAuthor } from "../mail/DraftStore.ts";
 import { MailAccounts } from "../mail/MailAccounts.ts";
 import { MailActions } from "../mail/MailActions.ts";
 import { MailComposer } from "../mail/MailComposer.ts";
@@ -74,6 +77,17 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const remoteAccess = yield* RemoteAccess;
     const devices = yield* Devices;
     const pairing = yield* Pairing;
+    const names = yield* EnvironmentName;
+    const draftStore = yield* DraftStore;
+    const draftSends = yield* DraftSends;
+
+    const author = Effect.gen(function* () {
+      const caller = yield* Effect.serviceOption(RemoteCaller);
+      if (Option.isSome(caller)) {
+        return { on: caller.value.name, by: caller.value.deviceId } satisfies DraftAuthor;
+      }
+      return { on: yield* SubscriptionRef.get(names.current), by: null } satisfies DraftAuthor;
+    });
 
     return KingletRpcs.of({
       "server.getInfo": () =>
@@ -188,6 +202,13 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "conversations.watched": () => watches.list,
       "mail.send": ({ draft }) => composer.send(draft),
       "mail.events": () => events.stream,
+      "drafts.list": () => draftStore.list,
+      "drafts.get": ({ id }) => Effect.map(draftStore.get(id), Option.getOrNull),
+      "drafts.save": ({ id, baseVersion, content }) =>
+        Effect.flatMap(author, (by) => draftStore.save(id, baseVersion, content, by)),
+      "drafts.send": ({ id, baseVersion, content }) =>
+        Effect.flatMap(author, (by) => draftSends.send(id, baseVersion, content, by)),
+      "drafts.discard": ({ id }) => Effect.flatMap(author, (by) => draftStore.discard(id, by)),
       "writingStyle.learn": ({ provider }) => writingStyle.learn(provider),
       "agentAccess.list": () => accessTokens.list,
       "agentAccess.create": (input) => accessTokens.create(input),

@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Profile } from "../../host/profile.ts";
 import { HostMismatch, type HostConnection } from "../src/hostClient.ts";
-import { HostUnreachable, lifecycle, type HostPlatform } from "../src/lifecycle.ts";
+import {
+  FLUSH_DRAFTS_MS,
+  flushDrafts,
+  HostUnreachable,
+  lifecycle,
+  type HostPlatform,
+  type PageContents,
+} from "../src/lifecycle.ts";
 import {
   noRemoteHost,
   type FirstLaunch,
@@ -121,6 +128,7 @@ const setup = (
     replace: vi.fn(async () => true),
     signOut: vi.fn(async () => true),
     clear: vi.fn(async () => {}),
+    flushDrafts: vi.fn(async () => {}),
   } satisfies HostPlatform;
   const setState = (next: typeof state) => (state = next);
   const remoteHost = () => remoteFile;
@@ -506,5 +514,75 @@ describe("connecting to a host", () => {
     expect(platform.child).toHaveBeenCalledTimes(1);
     expect(remoteHost()).toEqual({ selected: "local", host: homeMac });
     expect(manager.remote()).toBeNull();
+  });
+});
+
+describe("quitting with open drafts", () => {
+  const page = (window: object): PageContents => ({
+    executeJavaScript: async (code) => new Function("window", `return ${code}`)(window),
+  });
+
+  it("saves the drafts in each window before stopping the server", async () => {
+    const { platform, manager, children } = setup();
+    await manager.connect();
+    const order: Array<string> = [];
+    platform.flushDrafts.mockImplementation(async () => void order.push("flush"));
+    vi.mocked(children[0]!.stop).mockImplementation(async () => void order.push("stop"));
+    await manager.quit();
+    expect(order).toEqual(["flush", "stop"]);
+  });
+
+  it("waits for every window to save", async () => {
+    const saved: Array<string> = [];
+    const window = (name: string) => ({
+      kinglet: {
+        flushDrafts: () =>
+          new Promise<void>((resolve) =>
+            setTimeout(() => {
+              saved.push(name);
+              resolve();
+            }, 10),
+          ),
+      },
+    });
+    await flushDrafts([page(window("main")), page(window("second"))]);
+    expect(saved.toSorted()).toEqual(["main", "second"]);
+  });
+
+  it("stops waiting after 2 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      let done = false;
+      const stuck = page({ kinglet: { flushDrafts: () => new Promise<void>(() => undefined) } });
+      const flushing = flushDrafts([stuck]).then(() => {
+        done = true;
+      });
+      await vi.advanceTimersByTimeAsync(FLUSH_DRAFTS_MS - 1);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await flushing;
+      expect(done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not wait for a window without the function", async () => {
+    vi.useFakeTimers();
+    try {
+      let done = false;
+      const flushing = flushDrafts([
+        page({}),
+        page({ kinglet: {} }),
+        { executeJavaScript: () => Promise.reject(new Error("Render frame was disposed")) },
+      ]).then(() => {
+        done = true;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      await flushing;
+      expect(done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

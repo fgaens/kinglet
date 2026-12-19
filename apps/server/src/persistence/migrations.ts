@@ -433,4 +433,38 @@ export const migrations = {
     yield* sql`ALTER TABLE devices ADD COLUMN previous_session_hash TEXT`;
     yield* sql`CREATE INDEX devices_previous_session ON devices (previous_session_hash)`;
   }),
+  "0029_drafts": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE drafts (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        to_text TEXT NOT NULL,
+        cc_text TEXT NOT NULL,
+        bcc_text TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        follow_up_days INTEGER,
+        reply_to_message_id TEXT,
+        reply_message_id_header TEXT,
+        reply_references TEXT,
+        content_hash TEXT NOT NULL,
+        copy_of TEXT,
+        copy_reason TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_on TEXT NOT NULL,
+        updated_by TEXT,
+        send_message_id_header TEXT,
+        send_stage TEXT,
+        send_uncertain INTEGER NOT NULL DEFAULT 0,
+        sent_rejected TEXT,
+        ended_at TEXT
+      )
+    `;
+    yield* sql`CREATE INDEX drafts_open ON drafts (state, updated_at)`;
+    yield* sql`CREATE INDEX drafts_reply ON drafts (reply_message_id_header)`;
+  }),
 };

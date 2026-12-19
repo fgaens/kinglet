@@ -9,7 +9,7 @@ import {
   type SendResult,
 } from "@kinglet/contracts";
 import { markdownEmailHtml } from "@kinglet/markdown";
-import { Context, Effect, Layer, Option } from "effect";
+import { Context, Data, Effect, Layer, Option } from "effect";
 import * as NodeCrypto from "node:crypto";
 import { buildMime } from "./compose/buildMime.ts";
 import { MailEvents } from "./MailEvents.ts";
@@ -27,6 +27,16 @@ const composeError = (
 
 const fromProvider = (error: MailProviderError) =>
   composeError(error.reason === "protocol" ? "rejected" : error.reason, error.message);
+
+export class SubmitUncertain extends Data.TaggedError("SubmitUncertain")<{
+  readonly message: string;
+}> {}
+
+export interface DraftDelivery {
+  readonly messageIdHeader: string;
+  readonly beforeSubmit: Effect.Effect<void>;
+  readonly afterAccepted: (result: SendResult) => Effect.Effect<void>;
+}
 
 interface Original {
   readonly message: Option.Option<StoredMessage>;
@@ -130,9 +140,10 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const send = Effect.fn("MailComposer.send")(function* (
+  const deliver = Effect.fn("MailComposer.deliver")(function* (
     draft: Draft,
-    options: { readonly recordContacts?: boolean } = {},
+    recordContacts: boolean,
+    delivery: DraftDelivery | null,
   ) {
     yield* validate(draft);
     const account = yield* store.getAccount(draft.accountId);
@@ -155,16 +166,22 @@ const make = Effect.gen(function* () {
           html: markdownEmailHtml(draft.text),
           inReplyTo: threading.inReplyTo,
           references: threading.references,
+          ...(delivery === null ? {} : { messageIdHeader: delivery.messageIdHeader }),
         }),
       catch: (cause) => composeError("rejected", `Could not build the message: ${String(cause)}`),
     });
-    const receipt = yield* sync
-      .withTarget(draft.accountId, ({ adapter, target }) =>
-        adapter.send(target, mime.envelope, mime.raw),
-      )
-      .pipe(Effect.mapError(fromProvider));
+    const receipt = yield* sync.withTarget(draft.accountId, ({ adapter, target }) =>
+      (delivery === null ? Effect.void : delivery.beforeSubmit).pipe(
+        Effect.andThen(adapter.send(target, mime.envelope, mime.raw)),
+      ),
+    );
+    const result: SendResult = {
+      messageIdHeader: mime.messageIdHeader,
+      rejected: [...receipt.rejected],
+    };
+    if (delivery !== null) yield* delivery.afterAccepted(result);
     const refused = new Set(receipt.rejected.map((address) => address.toLowerCase()));
-    if (options.recordContacts !== false) {
+    if (recordContacts) {
       yield* senders.recordContacted(
         [...draft.to, ...draft.cc, ...draft.bcc]
           .map((recipient) => recipient.address)
@@ -201,14 +218,26 @@ const make = Effect.gen(function* () {
       yield* events.publish({ _tag: "FollowUpsChanged" });
     }
     yield* sync.trigger(draft.accountId);
-    const result: SendResult = {
-      messageIdHeader: mime.messageIdHeader,
-      rejected: [...receipt.rejected],
-    };
     return result;
   });
 
-  return { send };
+  const send = (draft: Draft, options: { readonly recordContacts?: boolean } = {}) =>
+    deliver(draft, options.recordContacts !== false, null).pipe(
+      Effect.catchTag("MailProviderError", (error) => Effect.fail(fromProvider(error))),
+    );
+
+  const sendDraft = (draft: Draft, delivery: DraftDelivery) =>
+    deliver(draft, true, delivery).pipe(
+      Effect.catchTag("MailProviderError", (error) =>
+        Effect.fail(
+          error.afterData === true
+            ? new SubmitUncertain({ message: error.message })
+            : fromProvider(error),
+        ),
+      ),
+    );
+
+  return { send, sendDraft };
 });
 
 export class MailComposer extends Context.Service<MailComposer, Effect.Success<typeof make>>()(

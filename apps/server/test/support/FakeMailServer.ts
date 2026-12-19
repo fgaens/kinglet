@@ -81,6 +81,10 @@ export class FakeMailServer {
   readonly sent: Array<SentMessage> = [];
   readonly createdFolders: Array<string> = [];
   smtpError: MailProviderError | null = null;
+  beforeSend: Effect.Effect<void> = Effect.void;
+  afterAccept: (raw: string) => Effect.Effect<void, MailProviderError> = () => Effect.void;
+  readonly messageIdLookups: Array<{ readonly path: string; readonly messageIdHeader: string }> =
+    [];
   readonly refusedRecipients = new Set<string>();
   beforeSourceReturned: Effect.Effect<void> = Effect.void;
   beforeSearchReturned: Effect.Effect<void> = Effect.void;
@@ -148,6 +152,28 @@ export class FakeMailServer {
     const uid = folder.nextUid++;
     folder.messages.push({ ...message, uid, header: { ...message.header, uid } });
     return uid;
+  }
+
+  fileCopy(path: string, raw: string) {
+    const folder = this.folders.get(path);
+    if (folder === undefined) throw new Error(`no folder ${path}`);
+    this.place(folder, {
+      source: raw,
+      header: {
+        uid: 0,
+        messageId: headerValue(raw, "Message-ID"),
+        inReplyTo: headerValue(raw, "In-Reply-To"),
+        subject: headerValue(raw, "Subject") ?? "",
+        from: [],
+        to: [],
+        cc: [],
+        replyTo: [],
+        date: new Date(),
+        flags: { ...noFlags, seen: true },
+        size: raw.length,
+        hasAttachments: false,
+      },
+    });
   }
 
   signal() {
@@ -325,6 +351,13 @@ export class FakeMailServer {
           this.createdFolders.push(path);
           return Effect.void;
         }),
+      hasMessageId: (path, messageIdHeader) =>
+        this.folder(path).pipe(
+          Effect.map((folder) => {
+            this.messageIdLookups.push({ path, messageIdHeader });
+            return folder.messages.some((m) => m.header.messageId === messageIdHeader);
+          }),
+        ),
       append: (path, raw, flags) =>
         this.folder(path).pipe(
           Effect.map((folder) => {
@@ -396,14 +429,20 @@ export class FakeMailServer {
       }),
     watchInbox: () => Stream.fromPubSub(this.signals),
     send: (target, envelope, raw) =>
-      Effect.suspend(() => {
-        if (this.smtpError !== null) return Effect.fail(this.smtpError);
-        const rejected = this.rejectCredentials(target);
-        if (rejected !== null) return Effect.fail(rejected);
-        this.sent.push({ envelope, raw: new TextDecoder().decode(raw) });
-        return Effect.succeed({
+      this.beforeSend.pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            if (this.smtpError !== null) return Effect.fail(this.smtpError);
+            const rejected = this.rejectCredentials(target);
+            if (rejected !== null) return Effect.fail(rejected);
+            const source = new TextDecoder().decode(raw);
+            this.sent.push({ envelope, raw: source });
+            return this.afterAccept(source);
+          }),
+        ),
+        Effect.as({
           rejected: envelope.to.filter((address) => this.refusedRecipients.has(address)),
-        });
-      }),
+        }),
+      ),
   };
 }

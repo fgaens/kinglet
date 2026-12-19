@@ -19,20 +19,30 @@ import {
 import { useConnectionWatch } from "../src/hooks/useConnection.ts";
 import { useMessageActions } from "../src/hooks/useMessageActions.ts";
 import { composeFor } from "../src/lib/focusReply.ts";
-import { composeAtom, messageDetailAtom, selectedMessageIdAtom } from "../src/state/mail.ts";
+import {
+  composeAtom,
+  messageDetailAtom,
+  noticeAtom,
+  selectedMessageIdAtom,
+} from "../src/state/mail.ts";
 import { connectionStateAtom, type ConnectionState } from "../src/rpc/client.ts";
+import type { FakeDrafts } from "./support/drafts.ts";
 import { resetViewport, setViewport, viewports, type Viewport } from "./support/viewport.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const sent = vi.hoisted((): Array<unknown> => []);
+const drafts = vi.hoisted(() => ({ fake: null as FakeDrafts | null }));
 
 vi.mock("../src/state/mail.ts", async (importOriginal) => {
   const original = await importOriginal<typeof import("../src/state/mail.ts")>();
   const { Effect } = await import("effect");
   const { AsyncResult, Atom } = await import("effect/reactivity");
+  const support = await import("./support/drafts.ts");
+  drafts.fake = support.fakeDrafts();
   return {
     ...original,
+    ...support.draftAtoms(drafts.fake),
     accountsAtom: Atom.make(
       AsyncResult.success([
         { id: "acc-1", email: "jane@example.com", displayName: "Jane Doe", signature: "" },
@@ -73,8 +83,14 @@ vi.mock("../src/state/environment.ts", async (importOriginal) => {
 let container: HTMLDivElement;
 let root: Root;
 
+const fake = () => drafts.fake!;
+
+const sentContent = (index = 0) => fake().sends[index]!.content;
+
 beforeEach(() => {
   sent.length = 0;
+  fake().reset();
+  localStorage.clear();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -111,18 +127,21 @@ describe("compose", () => {
       (button) => button.textContent === "Send",
     );
     await act(async () => send?.click());
-    expect(sent).toEqual([
+    expect(sent).toEqual([]);
+    expect(fake().sends).toEqual([
       {
-        payload: {
-          draft: {
-            accountId: "acc-1",
-            to: [{ name: "", address: "bob@example.com" }],
-            cc: [],
-            bcc: [],
-            subject: "Lunch on Friday?",
-            text: "Friday works.",
-            replyToMessageId: null,
-          },
+        id: expect.any(String),
+        baseVersion: 0,
+        content: {
+          accountId: "acc-1",
+          to: "bob@example.com",
+          cc: "",
+          bcc: "",
+          subject: "Lunch on Friday?",
+          text: "Friday works.",
+          replyToMessageId: null,
+          replyHeaders: null,
+          followUpDays: null,
         },
       },
     ]);
@@ -256,7 +275,7 @@ describe("reply headers", () => {
 
   it("sends the original's headers with Reply", async () => {
     await replyWith("reply");
-    expect(sentDraft()).toMatchObject({
+    expect(sentContent()).toMatchObject({
       replyToMessageId: "m1",
       replyHeaders: lunchHeaders,
     });
@@ -264,8 +283,8 @@ describe("reply headers", () => {
 
   it("sends the original's headers with Reply all", async () => {
     await replyWith("replyAll");
-    expect(sentDraft()).toMatchObject({
-      cc: [{ name: "Carol", address: "carol@example.com" }],
+    expect(sentContent()).toMatchObject({
+      cc: "Carol <carol@example.com>",
       replyToMessageId: "m1",
       replyHeaders: lunchHeaders,
     });
@@ -278,8 +297,7 @@ describe("reply headers", () => {
       "carol@example.com",
     );
     await clickSend();
-    expect(sentDraft()).toMatchObject({ replyToMessageId: null });
-    expect(sentDraft()).not.toHaveProperty("replyHeaders");
+    expect(sentContent()).toMatchObject({ replyToMessageId: null, replyHeaders: null });
   });
 
   it("sends the headers composeFor fills for a suggested reply", async () => {
@@ -443,17 +461,8 @@ describe("compose on a phone", () => {
     open();
     typeInto(field("bob@example.com"), "bob@example.com, carol@example.com");
     await send();
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({
-      payload: {
-        draft: {
-          to: [
-            { name: "", address: "bob@example.com" },
-            { name: "", address: "carol@example.com" },
-          ],
-        },
-      },
-    });
+    expect(fake().sends).toHaveLength(1);
+    expect(sentContent().to).toBe("bob@example.com, carol@example.com");
   });
 
   it("disables Send with Offline while the host cannot be reached and keeps the text", async () => {
@@ -466,17 +475,15 @@ describe("compose on a phone", () => {
     expect(sendControl()?.textContent).toBe("Offline");
     expect(sendControl()?.disabled).toBe(true);
     await send();
-    expect(sent).toEqual([]);
+    expect(fake().sends).toEqual([]);
     expect(composeSheet()).not.toBeNull();
     expect(messageBody().value).toBe("Friday works. See you at noon.");
     connection("connected");
     expect(sendControl()?.textContent).toBe("Send");
     expect(sendControl()?.disabled).toBe(false);
     await send();
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({
-      payload: { draft: { text: "Friday works. See you at noon." } },
-    });
+    expect(fake().sends).toHaveLength(1);
+    expect(sentContent().text).toBe("Friday works. See you at noon.");
   });
 
   it("keeps the reply open with its text when the socket reconnects", async () => {
@@ -490,17 +497,71 @@ describe("compose on a phone", () => {
     expect(messageBody().value).toBe("Friday works for me.");
     expect(sendControl()?.textContent).toBe("Send");
     await send();
-    expect(sent).toHaveLength(1);
+    expect(fake().sends).toHaveLength(1);
   });
 
-  it("closes an untouched draft on Cancel and asks before discarding a changed one", () => {
+  it("closes an untouched draft on Cancel without saving or a notice", async () => {
+    open();
+    act(() => buttonWith("Cancel")?.click());
+    await act(async () => vi.advanceTimersByTimeAsync(6_000));
+    expect(composeSheet()).toBeNull();
+    expect(fake().saves).toEqual([]);
+    expect(registry.get(noticeAtom)).toBeNull();
+  });
+
+  it("keeps a changed draft on Cancel without asking and says Draft saved", async () => {
     open();
     typeInto(messageBody(), "Friday works for me.");
-    act(() => buttonWith("Cancel")?.click());
-    expect(document.body.textContent).toContain("Discard this message?");
-    expect(composeSheet()).not.toBeNull();
-    act(() => buttonWith("Discard message")?.click());
+    await act(async () => {
+      buttonWith("Cancel")?.click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(composeSheet()).toBeNull();
+    expect(document.body.textContent).not.toContain("not saved anywhere");
+    expect(document.body.textContent).not.toContain("Discard this message?");
+    expect(registry.get(noticeAtom)?.text).toBe("Draft saved");
+    expect(fake().saves).toHaveLength(1);
+    expect(fake().saves[0]).toMatchObject({
+      baseVersion: 0,
+      content: { text: "Friday works for me." },
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(6_000));
+    expect(fake().saves).toHaveLength(1);
+  });
+
+  it("keeps a changed draft on Escape in the desktop dialog", async () => {
+    open(viewports.desktop);
+    typeInto(messageBody(), "Friday works for me.");
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(document.querySelector('[aria-label="Close"]')).toBeNull();
+    expect(registry.get(noticeAtom)?.text).toBe("Draft saved");
+    expect(fake().saves).toHaveLength(1);
+  });
+
+  it("asks before Delete draft removes the draft from the host", async () => {
+    open(viewports.desktop);
+    typeInto(messageBody(), "Friday works for me.");
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    const id = fake().saves[0]!.id;
+    act(() => buttonWith("Delete draft")?.click());
+    expect(document.body.textContent).toContain("Delete this draft?");
+    expect(fake().discards).toEqual([]);
+    expect(messageBody()).not.toBeNull();
+    await act(async () => {
+      [...document.querySelectorAll("button")]
+        .filter((button) => button.textContent === "Delete draft")
+        .at(-1)
+        ?.click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fake().discards).toEqual([id]);
+    expect(document.querySelector('textarea[aria-label="Message"]')).toBeNull();
+    expect(registry.get(noticeAtom)?.text).toBe("Draft deleted");
   });
 
   it("keeps the draft when an iPad turns to landscape while writing", () => {
@@ -522,7 +583,7 @@ describe("compose on a phone", () => {
     expect(field("bob@example.com").getAttribute("spellcheck")).toBeNull();
     expect(messageBody().className).toContain("min-h-64");
     const labels = [...document.querySelectorAll("button")].map((button) => button.textContent);
-    expect(labels.slice(-2)).toEqual(["Discard", "Send"]);
+    expect(labels.slice(-2)).toEqual(["Delete draft", "Send"]);
     connection("disconnected");
     wait(15_000);
     expect(sendControl()?.textContent).toBe("Send");

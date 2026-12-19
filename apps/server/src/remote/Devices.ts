@@ -71,6 +71,7 @@ export interface IssuedSession {
 
 export interface DeviceSocket {
   readonly deviceId: DeviceId;
+  readonly name: string;
   readonly permissions: ReadonlyArray<DevicePermission>;
   readonly closed: Deferred.Deferred<void>;
 }
@@ -186,6 +187,7 @@ const make = Effect.gen(function* () {
       if (device === undefined) return Option.none<DeviceSocket>();
       const socket: DeviceSocket = {
         deviceId: id,
+        name: device.name,
         permissions: device.permissions,
         closed: Deferred.makeUnsafe<void>(),
       };

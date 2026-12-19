@@ -100,6 +100,17 @@ describe("RPC classification", () => {
       expect(rpc.middlewares.has(DeviceAccess)).toBe(true);
   });
 
+  it("gives every draft RPC to devices with the mail permission", () => {
+    const drafts = ["drafts.list", "drafts.get", "drafts.save", "drafts.send", "drafts.discard"];
+    expect(sorted(Object.keys(RPC_ACCESS).filter((tag) => tag.startsWith("drafts.")))).toEqual(
+      sorted(drafts),
+    );
+    for (const tag of drafts) {
+      expect(rpcAccess(tag)).toBe("mail");
+      expect(DeviceRpcs.requests.has(tag)).toBe(true);
+    }
+  });
+
   it("treats an unknown tag as local", () => {
     expect(rpcAccess("mail.send")).toBe("mail");
     expect(rpcAccess("threads.create")).toBe("assistant");

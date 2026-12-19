@@ -13,6 +13,7 @@ import {
   Clock,
   Hourglass,
   File,
+  FilePen,
   Folder,
   Inbox,
   MessageSquareReply,
@@ -34,6 +35,7 @@ import { useSearch } from "../../hooks/useSearch.ts";
 import { accountColorClass, visibleAccountColors } from "../../lib/accountColors.ts";
 import {
   accountsAtom,
+  draftsAtom,
   mailboxesAtom,
   selectedMessageIdAtom,
   followUpsAtom,
@@ -210,6 +212,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
   const due = AsyncResult.getOrElse(useAtomValue(followUpsAtom), () => []).filter(
     (followUp) => followUp.due,
   ).length;
+  const drafts = AsyncResult.getOrElse(useAtomValue(draftsAtom), () => []).length;
   const [listView, setListView] = useAtom(listViewAtom);
   const showingMessages = listView === "messages";
   const screenerOn = AsyncResult.getOrElse(useAtomValue(settingsAtom), () => null)?.screener
@@ -287,6 +290,17 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
         active={listView === "followUps"}
         onClick={() => {
           setListView("followUps");
+          setSelectedMessage(null);
+          props.onNavigate();
+        }}
+      />
+      <NavItem
+        icon={FilePen}
+        label="Drafts"
+        count={drafts}
+        active={listView === "drafts"}
+        onClick={() => {
+          setListView("drafts");
           setSelectedMessage(null);
           props.onNavigate();
         }}

@@ -42,7 +42,32 @@ export interface HostPlatform {
   replace: (current: SavedHost, next: Environment & { url: string }) => Promise<boolean>;
   signOut: (url: string) => Promise<boolean>;
   clear: (url?: string) => Promise<void>;
+  flushDrafts: () => Promise<void>;
 }
+
+export const FLUSH_DRAFTS_SCRIPT = "window.kinglet?.flushDrafts?.()";
+export const FLUSH_DRAFTS_MS = 2_000;
+
+export interface PageContents {
+  executeJavaScript: (code: string) => Promise<unknown>;
+}
+
+export const flushDrafts = (pages: ReadonlyArray<PageContents>, cap = FLUSH_DRAFTS_MS) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flushed = Promise.all(
+    pages.map((page) => {
+      try {
+        return page.executeJavaScript(FLUSH_DRAFTS_SCRIPT).catch(() => undefined);
+      } catch {
+        return undefined;
+      }
+    }),
+  ).then(() => undefined);
+  const capped = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, cap);
+  });
+  return Promise.race([flushed, capped]).finally(() => clearTimeout(timer));
+};
 
 export class HostUnreachable extends Error {
   readonly url: string;
@@ -329,6 +354,7 @@ export function lifecycle(platform: HostPlatform) {
     } else await stopChild();
   }
   async function quit() {
+    await platform.flushDrafts();
     detach();
     await stopChild();
   }

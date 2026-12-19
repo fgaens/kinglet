@@ -1,5 +1,7 @@
 import type {
   AccountId,
+  DraftId,
+  DraftSaveInput,
   MailEvent,
   MessageId,
   MessageListScope,
@@ -59,7 +61,7 @@ export const selectedScopeAtom = Atom.make<MessageListScope>({ _tag: "allInboxes
 
 export const selectedMessageIdAtom = Atom.make<MessageId | null>(null).pipe(Atom.keepAlive);
 
-export type ListView = "messages" | "followUps" | "screener" | "screenedOut";
+export type ListView = "messages" | "followUps" | "screener" | "screenedOut" | "drafts";
 
 export interface SearchOrigin {
   readonly scope: MessageListScope;
@@ -179,6 +181,8 @@ export const keysFor = (event: MailEvent): ReadonlyArray<string> => {
       return ["replyLater", "messages:replyLater"];
     case "WatchedChanged":
       return ["watched"];
+    case "DraftsChanged":
+      return ["drafts", `draft:${event.id}`];
   }
 };
 
@@ -198,6 +202,7 @@ const sharedKeys = [
   "screener",
   "senders",
   "followUps",
+  "drafts",
 ];
 
 export const mailEventsAtom = KingletClient.runtime
@@ -239,6 +244,7 @@ export const peekMessageAtom = KingletClient.mutation("messages.get");
 export const markAllReadAtom = KingletClient.mutation("messages.markAllRead");
 
 export interface ComposeState {
+  readonly draftId?: DraftId | null;
   readonly accountId: AccountId;
   readonly to: string;
   readonly cc: string;
@@ -249,6 +255,44 @@ export interface ComposeState {
   readonly replyHeaders?: ReplyHeaders;
   readonly followUpDays?: number | null;
 }
+
+export const draftsAtom = KingletClient.query("drafts.list", undefined, {
+  reactivityKeys: ["drafts", "accounts"],
+});
+
+export const draftAtom = Atom.family((id: DraftId) => {
+  openedKeys.add(`draft:${id}`);
+  return KingletClient.query("drafts.get", { id }, { reactivityKeys: [`draft:${id}`] });
+});
+
+export const getDraftAtom = KingletClient.mutation("drafts.get");
+
+export const saveDraftAtom = Atom.family((_id: DraftId) =>
+  KingletClient.runtime.fn((input: DraftSaveInput) =>
+    Effect.gen(function* () {
+      const client = yield* KingletClient;
+      return yield* client("drafts.save", input);
+    }),
+  ),
+);
+
+export const sendDraftAtom = Atom.family((_id: DraftId) =>
+  KingletClient.runtime.fn((input: DraftSaveInput) =>
+    Effect.gen(function* () {
+      const client = yield* KingletClient;
+      return yield* client("drafts.send", input);
+    }),
+  ),
+);
+
+export const deleteDraftAtom = Atom.family((_id: DraftId) =>
+  KingletClient.runtime.fn((id: DraftId) =>
+    Effect.gen(function* () {
+      const client = yield* KingletClient;
+      return yield* client("drafts.discard", { id });
+    }),
+  ),
+);
 
 export const composeAtom = Atom.make<ComposeState | null>(null).pipe(Atom.keepAlive);
 

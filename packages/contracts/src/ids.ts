@@ -14,3 +14,6 @@ export type ThreadId = typeof ThreadId.Type;
 
 export const ThreadItemId = Schema.String.pipe(Schema.brand("ThreadItemId"));
 export type ThreadItemId = typeof ThreadItemId.Type;
+
+export const DraftId = Schema.String.check(Schema.isUUID()).pipe(Schema.brand("DraftId"));
+export type DraftId = typeof DraftId.Type;

@@ -19,6 +19,7 @@ import {
   type MoveTarget,
   type ReplyLaterEntry,
   type ReplyMode,
+  type SavedDraft,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -27,6 +28,7 @@ import {
   accountsAtom,
   composeAtom,
   deleteMessagesAtom,
+  draftsAtom,
   listLimitAtom,
   mailboxesAtom,
   messageDetailAtom,
@@ -65,11 +67,13 @@ import {
   setNotifyAtom,
 } from "../state/senders.ts";
 import { composeFor } from "../lib/focusReply.ts";
+import { continuingNotice, findReplyDraft } from "../state/drafts.ts";
 import { copyAddress, draftWithAi, openUnlessChanged } from "../lib/menuActions.ts";
 import { archiveRoleFor, moveFolders, selectionAfter } from "../lib/messageMenu.ts";
 import { useSpeech } from "../lib/speech.ts";
 import { visibleMessages } from "../lib/visibleMessages.ts";
 import { useAssistantAllowed } from "./useDevice.ts";
+import { useOpenDraft } from "./useDrafts.ts";
 import { useReplyLater } from "./useReplyLater.ts";
 import { useSearch } from "./useSearch.ts";
 import { useSelectScope } from "./useSelectScope.ts";
@@ -118,6 +122,7 @@ export function useMessageActions(target?: MessageSummary) {
   const customNotify = AsyncResult.getOrElse(useAtomValue(customNotifyAtom), () => null);
   const draftReply = useAtomSet(draftReplyAtom, { mode: "promiseExit" });
   const discardDraft = useAtomSet(discardDraftAtom, { mode: "promiseExit" });
+  const drafts = useOpenDraft();
   const provider = useDefaultProvider();
   const assistantAllowed = useAssistantAllowed();
   const replyLater = useReplyLater();
@@ -378,41 +383,66 @@ export function useMessageActions(target?: MessageSummary) {
     return exit.value;
   };
 
-  const openComposer = (
-    load: () => Promise<MessageDetail | null>,
-    build: (detail: MessageDetail) => void,
-  ) => {
+  const openComposer = <A>(load: () => Promise<A | null>, build: (value: A) => void) => {
     const before = registry.get(composeAtom);
     return openUnlessChanged(load, () => registry.get(composeAtom) !== before, build);
   };
 
+  const savedReplyTo = async (detail: MessageDetail): Promise<SavedDraft | null> => {
+    const list = AsyncResult.getOrElse(registry.get(draftsAtom), () => []);
+    const match = findReplyDraft(list, detail);
+    if (match === null) return null;
+    const exit = await drafts.load(match.id);
+    return Exit.isSuccess(exit) ? exit.value : null;
+  };
+
+  const withDraft = async (messageId: MessageId) => {
+    const detail = await loadDetail(messageId);
+    if (detail === null) return null;
+    return { detail, saved: await savedReplyTo(detail) };
+  };
+
+  const openReply = (detail: MessageDetail, mode: ReplyMode) => {
+    const account = accounts.find((entry) => entry.id === detail.summary.accountId);
+    if (account === undefined) return;
+    const draft = replyDraft(detail, mode, account.email);
+    setCompose({
+      accountId: account.id,
+      to: formatAddressInput(draft.to),
+      cc: formatAddressInput(draft.cc),
+      bcc: "",
+      subject: draft.subject,
+      text: signedText("", account.signature, draft.text),
+      ...(mode === "forward"
+        ? { replyToMessageId: null }
+        : { replyToMessageId: detail.summary.id, replyHeaders: replyHeadersOf(detail) }),
+    });
+  };
+
   const reply = (mode: ReplyMode) => {
     if (subjectId === null) return Promise.resolve(false);
+    if (mode !== "forward")
+      return openComposer(
+        () => withDraft(subjectId),
+        ({ detail, saved }) => {
+          if (saved !== null) drafts.show(saved, continuingNotice(saved));
+          else openReply(detail, mode);
+        },
+      );
     return openComposer(
       () => loadDetail(subjectId),
-      (detail) => {
-        const account = accounts.find((entry) => entry.id === detail.summary.accountId);
-        if (account === undefined) return;
-        const draft = replyDraft(detail, mode, account.email);
-        setCompose({
-          accountId: account.id,
-          to: formatAddressInput(draft.to),
-          cc: formatAddressInput(draft.cc),
-          bcc: "",
-          subject: draft.subject,
-          text: signedText("", account.signature, draft.text),
-          ...(mode === "forward"
-            ? { replyToMessageId: null }
-            : { replyToMessageId: detail.summary.id, replyHeaders: replyHeadersOf(detail) }),
-        });
-      },
+      (detail) => openReply(detail, mode),
     );
   };
 
   const openAiDraft = (entry: ReplyLaterEntry) =>
     openComposer(
-      () => loadDetail(entry.messageId),
-      (detail) => {
+      () => withDraft(entry.messageId),
+      ({ detail, saved }) => {
+        if (saved !== null) {
+          drafts.show(saved, continuingNotice(saved));
+          return;
+        }
         const account = accounts.find((item) => item.id === detail.summary.accountId);
         if (account === undefined || entry.draft === null) return;
         setCompose(composeFor(detail, account, "reply", entry.draft.text));
