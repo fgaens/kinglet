@@ -3,6 +3,7 @@ import { buildHost } from "./hostBinary.ts";
 import { Arch, build, Platform, type Configuration } from "electron-builder";
 import * as NodePath from "node:path";
 import electronPackage from "electron/package.json" with { type: "json" };
+import { electronFuses } from "./fuses.ts";
 import { macSigning } from "./signing.ts";
 
 const root = NodePath.resolve(import.meta.dirname, "..");
@@ -40,13 +41,7 @@ const config: Configuration = {
     copyFileSync(NodePath.join(root, "dist/kinglet-host"), NodePath.join(helpers, "kinglet-host"));
   },
   artifactName: "Kinglet-${version}-${arch}.${ext}",
-  electronFuses: {
-    runAsNode: false,
-    enableCookieEncryption: true,
-    enableNodeOptionsEnvironmentVariable: false,
-    enableNodeCliInspectArguments: false,
-    onlyLoadAppFromAsar: true,
-  },
+  electronFuses,
   mac: {
     category: "public.app-category.productivity",
     icon: "build/icon.icns",

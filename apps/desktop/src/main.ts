@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { clearAttempts } from "../../host/failures.ts";
 import {
   localHome,
@@ -19,10 +19,24 @@ import {
   kickstart,
   waitForStop,
 } from "./service.ts";
-import { app, BrowserWindow, dialog, Menu, screen, session, shell } from "electron";
+import { app, BrowserWindow, dialog, Menu, screen, session, shell, type Session } from "electron";
 import * as NodePath from "node:path";
+import { askAddress, chooseFirstLaunch } from "./connectDialog.ts";
 import { buildMenu } from "./menu.ts";
 import { decideNavigation, isAppUrl } from "./navigation.ts";
+import {
+  deviceAnswer,
+  devicePath,
+  hostLabel,
+  readRemoteHost,
+  remoteNavigation,
+  remotePartition,
+  remoteRequest,
+  signOutScript,
+  writeRemoteHost,
+  type RemoteAnswer,
+} from "./remoteHost.ts";
+import { recoveryActions, remoteMenuItems } from "./remoteMenu.ts";
 import { choosePort, parsePort, readRememberedPort, rememberPort } from "./port.ts";
 import { startServer } from "./server.ts";
 import { showSettings } from "./settings.ts";
@@ -63,7 +77,11 @@ const openExternal = (url: string) => {
   void shell.openExternal(url);
 };
 
-const createWindow = (url: string) => {
+const remoteSession = () => session.fromPartition(remotePartition);
+const remoteHostFile = () => userDataFile("remote-host.json");
+const savedHost = () => readRemoteHost(remoteHostFile()).host;
+
+const createWindow = (url: string, remote = false) => {
   const stateFile = userDataFile("window-state.json");
   const saved = readWindowState(stateFile);
   const bounds = restoreBounds(
@@ -76,17 +94,23 @@ const createWindow = (url: string) => {
     minHeight: minimumSize.height,
     title: "Kinglet",
     show: false,
-    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+    webPreferences: {
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      ...(remote ? { partition: remotePartition } : {}),
+    },
   });
   if (saved?.maximized === true) window.maximize();
 
   const origin = new URL(url).origin;
+  const decide = remote ? remoteNavigation : decideNavigation;
   window.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (decideNavigation(target, origin) !== "block") openExternal(target);
+    if (decide(target, origin) !== "block") openExternal(target);
     return { action: "deny" };
   });
   window.webContents.on("will-navigate", (event, target) => {
-    const decision = decideNavigation(target, origin);
+    const decision = decide(target, origin);
     if (decision === "allow") return;
     event.preventDefault();
     if (decision === "external") openExternal(target);
@@ -117,7 +141,7 @@ const createWindow = (url: string) => {
 const focusWindow = () => {
   const link = manager.link();
   if (!link) return;
-  const window = mainWindow ?? createWindow(link);
+  const window = mainWindow ?? createWindow(link, manager.remote() !== null);
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
@@ -128,15 +152,74 @@ const openSettings = () => {
   if (mainWindow !== null) showSettings(mainWindow.webContents);
 };
 
-const restrictPermissions = (url: string) => {
+const restrictPermissions = (url: string, target: Session = session.defaultSession) => {
   const origin = new URL(url).origin;
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) =>
+  target.setPermissionRequestHandler((webContents, permission, callback) =>
     callback(isAppUrl(webContents.getURL(), origin) && allowedPermissions.has(permission)),
   );
-  session.defaultSession.setPermissionCheckHandler(
+  target.setPermissionCheckHandler(
     (_webContents, permission, requestingOrigin) =>
       requestingOrigin === origin && allowedPermissions.has(permission),
   );
+};
+
+const closeWindow = () => {
+  mainWindow?.destroy();
+  mainWindow = null;
+};
+
+const withTimeout = <A>(promise: Promise<A>, ms: number) =>
+  Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) =>
+      setTimeout(() => reject(new Error("Timed out.")), ms).unref(),
+    ),
+  ]);
+
+const readDevice = async (url: string): Promise<RemoteAnswer> => {
+  try {
+    const response = await remoteSession().fetch(url + devicePath, {
+      cache: "no-store",
+      credentials: "include",
+      signal: AbortSignal.timeout(10_000),
+    });
+    return deviceAnswer(response.status, await response.json().catch(() => null));
+  } catch {
+    return { state: "unreachable", reason: "Check that the host is awake and on your tailnet." };
+  }
+};
+
+const signOutFrom = async (url: string) => {
+  const origin = new URL(url).origin;
+  const current = mainWindow?.webContents;
+  if (current && manager.remote() && isAppUrl(current.getURL(), origin))
+    return (await withTimeout(current.executeJavaScript(signOutScript), 10_000)) === true;
+  const window = new BrowserWindow({
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      partition: remotePartition,
+    },
+  });
+  try {
+    await withTimeout(window.loadURL(origin + devicePath), 10_000);
+    return (
+      (await withTimeout(window.webContents.executeJavaScript(signOutScript), 10_000)) === true
+    );
+  } catch {
+    return false;
+  } finally {
+    window.destroy();
+  }
+};
+
+const clearRemote = async (url?: string) => {
+  const target = remoteSession();
+  if (url) return target.clearStorageData({ origin: new URL(url).origin });
+  await target.clearStorageData();
+  await target.clearCache();
 };
 
 const startChild = async (home = currentHome) => {
@@ -207,10 +290,43 @@ const manager = lifecycle({
   lost: (reason) => {
     if (!quitting) void recover(reason);
   },
+  hasProfile: () => existsSync(NodePath.join(currentHome, "userdata")),
+  choose: chooseFirstLaunch,
+  exit: () => app.quit(),
+  remoteHost: () => readRemoteHost(remoteHostFile()),
+  saveRemoteHost: (file) => writeRemoteHost(remoteHostFile(), file),
+  device: readDevice,
+  showRemote: (url) => {
+    mainWindow?.destroy();
+    restrictPermissions(url, remoteSession());
+    createWindow(url, true);
+  },
+  close: closeWindow,
+  replace: async (current, next) => {
+    const { response } = await dialog.showMessageBox({
+      message: "Replace " + hostLabel(current) + "?",
+      detail:
+        "Kinglet remembers one host. " +
+        next.name +
+        " at " +
+        new URL(next.url).host +
+        " is a different Kinglet host. Replacing signs this Mac out of " +
+        hostLabel(current) +
+        " and deletes its cookies and data on this Mac.",
+      buttons: ["Replace", "Cancel"],
+      cancelId: 1,
+      defaultId: 1,
+    });
+    return response === 0;
+  },
+  signOut: signOutFrom,
+  clear: clearRemote,
 });
 
 function refreshMenu() {
   const selected = manager.selection();
+  const remote = manager.mode() === "remote";
+  const saved = savedHost();
   const enabled = !busy && !quitting && !updates?.installing();
   Menu.setApplicationMenu(
     buildMenu({
@@ -221,15 +337,20 @@ function refreshMenu() {
           label: "Run in Background",
           type: "checkbox",
           checked: !!selected,
-          enabled: enabled && (supported || !!selected),
+          enabled: enabled && !remote && (supported || !!selected),
           click: () => void perform(switchMode),
         },
         { label: status, enabled: false },
-        { label: selected?.home ?? currentHome, enabled: false },
+        {
+          label: remote
+            ? (manager.remote()?.origin ?? saved?.url ?? "")
+            : (selected?.home ?? currentHome),
+          enabled: false,
+        },
         ...(!supported
           ? [{ label: "Requires a signed app in Applications on macOS 13+", enabled: false }]
           : []),
-        ...(selected
+        ...(selected || remote
           ? [
               {
                 label: "Retry Connection",
@@ -241,9 +362,50 @@ function refreshMenu() {
         ...(selected && updates?.ready()
           ? [{ label: "Restart to Update…", enabled, click: () => void perform(restartForUpdate) }]
           : []),
+        { type: "separator" },
+        ...remoteMenuItems({
+          remote,
+          host: saved,
+          background: !!selected,
+          enabled,
+          onThisMac: () => void perform(manager.useLocal),
+          onSavedHost: () => {
+            const url = savedHost()?.url;
+            if (url) void perform(() => manager.open(url));
+          },
+          onConnect: () => void perform(connectToHost),
+          onForget: () => void perform(forgetHost),
+        }),
       ],
     }),
   );
+}
+
+async function connectToHost() {
+  const url = await askAddress(mainWindow, savedHost()?.url ?? "");
+  if (url) await manager.open(url);
+}
+
+async function forgetHost() {
+  const host = savedHost();
+  if (!host) return;
+  const { response } = await dialog.showMessageBox({
+    message: "Forget " + hostLabel(host) + "?",
+    detail:
+      "Kinglet signs this Mac out of " +
+      hostLabel(host) +
+      " and deletes its cookies and data on this Mac. Linking again needs a new code from the host.",
+    buttons: ["Forget", "Cancel"],
+    cancelId: 1,
+    defaultId: 1,
+  });
+  if (response !== 0) return;
+  if (!(await manager.forget()))
+    await dialog.showMessageBox({
+      message: hostLabel(host) + " could not be reached",
+      detail:
+        "Kinglet deleted the host's cookies and data on this Mac. This Mac still shows in the host's Devices list until you revoke it there.",
+    });
 }
 
 async function switchMode() {
@@ -272,17 +434,22 @@ const managedSelection = () => {
 };
 
 async function recover(message: string) {
-  setStatus("Unavailable");
-  const selected = manager.selection();
+  if (manager.mode() !== "remote") setStatus("Unavailable");
+  const actions = recoveryActions({
+    remote: manager.mode() === "remote",
+    background: !!manager.selection(),
+  });
   const response = await dialog.showMessageBox({
     type: "error",
     message: "Kinglet could not connect",
     detail: message.slice(0, 4_000),
-    buttons: selected ? ["Retry", "Turn Off…", "Quit"] : ["Retry", "Quit"],
-    cancelId: selected ? 2 : 1,
+    buttons: actions,
+    cancelId: actions.length - 1,
   });
-  if (response.response === 0) void perform(() => manager.connect(true));
-  else if (selected && response.response === 1) void perform(switchMode);
+  const action = actions[response.response];
+  if (action === "Retry") void perform(() => manager.connect(true));
+  else if (action === "Use This Mac") void perform(manager.useLocal);
+  else if (action === "Turn Off…") void perform(switchMode);
   else app.quit();
 }
 
@@ -327,6 +494,11 @@ function boot() {
   session.defaultSession.webRequest.onBeforeRequest((details, callback) =>
     callback({ cancel: !permittedRequest(details.url, manager.origin()) }),
   );
+  remoteSession().webRequest.onBeforeRequest((details, callback) => {
+    const decision = remoteRequest(details.url, manager.remote());
+    callback({ cancel: decision !== "allow" });
+    if (decision === "unconfirmed") void perform(manager.verify);
+  });
   updates = setupUpdates(managedSelection, refreshMenu, () => {
     quitting = false;
     dialog.showErrorBox("Update failed", "Kinglet will try to restore the previous server.");

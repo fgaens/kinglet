@@ -70,12 +70,12 @@
 
 ## 6. Desktop
 
-- [ ] 6.1 Add remote mode with `remote-host.json`, the `persist:remote-host` partition, its
+- [x] 6.1 Add remote mode with `remote-host.json`, the `persist:remote-host` partition, its
   permission handlers and the extended loopback block. Test that no server starts or stops in
   remote mode, each blocked loopback form, reconciliation by environment id, the mismatch stop,
   and Forget signing out through the page with and without the host reachable. Check that the
   `enableCookieEncryption` fuse is set in a packaged build.
-- [ ] 6.2 Add the first-launch choice and the Kinglet menu entries. Test a Mac without a profile,
+- [x] 6.2 Add the first-launch choice and the Kinglet menu entries. Test a Mac without a profile,
   a Mac with one, the disabled entry while Run in Background is on, replacing the saved host, and
   Retry and Use This Mac when the host is unreachable.
 
