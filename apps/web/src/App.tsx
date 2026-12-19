@@ -14,6 +14,7 @@ import { SettingsOverlay } from "./components/settings/SettingsOverlay.tsx";
 import { AppShell, type Pane } from "./components/shell/AppShell.tsx";
 import { Notice } from "./components/shell/Notice.tsx";
 import { SignInNotice } from "./components/shell/SignInNotice.tsx";
+import { useConnectionWatch } from "./hooks/useConnection.ts";
 import { useDesktopNotifications } from "./hooks/useDesktopNotifications.ts";
 import { useAssistantAllowed } from "./hooks/useDevice.ts";
 import { useMailShortcuts } from "./hooks/useMailShortcuts.ts";
@@ -37,6 +38,7 @@ export function App() {
   useAtomMount(environmentEventsAtom);
   useDesktopNotifications();
   useMessageLink();
+  useConnectionWatch();
   const [assistantOpenValue, setAssistantOpen] = useAtom(assistantOpenAtom);
   const assistantAllowed = useAssistantAllowed();
   const assistantOpen = assistantAllowed && assistantOpenValue;

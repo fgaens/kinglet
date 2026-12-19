@@ -1,3 +1,4 @@
+import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   FOLLOW_UP_CHOICES,
@@ -10,7 +11,10 @@ import {
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Send } from "lucide-react";
-import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useChangesBlocked } from "../../hooks/useConnection.ts";
+import { useCompact } from "../../hooks/useLayout.ts";
+import { useVisualViewport } from "../../hooks/useVisualViewport.ts";
 import { dictationSupported, useDictation } from "../../lib/dictation.ts";
 import {
   accountsAtom,
@@ -34,8 +38,19 @@ const MarkdownPreview = lazy(() =>
   import("./MarkdownPreview.tsx").then((module) => ({ default: module.MarkdownPreview })),
 );
 
-const textArea =
-  "min-h-64 w-full resize-y rounded-md border border-border bg-surface-raised p-2.5 font-[inherit] text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent/20";
+const textAreaLook =
+  "rounded-md border border-border bg-surface-raised p-2.5 font-[inherit] text-sm compact:text-base outline-none focus:border-accent focus:ring-2 focus:ring-accent/20";
+
+const textArea = `min-h-64 w-full resize-y ${textAreaLook}`;
+
+const sheetTextArea = `min-h-40 w-full flex-1 resize-none ${textAreaLook}`;
+
+const addressAttributes = {
+  inputMode: "email",
+  autoCapitalize: "off",
+  autoCorrect: "off",
+  spellCheck: false,
+} as const;
 
 export const switchAccount = (
   draft: ComposeState,
@@ -67,7 +82,12 @@ export function ComposeForm(props: {
   readonly onBusyChange?: (busy: boolean) => void;
   readonly showDiscard?: boolean;
   readonly replyTo?: MessageId;
+  readonly sheetHeader?: (send: ReactNode) => ReactNode;
 }) {
+  const compact = useCompact();
+  const offline = useChangesBlocked();
+  const sheet = props.sheetHeader;
+  const addressProps = compact ? addressAttributes : {};
   const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);
   const send = useAtomSet(sendMailAtom, { mode: "promiseExit" });
   const setNotice = useAtomSet(noticeAtom);
@@ -105,7 +125,7 @@ export function ComposeForm(props: {
   const dictation = useDictation(body, draft.text, (text) => update({ text }));
 
   const submit = async () => {
-    if (sending.current) return;
+    if (sending.current || offline) return;
     dictation.stop();
     const to = parseAddressList(draft.to);
     const cc = parseAddressList(draft.cc);
@@ -157,8 +177,15 @@ export function ComposeForm(props: {
     if (mounted.current) finish.current();
   };
 
-  return (
-    <div className="flex flex-col gap-3">
+  const sendButton = (
+    <Button variant="primary" disabled={busy || offline} onClick={() => void submit()}>
+      <Send className="size-4" />
+      {offline ? "Offline" : busy ? "Sending…" : "Send"}
+    </Button>
+  );
+
+  const fields = (
+    <>
       <Field label="From">
         <Select
           value={draft.accountId}
@@ -184,6 +211,7 @@ export function ComposeForm(props: {
             value={draft.to}
             placeholder="name@example.com, …"
             autoFocus={draft.to === ""}
+            {...addressProps}
             onChange={(event) => update({ to: event.target.value })}
           />
           {showCopies ? null : (
@@ -196,10 +224,18 @@ export function ComposeForm(props: {
       {showCopies ? (
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Cc">
-            <Input value={draft.cc} onChange={(event) => update({ cc: event.target.value })} />
+            <Input
+              value={draft.cc}
+              {...addressProps}
+              onChange={(event) => update({ cc: event.target.value })}
+            />
           </Field>
           <Field label="Bcc">
-            <Input value={draft.bcc} onChange={(event) => update({ bcc: event.target.value })} />
+            <Input
+              value={draft.bcc}
+              {...addressProps}
+              onChange={(event) => update({ bcc: event.target.value })}
+            />
           </Field>
         </div>
       ) : null}
@@ -248,7 +284,7 @@ export function ComposeForm(props: {
         ref={body}
         hidden={previewing}
         aria-label="Message"
-        className={textArea}
+        className={sheet === undefined ? textArea : sheetTextArea}
         value={draft.text}
         autoFocus={draft.to !== ""}
         onChange={(event) => update({ text: event.target.value })}
@@ -267,105 +303,171 @@ export function ComposeForm(props: {
           {error}
         </p>
       )}
+    </>
+  );
+
+  const extras = (
+    <>
+      <label className="mr-auto flex items-center gap-2 text-sm text-muted">
+        Remind me if no reply
+        <Select
+          aria-label="Remind me if no reply"
+          value={followUpDays ?? ""}
+          onChange={(event) =>
+            update({
+              followUpDays: event.target.value === "" ? null : Number(event.target.value),
+            })
+          }
+        >
+          <option value="">Off</option>
+          {FOLLOW_UP_CHOICES.map((choice) => (
+            <option key={choice.days} value={choice.days}>
+              {choice.label}
+            </option>
+          ))}
+        </Select>
+      </label>
+      {dictationSupported ? (
+        previewing ? null : (
+          <MicButton listening={dictation.listening} onToggle={dictation.toggle} />
+        )
+      ) : null}
+    </>
+  );
+
+  if (sheet !== undefined)
+    return (
+      <>
+        {sheet(sendButton)}
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4">
+          {fields}
+          <div className="flex flex-wrap items-center gap-2">{extras}</div>
+        </div>
+      </>
+    );
+
+  return (
+    <div className="flex flex-col gap-3">
+      {fields}
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <label className="mr-auto flex items-center gap-2 text-sm text-muted">
-          Remind me if no reply
-          <Select
-            aria-label="Remind me if no reply"
-            value={followUpDays ?? ""}
-            onChange={(event) =>
-              update({
-                followUpDays: event.target.value === "" ? null : Number(event.target.value),
-              })
-            }
-          >
-            <option value="">Off</option>
-            {FOLLOW_UP_CHOICES.map((choice) => (
-              <option key={choice.days} value={choice.days}>
-                {choice.label}
-              </option>
-            ))}
-          </Select>
-        </label>
-        {dictationSupported ? (
-          previewing ? null : (
-            <MicButton listening={dictation.listening} onToggle={dictation.toggle} />
-          )
-        ) : null}
+        {extras}
         {props.showDiscard === false ? null : (
           <Button disabled={busy} onClick={props.onClose}>
             Discard
           </Button>
         )}
-        <Button variant="primary" disabled={busy} onClick={() => void submit()}>
-          <Send className="size-4" />
-          {busy ? "Sending…" : "Send"}
-        </Button>
+        {sendButton}
       </div>
     </div>
+  );
+}
+
+function ComposeSheet(props: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly children: ReactNode;
+}) {
+  const area = useVisualViewport(props.open);
+  return (
+    <BaseDialog.Root open={props.open} onOpenChange={props.onOpenChange}>
+      <BaseDialog.Portal>
+        <BaseDialog.Popup
+          data-sheet="compose"
+          style={area === null ? undefined : { top: area.top, height: area.height }}
+          className="fixed inset-x-0 top-0 z-50 flex h-dvh flex-col overflow-hidden bg-background pt-safe px-safe pb-safe text-foreground outline-none"
+        >
+          {props.children}
+        </BaseDialog.Popup>
+      </BaseDialog.Portal>
+    </BaseDialog.Root>
   );
 }
 
 export function ComposeDialog() {
   const [compose, setCompose] = useAtom(composeAtom);
   const [confirming, setConfirming] = useState(false);
-  const latest = useRef<ComposeState | null>(null);
+  const [latest, setLatest] = useState<ComposeState | null>(null);
   const busy = useRef(false);
+  const compact = useCompact();
+  const [shownCompact, setShownCompact] = useState(compact);
+  const [resumed, setResumed] = useState<ComposeState | null>(null);
+  if (shownCompact !== compact) {
+    setShownCompact(compact);
+    setResumed(latest);
+  }
   const close = () => {
-    latest.current = null;
+    setLatest(null);
+    setResumed(null);
     setConfirming(false);
     setCompose(null);
   };
   const dismiss = () => {
     if (busy.current) return;
-    if (compose !== null && latest.current !== null && !sameCompose(compose, latest.current)) {
+    if (compose !== null && latest !== null && !sameCompose(compose, latest)) {
       setConfirming(true);
       return;
     }
     close();
   };
+  const onOpenChange = (open: boolean) => {
+    if (!open) dismiss();
+  };
+  const title =
+    compose === null
+      ? "New message"
+      : compose.replyToMessageId !== null
+        ? "Reply"
+        : compose.subject.startsWith("Fwd:")
+          ? "Forward"
+          : "New message";
+  const content =
+    compose === null ? null : (
+      <>
+        <ComposeForm
+          initial={resumed ?? compose}
+          onClose={close}
+          onChange={setLatest}
+          onBusyChange={(value) => {
+            busy.current = value;
+          }}
+          {...(compact
+            ? {
+                sheetHeader: (send: ReactNode) => (
+                  <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-2">
+                    <Button variant="ghost" className="shrink-0 px-2 text-accent" onClick={dismiss}>
+                      Cancel
+                    </Button>
+                    <BaseDialog.Title className="min-w-0 flex-1 truncate text-center text-base font-semibold">
+                      {title}
+                    </BaseDialog.Title>
+                    {send}
+                  </header>
+                ),
+              }
+            : {})}
+        />
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          title="Discard this message?"
+          description="What you wrote is not saved anywhere."
+          confirmLabel="Discard message"
+          onConfirm={() => {
+            close();
+            return Promise.resolve(null);
+          }}
+        />
+      </>
+    );
+  if (compact)
+    return (
+      <ComposeSheet open={compose !== null} onOpenChange={onOpenChange}>
+        {content}
+      </ComposeSheet>
+    );
   return (
-    <Dialog
-      open={compose !== null}
-      onOpenChange={(open) => {
-        if (!open) dismiss();
-      }}
-      title={
-        compose === null
-          ? "New message"
-          : compose.replyToMessageId !== null
-            ? "Reply"
-            : compose.subject.startsWith("Fwd:")
-              ? "Forward"
-              : "New message"
-      }
-      width="max-w-2xl"
-    >
-      {compose === null ? null : (
-        <>
-          <ComposeForm
-            initial={compose}
-            onClose={close}
-            onChange={(draft) => {
-              latest.current = draft;
-            }}
-            onBusyChange={(value) => {
-              busy.current = value;
-            }}
-          />
-          <ConfirmDialog
-            open={confirming}
-            onOpenChange={setConfirming}
-            title="Discard this message?"
-            description="What you wrote is not saved anywhere."
-            confirmLabel="Discard message"
-            onConfirm={() => {
-              close();
-              return Promise.resolve(null);
-            }}
-          />
-        </>
-      )}
+    <Dialog open={compose !== null} onOpenChange={onOpenChange} title={title} width="max-w-2xl">
+      {content}
     </Dialog>
   );
 }

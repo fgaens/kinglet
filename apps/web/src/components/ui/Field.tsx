@@ -21,7 +21,7 @@ export function Field(props: {
 }
 
 const control =
-  "h-9 rounded-md border border-border bg-surface-raised px-2.5 text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent/20";
+  "h-9 rounded-md border border-border bg-surface-raised px-2.5 text-sm compact:text-base outline-none focus:border-accent focus:ring-2 focus:ring-accent/20";
 
 export function Input({ className = "", ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={`${control} ${className}`} {...props} />;

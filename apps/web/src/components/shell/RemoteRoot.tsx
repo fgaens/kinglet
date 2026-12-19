@@ -1,6 +1,7 @@
 import { RegistryProvider, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { describeUserAgent, type DeviceSession } from "@kinglet/contracts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { forgetHost } from "../../lib/connection.ts";
 import { connectionStateAtom, deviceSessionAtom } from "../../rpc/client.ts";
 import type { DeviceApi, Listener } from "../../rpc/device.ts";
 import { Button } from "../ui/Button.tsx";
@@ -62,6 +63,11 @@ export function RemoteRoot(props: {
   readonly app: ReactNode;
 }) {
   const [view, setView] = useState<RemoteView>(props.initial);
+  const unlinked = view._tag === "unlinked";
+
+  useEffect(() => {
+    if (unlinked) forgetHost();
+  }, [unlinked]);
 
   const retry = async () => setView(remoteView(await props.detect()));
 

@@ -6,6 +6,7 @@ import {
 } from "@kinglet/contracts";
 import { Check, Inbox, Newspaper, Receipt, Signpost, type LucideIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { useChangesBlocked } from "../../hooks/useConnection.ts";
 import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { moveSenderMenuOpenAtom } from "../../state/mail.ts";
 import { IconButton } from "../ui/Button.tsx";
@@ -18,6 +19,7 @@ export const destinationIcons: Record<SenderDestination, LucideIcon> = {
 
 export function MoveSenderMenu(props: { readonly actions: MessageActions }) {
   const { actions } = props;
+  const blocked = useChangesBlocked();
   const [open, setOpen] = useAtom(moveSenderMenuOpenAtom);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -50,7 +52,7 @@ export function MoveSenderMenu(props: { readonly actions: MessageActions }) {
         title="Move sender to (d)"
         aria-haspopup="menu"
         aria-expanded={open}
-        disabled={actions.current === null}
+        disabled={actions.current === null || blocked}
         onClick={() => setOpen(!open)}
       >
         <Signpost className="size-4" />

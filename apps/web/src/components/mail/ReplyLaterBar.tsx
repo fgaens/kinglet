@@ -2,6 +2,7 @@ import { useAtomSet } from "@effect/atom-react";
 import { draftProgress, type ReplyLaterEntry } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { Crosshair, Sparkles } from "lucide-react";
+import { useChangesBlocked } from "../../hooks/useConnection.ts";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
 import { useReplyLater } from "../../hooks/useReplyLater.ts";
 import { noticeAtom } from "../../state/mail.ts";
@@ -24,6 +25,7 @@ export function ReplyLaterBar() {
   const provider = useDefaultProvider();
   const draftAll = useAtomSet(draftAllRepliesAtom, { mode: "promiseExit" });
   const setNotice = useAtomSet(noticeAtom);
+  const blocked = useChangesBlocked();
   const waiting = waitingEntries(replyLater.entries);
   const snoozed = replyLater.entries.length - waiting.length;
   const status = draftStatusText(replyLater.entries);
@@ -53,7 +55,7 @@ export function ReplyLaterBar() {
         <Button
           variant="ghost"
           className="h-7 px-2 text-xs"
-          disabled={waiting.length === 0 || drafting}
+          disabled={waiting.length === 0 || drafting || blocked}
           onClick={() => void prepare()}
         >
           <Sparkles className="size-3.5 text-accent" /> Draft all

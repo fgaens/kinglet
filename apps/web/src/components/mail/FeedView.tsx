@@ -10,6 +10,7 @@ import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { CheckCheck } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useChangesBlocked } from "../../hooks/useConnection.ts";
 import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { displayName, formatListDate } from "../../lib/format.ts";
 import {
@@ -139,6 +140,7 @@ export function FeedView(props: {
   const loadOlder = useAtomSet(loadOlderAtom, { mode: "promiseExit" });
   const setNotice = useAtomSet(noticeAtom);
   const [busy, setBusy] = useState(false);
+  const blocked = useChangesBlocked();
   const list = AsyncResult.getOrElse(result, () => null);
   const unread = list?.messages.filter((message) => !message.flags.seen).length ?? 0;
 
@@ -177,7 +179,7 @@ export function FeedView(props: {
         <Button
           variant="ghost"
           className="h-7 px-2 text-xs"
-          disabled={busy || unread === 0}
+          disabled={busy || unread === 0 || blocked}
           onClick={() => void markAll()}
         >
           <CheckCheck className="size-3.5" />

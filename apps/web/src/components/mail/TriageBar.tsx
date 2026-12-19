@@ -9,6 +9,7 @@ import {
 import { Cause, Exit } from "effect";
 import { MessageSquareReply, Sparkles } from "lucide-react";
 import { useState } from "react";
+import { useChangesBlocked } from "../../hooks/useConnection.ts";
 import type { ReplyLaterActions } from "../../hooks/useReplyLater.ts";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
 import { replyCandidates } from "../../state/replyLater.ts";
@@ -50,6 +51,7 @@ export function TriageBar(props: {
   const setNotice = useAtomSet(noticeAtom);
   const provider = useDefaultProvider();
   const [running, setRunning] = useState(false);
+  const blocked = useChangesBlocked();
 
   const counts = new Map<TriageCategory, number>();
   for (const message of props.messages) {
@@ -86,7 +88,7 @@ export function TriageBar(props: {
         <button
           type="button"
           className={chipClass(false)}
-          disabled={running}
+          disabled={running || blocked}
           onClick={triage}
           title={untriaged > 0 ? `${untriaged} loaded messages have no label` : undefined}
         >
@@ -122,6 +124,7 @@ export function TriageBar(props: {
         <button
           type="button"
           className={`${chipClass(false)} ml-auto`}
+          disabled={blocked}
           onClick={() => void props.replyLater.addMessages(candidates)}
         >
           <MessageSquareReply className="size-3 text-accent" />

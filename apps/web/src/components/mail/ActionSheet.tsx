@@ -10,6 +10,7 @@ import {
 } from "@kinglet/contracts";
 import { Check, ChevronLeft, ChevronRight, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useChangesBlocked } from "../../hooks/useConnection.ts";
 import { useMessageActions, type MessageActions } from "../../hooks/useMessageActions.ts";
 import { useNow } from "../../hooks/useNow.ts";
 import type { MenuItem, MenuItemId } from "../../lib/messageMenu.ts";
@@ -42,6 +43,15 @@ export interface MessageSheetProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }
+
+const worksOffline: ReadonlySet<MenuItemId> = new Set([
+  "reply",
+  "replyAll",
+  "forward",
+  "showInFolder",
+  "searchSender",
+  "copySender",
+]);
 
 const itemClass =
   "flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left text-base outline-none select-none active:bg-surface focus-visible:bg-surface disabled:opacity-50";
@@ -118,6 +128,7 @@ export function ActionSheet(props: {
 }) {
   const { actions } = props;
   const [page, setPage] = useState<MenuItem | null>(null);
+  const blocked = useChangesBlocked();
   const message = actions.current;
   const only = props.only;
   const groups = menuGroupsFor(actions, props.inSearch)
@@ -179,7 +190,9 @@ export function ActionSheet(props: {
                         {group.map((item) => (
                           <li key={item.id}>
                             <SheetButton
-                              disabled={item.disabled}
+                              disabled={
+                                item.disabled === true || (blocked && !worksOffline.has(item.id))
+                              }
                               danger={item.danger}
                               onClick={() =>
                                 item.submenu === true ? setPage(item) : choose(run?.[item.id])
@@ -217,7 +230,7 @@ export function ActionSheet(props: {
                       const Icon = option.icon;
                       return (
                         <li key={option.key}>
-                          <SheetButton onClick={() => choose(option.run)}>
+                          <SheetButton disabled={blocked} onClick={() => choose(option.run)}>
                             {Icon === undefined ? null : <Icon className="size-4 text-muted" />}
                             <span className="flex min-w-0 flex-1 flex-col">
                               <span>{option.label}</span>

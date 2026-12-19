@@ -13,6 +13,7 @@ import {
 import { Cause, Exit } from "effect";
 import { useState, type ReactNode } from "react";
 import { useNow } from "../../hooks/useNow.ts";
+import { forgetHost } from "../../lib/connection.ts";
 import { durationLabel } from "../../lib/environment.ts";
 import { formatFullDate } from "../../lib/format.ts";
 import { makeDeviceApi } from "../../rpc/device.ts";
@@ -389,8 +390,10 @@ export function ThisDeviceBlock(props: {
     setBusy(true);
     const done = await props.signOut();
     setBusy(false);
-    if (done) props.onSignedOut();
-    else setError("Could not sign out. Try again.");
+    if (done) {
+      forgetHost();
+      props.onSignedOut();
+    } else setError("Could not sign out. Try again.");
   };
   return (
     <ThisDevice

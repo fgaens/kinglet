@@ -53,8 +53,9 @@ and say when pairing is not open on the host, when the request is denied and whe
 expired. It SHALL NOT mention or accept a sign-in link. In the compact layout, the client SHALL
 show "Reconnecting…" when it has been disconnected for 2 seconds, and "Can't reach <host name>"
 with the time of the last successful contact and Retry when it has been disconnected for 10
-seconds or the device reports no network. While disconnected it SHALL keep showing what it
-loaded, SHALL disable every action that changes mail or sends, and SHALL NOT queue changes. After
+seconds or the device reports no network. While either message shows it SHALL keep showing what
+it loaded and SHALL disable every action that changes mail or sends, and it SHALL NOT queue
+changes. After
 more than 30 seconds in the background, it SHALL reload the lists, counts and host health when it
 returns to the front. On a remote address it SHALL keep the host's name and the time of the last
 contact on the device, without any mail, and remove them when the session ends.

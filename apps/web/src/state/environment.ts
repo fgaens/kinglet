@@ -19,4 +19,11 @@ export const environmentEventsAtom = KingletClient.runtime
   )
   .pipe(Atom.keepAlive);
 
+export const reloadEnvironmentAtom = KingletClient.runtime.fn((_: void, get) =>
+  Effect.gen(function* () {
+    const client = yield* KingletClient;
+    get.set(environmentAtom, yield* client("environment.get", undefined));
+  }),
+);
+
 export const renameEnvironmentAtom = KingletClient.mutation("environment.rename");

@@ -12,6 +12,7 @@ import {
 import { Cause, Exit } from "effect";
 import { Check, ChevronDown, MailX, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useChangesBlocked } from "../../hooks/useConnection.ts";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
 import { preselectedDestination, type ScreenerActions } from "../../hooks/useScreenerActions.ts";
 import { destinationIcons } from "./MoveSenderMenu.tsx";
@@ -67,6 +68,7 @@ export function AllowButton(props: {
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const blocked = useChangesBlocked();
   const preselected = preselectedDestination(props.sender);
   useEffect(() => {
     if (!open) return;
@@ -92,6 +94,7 @@ export function AllowButton(props: {
         className="h-7 rounded-r-none px-2 text-xs"
         aria-label={`Allow ${props.sender.address} to ${DESTINATION_LABELS[preselected]}`}
         title={props.selected ? "Allow (y)" : undefined}
+        disabled={blocked}
         onClick={(event) => {
           event.stopPropagation();
           props.onAllow(preselected);
@@ -106,6 +109,7 @@ export function AllowButton(props: {
         aria-label={`Allow ${props.sender.address} to…`}
         aria-haspopup="menu"
         aria-expanded={open}
+        disabled={blocked}
         onClick={(event) => {
           event.stopPropagation();
           setOpen(!open);
@@ -169,6 +173,7 @@ export function SenderCard(props: {
   const { onDenyAndUnsubscribe } = props;
   const label = sender.name.trim() === "" ? sender.address : sender.name;
   const pending = sender.decision === "pending";
+  const blocked = useChangesBlocked();
   return (
     <li
       aria-label={sender.address}
@@ -239,6 +244,7 @@ export function SenderCard(props: {
             className="h-7 px-2 text-xs"
             aria-label={`Deny ${sender.address}`}
             title={props.selected ? "Deny (n)" : undefined}
+            disabled={blocked}
             onClick={(event) => {
               event.stopPropagation();
               props.onDecide("denied");
@@ -253,6 +259,7 @@ export function SenderCard(props: {
             className="h-7 px-2 text-xs"
             aria-label={`Deny and unsubscribe from ${sender.address}`}
             title="Denies the sender and asks them to stop: a one-click request, or an unsubscribe email from your account"
+            disabled={blocked}
             onClick={(event) => {
               event.stopPropagation();
               onDenyAndUnsubscribe();
@@ -281,6 +288,7 @@ export function SenderList(props: {
   readonly onDenyAndUnsubscribe?: ((sender: ScreenedSender) => void) | undefined;
 }) {
   const { onDenyAndUnsubscribe } = props;
+  const blocked = useChangesBlocked();
   if (props.senders === null) return <p className="p-6 text-center text-sm text-muted">Loading…</p>;
   if (props.senders.length === 0) {
     return (
@@ -300,7 +308,8 @@ export function SenderList(props: {
             <button
               key={action.label}
               type="button"
-              className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs text-muted hover:border-accent hover:text-foreground"
+              className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs text-muted hover:border-accent hover:text-foreground disabled:opacity-50"
+              disabled={blocked}
               onClick={() => props.onDecide(action.addresses, action.decision, action.destination)}
             >
               {action.label}
@@ -335,6 +344,7 @@ function SuggestButton(props: { readonly senders: ReadonlyArray<ScreenedSender> 
   const suggest = useAtomSet(suggestSendersAtom, { mode: "promiseExit" });
   const setNotice = useAtomSet(noticeAtom);
   const [running, setRunning] = useState(false);
+  const blocked = useChangesBlocked();
   const unsuggested = props.senders.filter((sender) => sender.suggestion === null).length;
   if (provider === null || unsuggested === 0) return null;
   const run = async () => {
@@ -358,7 +368,7 @@ function SuggestButton(props: { readonly senders: ReadonlyArray<ScreenedSender> 
     <Button
       variant="ghost"
       className="h-7 px-2 text-xs"
-      disabled={running}
+      disabled={running || blocked}
       onClick={run}
       title={`Ask the assistant to sort ${unsuggested} senders. You still decide.`}
     >
