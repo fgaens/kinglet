@@ -83,6 +83,12 @@ const environment = (
       },
     ],
     automation: { state: { _tag: "idle" }, lastTriageAt: null },
+    delivery: {
+      pending: 0,
+      sorting: 0,
+      lastProcessedAt: null,
+      week: { arrivals: 0, waited: 0, byDeadline: 0, movedAfterAlert: 0, medianSeconds: null },
+    },
     ...overrides.health,
   },
 });

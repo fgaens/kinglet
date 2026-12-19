@@ -40,6 +40,7 @@ import {
   type StoredMailbox,
   type StoredMessage,
 } from "../../mail/MailStore.ts";
+import { MailArrivals } from "../../mail/MailArrivals.ts";
 import { MailSync } from "../../mail/MailSync.ts";
 import { MailUnsubscribe } from "../../mail/MailUnsubscribe.ts";
 import { ReplyLater } from "../../mail/ReplyLater.ts";
@@ -661,6 +662,17 @@ export const MailToolHandlers = MailToolkit.toLayer(
     const replyLater = yield* ReplyLater;
     const followUps = yield* MailFollowUps;
     const unsubscriber = yield* MailUnsubscribe;
+    const arrivals = yield* MailArrivals;
+
+    const movedByRun = (messages: ReadonlyArray<StoredMessage>) =>
+      Effect.gen(function* () {
+        const caller = yield* McpCaller;
+        if (caller._tag !== "rule" || caller.jobId === null) return;
+        yield* arrivals.markMovedByJob(
+          caller.jobId,
+          messages.map((message) => message.summary.id),
+        );
+      });
 
     const permitted = (needs: AccessNeed) =>
       Effect.gen(function* () {
@@ -899,6 +911,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
               target,
             )
             .pipe(Effect.mapError(failure));
+          yield* movedByRun(messages);
           return { moved: messages.length };
         }),
       delete_messages: ({ messageIds }) =>
@@ -915,6 +928,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
           yield* actions
             .delete(messages.map((message) => message.summary.id))
             .pipe(Effect.mapError(failure));
+          yield* movedByRun(messages);
           return { deleted: messages.length };
         }),
       send_email: (input) =>

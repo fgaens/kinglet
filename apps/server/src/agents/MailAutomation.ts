@@ -11,6 +11,7 @@ import {
   type MessageId,
   type QueuedMessage,
   type ReplyLaterId,
+  type SenderDestination,
   type ThreadId,
 } from "@kinglet/contracts";
 import {
@@ -28,6 +29,7 @@ import {
 import { SqlClient } from "effect/sql";
 import * as NodeCrypto from "node:crypto";
 import { ServerConfig } from "../config/ServerConfig.ts";
+import { MailArrivals, nothingSettled } from "../mail/MailArrivals.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailScreener } from "../mail/MailScreener.ts";
 import { MailStore, type StoredMessage } from "../mail/MailStore.ts";
@@ -78,10 +80,27 @@ interface Batch {
 
 interface PreparedRun {
   readonly rule: MailRule;
+  readonly messageIds: ReadonlyArray<MessageId>;
   readonly message: QueuedMessage & { readonly jobId: string };
 }
 
 type Step = "done" | "more" | AutomationHold;
+
+export interface EligibilityFacts {
+  readonly muted: boolean;
+  readonly hidden: boolean;
+  readonly denied: boolean;
+  readonly destination: SenderDestination;
+}
+
+export const automationEligibility = (
+  facts: EligibilityFacts,
+  withRules: boolean,
+): "label" | "rules" | null => {
+  if (facts.muted) return null;
+  if (!facts.hidden && facts.destination === "imbox") return "label";
+  return withRules && !facts.denied ? "rules" : null;
+};
 
 export interface AutomationReport {
   readonly holds: ReadonlyMap<AccountId, AutomationHold>;
@@ -107,6 +126,7 @@ const make = (options: MailAutomationOptions) =>
     const usage = yield* AgentUsage;
     const config = yield* ServerConfig;
     const sync = yield* MailSync;
+    const arrivals = yield* MailArrivals;
     const scope = yield* Effect.scope;
     const locks = new Map<AccountId, Semaphore.Semaphore>();
     const removedLock = Semaphore.makeUnsafe(1);
@@ -170,10 +190,16 @@ const make = (options: MailAutomationOptions) =>
       const routing = yield* senders.routingAmong(ids);
       return messages.flatMap((message): ReadonlyArray<Candidate> => {
         const id = message.summary.id;
-        if (muted.has(id)) return [];
-        const destination = routing.get(id)?.destination ?? "imbox";
-        if (!hidden.has(id) && destination === "imbox") return [{ message, label: true }];
-        return withRules && !denied.has(id) ? [{ message, label: false }] : [];
+        const eligibility = automationEligibility(
+          {
+            muted: muted.has(id),
+            hidden: hidden.has(id),
+            denied: denied.has(id),
+            destination: routing.get(id)?.destination ?? "imbox",
+          },
+          withRules,
+        );
+        return eligibility === null ? [] : [{ message, label: eligibility === "label" }];
       });
     });
 
@@ -200,6 +226,7 @@ const make = (options: MailAutomationOptions) =>
         if (messages.length === 0) continue;
         prepared.push({
           rule,
+          messageIds: messages.map((message) => message.id),
           message: {
             id: newItemId(),
             jobId: NodeCrypto.randomUUID(),
@@ -247,6 +274,7 @@ const make = (options: MailAutomationOptions) =>
                     ruleId: run.rule.id,
                   })).id;
               yield* agents.enqueueJob(threadId, run.message);
+              yield* arrivals.toJob(run.message.jobId, threadId, run.messageIds);
               threadIds.push(threadId);
             }
             const added: Array<Drafted> = [];
@@ -263,11 +291,17 @@ const make = (options: MailAutomationOptions) =>
             yield* replyEntries.clearAutoDrafts(
               dropped.flatMap((draft) => (draft.created ? [] : [draft.id])),
             );
-            return Option.some({ threadIds, drafted: all.slice(-AUTO_DRAFT_BATCH) });
+            const settled = yield* arrivals.finishThrough(
+              batch.mailboxId,
+              batch.from.uidValidity,
+              batch.past,
+            );
+            return Option.some({ threadIds, drafted: all.slice(-AUTO_DRAFT_BATCH), settled });
           }),
         ),
       );
       if (Option.isNone(committed)) return false;
+      yield* arrivals.publish(committed.value.settled);
       drafted.splice(0, drafted.length, ...committed.value.drafted);
       for (const threadId of new Set(committed.value.threadIds)) yield* startCommitted(threadId);
       if (entries.length > 0) {
@@ -277,6 +311,23 @@ const make = (options: MailAutomationOptions) =>
       }
       return true;
     });
+
+    const advance = (
+      mailboxId: MailboxId,
+      uid: number,
+      position: { readonly uid: number; readonly uidValidity: string | null },
+    ) =>
+      Effect.gen(function* () {
+        const settled = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              if (!(yield* store.setAutomationUid(mailboxId, uid, position))) return nothingSettled;
+              return yield* arrivals.finishThrough(mailboxId, position.uidValidity, uid);
+            }),
+          )
+          .pipe(Effect.orDie);
+        yield* arrivals.publish(settled);
+      });
 
     const failedTurns = new Map<MailboxId, { readonly at: string; readonly count: number }>();
 
@@ -304,7 +355,7 @@ const make = (options: MailAutomationOptions) =>
       if (newest === undefined) return "done" as Step;
       const assistant = (yield* settings.get).assistant;
       if (!assistant.autoTriage) {
-        yield* store.setAutomationUid(mailboxId, newest.uid, position);
+        yield* advance(mailboxId, newest.uid, position);
         return "done" as Step;
       }
       const onNewMail = assistant.rules.filter(
@@ -324,7 +375,7 @@ const make = (options: MailAutomationOptions) =>
       const batch = found.slice(0, TRIAGE_BATCH);
       const last = batch.at(-1);
       if (last === undefined) {
-        yield* store.setAutomationUid(mailboxId, newest.uid, position);
+        yield* advance(mailboxId, newest.uid, position);
         return "done" as Step;
       }
       const more = found.length > batch.length;

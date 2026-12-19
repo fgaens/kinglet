@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { ProviderStatus } from "./agents.ts";
 import { IsoDateTime } from "./baseSchemas.ts";
+import { DeliveryHealth } from "./delivery.ts";
 import { AccountId } from "./ids.ts";
 
 export const RunMode = Schema.Literals(["app", "background", "standalone"]);
@@ -80,6 +81,7 @@ export const EnvironmentHealth = Schema.Struct({
   accounts: Schema.Array(AccountHealth),
   agents: Schema.Array(ProviderStatus),
   automation: AutomationHealth,
+  delivery: DeliveryHealth,
 });
 export type EnvironmentHealth = typeof EnvironmentHealth.Type;
 

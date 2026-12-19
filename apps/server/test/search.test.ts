@@ -9,6 +9,7 @@ import type {
 } from "@kinglet/contracts";
 import { Effect, Option, type Scope, Stream } from "effect";
 import { describe, expect } from "vitest";
+import { MailArrivals } from "../src/mail/MailArrivals.ts";
 import { MailProviderError } from "../src/mail/MailProvider.ts";
 import { MailStore } from "../src/mail/MailStore.ts";
 import { MailSync } from "../src/mail/MailSync.ts";
@@ -98,7 +99,7 @@ const withSearch = <A, E>(
   body: (
     client: Client,
     inbox: MessageListScope,
-  ) => Effect.Effect<A, E, Scope.Scope | MailStore | MailSync | SenderStore>,
+  ) => Effect.Effect<A, E, Scope.Scope | MailStore | MailSync | SenderStore | MailArrivals>,
   options: Omit<TestAppOptions, "fake"> = {},
 ) =>
   Effect.gen(function* () {
@@ -309,14 +310,14 @@ describe("found messages", () => {
           Stream.runForEach((notification) => Effect.sync(() => received.push(notification))),
           Effect.forkScoped,
         );
-        const before = yield* store.inboxWatermarks;
+        const arrivals = yield* MailArrivals;
         fake.deliver("INBOX", "Rental extension", { from: landlord });
         const result = yield* searchServer(client, search("rental"));
         expect(sorted(result.messages.map((message) => message.subject))).toEqual([
           "Rental agreement",
           "Rental extension",
         ]);
-        expect(yield* store.inboxWatermarks).toEqual(before);
+        expect(yield* arrivals.list()).toEqual([]);
         const above = yield* store.inboxMessagesAbove(inboxId, 0);
         expect(above.some((message) => message.summary.subject.startsWith("Rental"))).toBe(false);
         yield* settle;
@@ -330,6 +331,7 @@ describe("found messages", () => {
           }),
         );
         expect(notified).toEqual(["Rental extension"]);
+        expect(yield* arrivals.list()).toMatchObject([{ alert: "announce" }]);
         expect(yield* titles(client, inbox)).toContain("Rental extension");
       }),
     );

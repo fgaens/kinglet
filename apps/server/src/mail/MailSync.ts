@@ -1,6 +1,7 @@
 import {
   MailError,
   normalizeSender,
+  ruleCovers,
   type Account,
   type AccountId,
   type IsoDateTime,
@@ -22,6 +23,8 @@ import {
 } from "effect";
 import { OAuthTokens } from "../oauth/OAuthTokens.ts";
 import { SecretStore } from "../secrets/SecretStore.ts";
+import { ServerSettingsStore } from "../settings/ServerSettings.ts";
+import { MailArrivals } from "./MailArrivals.ts";
 import { MailEvents } from "./MailEvents.ts";
 import {
   MailProviderError,
@@ -31,7 +34,7 @@ import {
   type MailProviderAdapter,
 } from "./MailProvider.ts";
 import { MailProviders } from "./MailProviders.ts";
-import { MailStore, type ListScope, type StoredMailbox } from "./MailStore.ts";
+import { MailStore, type ArrivalRecord, type ListScope, type StoredMailbox } from "./MailStore.ts";
 import { parseMessage } from "./parseMessage.ts";
 
 export const INITIAL_WINDOW = 500;
@@ -82,8 +85,11 @@ const make = Effect.gen(function* () {
   const secrets = yield* SecretStore;
   const providers = yield* MailProviders;
   const tokens = yield* OAuthTokens;
+  const arrivals = yield* MailArrivals;
+  const settings = yield* ServerSettingsStore;
   const workers = yield* FiberMap.make<AccountId>();
   const triggers = new Map<AccountId, Queue.Queue<void>>();
+  const synced = new Set<MailboxId>();
 
   const credentialsFor = Effect.fn("MailSync.credentialsFor")(function* (
     account: Account,
@@ -172,6 +178,31 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const arrivalFor = (mailbox: StoredMailbox, uidValidity: string) =>
+    Effect.gen(function* () {
+      if (
+        mailbox.role !== "inbox" ||
+        mailbox.uidValidity === null ||
+        mailbox.uidValidity !== uidValidity ||
+        mailbox.uidNext === null
+      )
+        return undefined;
+      const current = yield* settings.get;
+      const { autoTriage, rules } = current.assistant;
+      const waits =
+        autoTriage &&
+        (current.notifications.newMail === "smart" ||
+          rules.some((rule) => rule.onNewMail && ruleCovers(rule, mailbox.accountId)));
+      const record: ArrivalRecord = {
+        uidValidity,
+        uidNext: mailbox.uidNext,
+        waits,
+        deadlineMillis: arrivals.deadlineMillis,
+        catchUp: !synced.has(mailbox.id),
+      };
+      return record;
+    });
+
   const syncMailbox = Effect.fn("MailSync.syncMailbox")(function* (
     connection: MailConnection,
     mailbox: StoredMailbox,
@@ -179,7 +210,9 @@ const make = Effect.gen(function* () {
     const state = yield* connection.folderState(mailbox.path);
     if (mailbox.uidValidity !== null && mailbox.uidValidity !== state.uidValidity) {
       yield* store.clearMessages(mailbox.id);
+      yield* arrivals.publish(yield* arrivals.reset(mailbox.id));
     }
+    const arrival = yield* arrivalFor(mailbox, state.uidValidity);
     const bounds = yield* store.uidBounds(mailbox.id);
     let changed = 0;
     if (
@@ -187,11 +220,11 @@ const make = Effect.gen(function* () {
       (mailbox.uidValidity !== null && mailbox.uidValidity !== state.uidValidity)
     ) {
       const headers = yield* connection.fetchNewest(mailbox.path, INITIAL_WINDOW);
-      yield* store.upsertHeaders(mailbox.accountId, mailbox.id, headers);
+      yield* store.upsertHeaders(mailbox.accountId, mailbox.id, headers, arrival);
       changed += headers.length;
     } else {
       const fresh = yield* connection.fetchUidRange(mailbox.path, bounds.max + 1);
-      yield* store.upsertHeaders(mailbox.accountId, mailbox.id, fresh);
+      yield* store.upsertHeaders(mailbox.accountId, mailbox.id, fresh, arrival);
       changed += fresh.length;
       const minUid = bounds.min ?? 1;
       const flags = yield* connection.fetchFlags(mailbox.path, minUid);
@@ -203,6 +236,7 @@ const make = Effect.gen(function* () {
       total: state.exists,
       unread: state.unseen,
     });
+    synced.add(mailbox.id);
     return {
       changed: changed > 0,
       countsChanged: mailbox.total !== state.exists || mailbox.unread !== state.unseen,

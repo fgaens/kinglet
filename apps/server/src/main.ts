@@ -12,6 +12,7 @@ import { HostGuard, RpcRoute, SessionRoute, StaticRoute } from "./http/HttpApp.t
 import { isLoopbackHost } from "./http/origin.ts";
 import { MailLive } from "./mail/MailLayer.ts";
 import { OAuthRoute } from "./oauth/OAuthRoute.ts";
+import { MailDelivery } from "./notifications/MailDelivery.ts";
 import { Notifier } from "./notifications/Notifier.ts";
 import { SqlLive } from "./persistence/Sql.ts";
 import { Devices } from "./remote/Devices.ts";
@@ -28,6 +29,7 @@ const AppServices = RpcHandlersLive.pipe(
   Layer.provideMerge(RemoteAccess.layer),
   Layer.provideMerge(RemoteListener.layer),
   Layer.provideMerge(Notifier.layer),
+  Layer.provideMerge(MailDelivery.layer),
   Layer.provideMerge(AgentLive),
   Layer.provideMerge(ShutdownSignal.layer),
   Layer.provideMerge(MailLive),

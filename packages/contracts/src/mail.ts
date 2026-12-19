@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { AccountColor } from "./accountColors.ts";
 import { IsoDateTime } from "./baseSchemas.ts";
+import { PendingDelivery, PendingMode, SortingMessage } from "./delivery.ts";
 import { SideDestination } from "./destinations.ts";
 import { AccountId, MailboxId, MessageId } from "./ids.ts";
 import { PresetId, ServerEndpoint } from "./mailPresets.ts";
@@ -183,6 +184,7 @@ export type ServerSearchState = typeof ServerSearchState.Type;
 export const MessageListInput = Schema.Struct({
   scope: MessageListScope,
   limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5000 })),
+  pending: Schema.optionalKey(PendingMode),
 });
 export type MessageListInput = typeof MessageListInput.Type;
 
@@ -191,6 +193,8 @@ export const MessageListResult = Schema.Struct({
   hasMoreLocal: Schema.Boolean,
   hasMoreRemote: Schema.Boolean,
   search: Schema.optionalKey(ServerSearchState),
+  pending: Schema.optionalKey(PendingDelivery),
+  sorting: Schema.optionalKey(Schema.Array(SortingMessage)),
 });
 export type MessageListResult = typeof MessageListResult.Type;
 
@@ -208,6 +212,7 @@ export const MailEvent = Schema.Union([
   Schema.TaggedStruct("ReplyLaterChanged", {}),
   Schema.TaggedStruct("WatchedChanged", {}),
   Schema.TaggedStruct("SearchChanged", {}),
+  Schema.TaggedStruct("DeliveryChanged", { accountId: AccountId }),
 ]);
 export type MailEvent = typeof MailEvent.Type;
 

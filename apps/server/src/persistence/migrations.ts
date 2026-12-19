@@ -394,4 +394,38 @@ export const migrations = {
     `;
     yield* sql`ALTER TABLE reply_later ADD COLUMN draft_auto INTEGER NOT NULL DEFAULT 0`;
   }),
+  "0027_mail_delivery": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE mail_arrivals (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        mailbox_id TEXT NOT NULL,
+        uid_validity TEXT NOT NULL,
+        uid INTEGER NOT NULL,
+        message_id TEXT,
+        message_id_header TEXT,
+        stored_at TEXT NOT NULL,
+        deadline_at TEXT NOT NULL,
+        processing TEXT NOT NULL,
+        job_id TEXT,
+        thread_id TEXT,
+        job_outcome TEXT,
+        processed_at TEXT,
+        released_at TEXT,
+        release_reason TEXT,
+        hold TEXT,
+        alert TEXT NOT NULL,
+        quiet_reason TEXT,
+        moved_by_job INTEGER NOT NULL DEFAULT 0,
+        catch_up INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (mailbox_id, uid_validity, uid)
+      )
+    `;
+    yield* sql`
+      CREATE INDEX mail_arrivals_open ON mail_arrivals (deadline_at)
+      WHERE released_at IS NULL OR alert = 'pending' OR processing != 'done'
+    `;
+    yield* sql`CREATE INDEX mail_arrivals_message ON mail_arrivals (message_id)`;
+  }),
 };

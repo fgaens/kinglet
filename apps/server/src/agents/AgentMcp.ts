@@ -13,6 +13,7 @@ export interface RunGrant {
   readonly scope: RuleScope;
   readonly accountIds: ReadonlyArray<AccountId>;
   readonly senders: ReadonlySet<string>;
+  readonly jobId: string | null;
 }
 
 export interface TurnGrant {

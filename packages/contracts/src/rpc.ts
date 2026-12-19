@@ -41,6 +41,7 @@ import {
 } from "./mail.ts";
 import { FollowUp, FollowUpError, FollowUpId } from "./followUps.ts";
 import { ConversationId, MutedConversation, WatchedConversation } from "./conversations.ts";
+import { MessageLocation } from "./delivery.ts";
 import {
   ScreenedSender,
   ScreenerDecideInput,
@@ -147,6 +148,11 @@ export class KingletRpcs extends RpcGroup.make(
   Rpc.make("mailboxes.list", { success: Schema.Array(Mailbox) }),
   Rpc.make("mailboxes.open", { payload: { mailboxId: MailboxId }, error: MailError }),
   Rpc.make("messages.list", { payload: MessageListInput, success: MessageListResult }),
+  Rpc.make("messages.locate", {
+    payload: { messageId: MessageId },
+    success: MessageLocation,
+    error: MailError,
+  }),
   Rpc.make("messages.loadOlder", { payload: { scope: MessageListScope }, error: MailError }),
   Rpc.make("messages.get", {
     payload: { messageId: MessageId, markSeen: Schema.optional(Schema.Boolean) },

@@ -8,6 +8,7 @@ import { AccountDiscovery } from "./AccountDiscovery.ts";
 import { DiscoveryTransport } from "./DiscoveryTransport.ts";
 import { MailAccounts } from "./MailAccounts.ts";
 import { MailActions } from "./MailActions.ts";
+import { MailArrivals } from "./MailArrivals.ts";
 import { MailComposer } from "./MailComposer.ts";
 import { MailDestinations } from "./MailDestinations.ts";
 import { MailEvents } from "./MailEvents.ts";
@@ -27,6 +28,7 @@ import { SenderStore } from "./SenderStore.ts";
 import { UnsubscribeTransport } from "./UnsubscribeTransport.ts";
 
 export const MailCore = MailSync.layer.pipe(
+  Layer.provideMerge(MailArrivals.layer),
   Layer.provideMerge(
     Layer.mergeAll(
       MailStore.layer,
