@@ -34,10 +34,10 @@ an installed app on the remote address with a linked device. It SHALL NOT regist
 browser tab, on the administrative address or in the desktop app. The worker SHALL precache the
 current build's files and SHALL serve a precached file from the cache and any other build file
 from the network. A page load SHALL go to the network and SHALL fall back to the cached page on a
-network error, after 4 seconds, or on any answer outside 200 to 299. The worker SHALL NOT
-intercept the API or the RPC socket and SHALL NOT store any mail, session or API response. The
-cached page SHALL carry the remote address's content security policy. The worker's path and scope
-SHALL stay the same in later versions.
+network error, after 4 seconds, or on any answer outside 200 to 299 other than a redirect. The
+worker SHALL NOT intercept the API or the RPC socket and SHALL NOT store any mail, session or API
+response. The cached page SHALL carry the remote address's content security policy. The worker's
+path and scope SHALL stay the same in later versions.
 
 #### Scenario: No mail in the cache
 - **WHEN** the user reads three messages in the installed app

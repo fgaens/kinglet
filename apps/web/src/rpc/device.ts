@@ -13,13 +13,18 @@ import {
   type PairingState,
 } from "@kinglet/contracts";
 import { Option, Schema } from "effect";
+import type { UnreachableReason } from "../worker/serviceWorker.ts";
 import { takeKeyFromUrl } from "./session.ts";
 
 export type Listener =
   | { readonly _tag: "administrative" }
   | { readonly _tag: "unlinked"; readonly reason: DeviceRefusalReason }
   | { readonly _tag: "linked"; readonly session: DeviceSession }
-  | { readonly _tag: "unavailable" };
+  | {
+      readonly _tag: "unavailable";
+      readonly reason?: UnreachableReason;
+      readonly cached?: boolean;
+    };
 
 export type PairingAnswer =
   | { readonly _tag: "ticket"; readonly ticket: PairingTicket }
@@ -47,6 +52,9 @@ const decodeProblem = Schema.decodeUnknownOption(PairingProblem);
 const decodeStatus = Schema.decodeUnknownOption(PairingStatus);
 
 const TIMEOUT_MS = 10_000;
+export const REMOTE_DETECT_TIMEOUT_MS = 4_000;
+
+export const detectTimeout = (secure: boolean) => (secure ? REMOTE_DETECT_TIMEOUT_MS : TIMEOUT_MS);
 
 const readJson = (response: Response): Promise<unknown> => response.json().catch(() => null);
 
@@ -72,12 +80,13 @@ export const detectListener = async (
   request: Request = defaultRequest,
   secure: boolean = window.location.protocol === "https:",
 ): Promise<Listener> => {
-  const fallback: Listener = secure ? { _tag: "unavailable" } : { _tag: "administrative" };
+  const fallback = (reason: UnreachableReason): Listener =>
+    secure ? { _tag: "unavailable", reason } : { _tag: "administrative" };
   try {
     const response = await request(DEVICE_PATH, {
       cache: "no-store",
       credentials: "same-origin",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(detectTimeout(secure)),
     });
     if (response.status === 404) return { _tag: "administrative" };
     if (response.status === 401) {
@@ -87,10 +96,14 @@ export const detectListener = async (
       const session = decodeSession(await readJson(response));
       if (Option.isSome(session)) return { _tag: "linked", session: session.value };
     }
-  } catch {
-    return fallback;
+    return fallback({ _tag: "status", status: response.status });
+  } catch (error) {
+    return fallback(
+      error instanceof DOMException && error.name === "TimeoutError"
+        ? { _tag: "timeout" }
+        : { _tag: "network" },
+    );
   }
-  return fallback;
 };
 
 export const isDeviceSignedOut = (request: Request = defaultRequest) =>

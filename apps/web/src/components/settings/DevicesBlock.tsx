@@ -13,9 +13,9 @@ import {
 import { Cause, Exit } from "effect";
 import { useState, type ReactNode } from "react";
 import { useNow } from "../../hooks/useNow.ts";
-import { forgetHost } from "../../lib/connection.ts";
 import { durationLabel } from "../../lib/environment.ts";
 import { formatFullDate } from "../../lib/format.ts";
+import { forgetDevice } from "../../lib/homeScreen.ts";
 import { makeDeviceApi } from "../../rpc/device.ts";
 import {
   approveDeviceAtom,
@@ -391,7 +391,7 @@ export function ThisDeviceBlock(props: {
     const done = await props.signOut();
     setBusy(false);
     if (done) {
-      forgetHost();
+      await forgetDevice();
       props.onSignedOut();
     } else setError("Could not sign out. Try again.");
   };

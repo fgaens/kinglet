@@ -49,3 +49,20 @@ export const forgetHost = (storage: Storage = window.localStorage) => {
     return;
   }
 };
+
+export const readLastHost = (storage: Storage = window.localStorage): LastHost | null => {
+  try {
+    const value: unknown = JSON.parse(storage.getItem(LAST_HOST_KEY) ?? "null");
+    if (typeof value !== "object" || value === null) return null;
+    const { hostName, environmentId, lastContact } = value as Record<string, unknown>;
+    if (typeof hostName !== "string" || typeof lastContact !== "string") return null;
+    if (Number.isNaN(Date.parse(lastContact))) return null;
+    return {
+      hostName,
+      environmentId: typeof environmentId === "string" ? environmentId : "",
+      lastContact,
+    };
+  } catch {
+    return null;
+  }
+};

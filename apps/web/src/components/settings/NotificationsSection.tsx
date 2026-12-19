@@ -53,6 +53,7 @@ const assistantKeys = Object.keys(assistantText) as ReadonlyArray<
 >;
 
 export interface DeviceState {
+  readonly offered?: boolean;
   readonly supported: boolean;
   readonly enabled: boolean;
   readonly blocked: boolean;
@@ -84,21 +85,23 @@ export function NotificationsForm(props: {
     props.accounts.find((account) => account.id === conversation.accountId)?.email ?? "";
   return (
     <div className="flex flex-col gap-6">
-      <section className="flex flex-col gap-2" aria-labelledby="notify-device">
-        <h3 id="notify-device" className="text-sm font-semibold">
-          This device
-        </h3>
-        <ul className="divide-y divide-border rounded-lg border border-border bg-surface-raised">
-          <SettingRow
-            id="notify-desktop"
-            title="Desktop notifications"
-            description={deviceDescription(props.device)}
-            checked={props.device.enabled}
-            disabled={!props.device.supported}
-            onChange={props.onDevice}
-          />
-        </ul>
-      </section>
+      {props.device.offered === false ? null : (
+        <section className="flex flex-col gap-2" aria-labelledby="notify-device">
+          <h3 id="notify-device" className="text-sm font-semibold">
+            This device
+          </h3>
+          <ul className="divide-y divide-border rounded-lg border border-border bg-surface-raised">
+            <SettingRow
+              id="notify-desktop"
+              title="Desktop notifications"
+              description={deviceDescription(props.device)}
+              checked={props.device.enabled}
+              disabled={!props.device.supported}
+              onChange={props.onDevice}
+            />
+          </ul>
+        </section>
+      )}
 
       {props.managedOn !== undefined && props.managedOn !== null ? (
         <ManagedNote text={props.managedOn} />

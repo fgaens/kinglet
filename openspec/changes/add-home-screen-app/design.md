@@ -34,11 +34,16 @@ to attach push to.
 | `/apple-touch-icon.png` | 180×180, opaque | `max-age=86400` |
 | `/icons/*.png` | rendered once from `icon.svg` and committed | `max-age=86400` |
 
+`pnpm --filter @kinglet/web icons` renders the PNGs from `assets/icon.svg` with `rsvg-convert`,
+as the desktop app's `icon` script renders its `.icns`. The touch icon and the maskable icon get a
+square background in the icon's colour; the maskable icon keeps the artwork inside its centre 80%.
+
 `index.html` links the manifest and the touch icon and sets `apple-mobile-web-app-title`
 "Kinglet". The status bar starts as `apple-mobile-web-app-status-bar-style` `default`, because
 `black-translucent` draws white status text over the light theme's header. Two `theme-color` tags
-with `prefers-color-scheme` media follow the system theme, and `appearance.js` rewrites them when
-the user picks a theme by hand. Task 1.1 checks legibility of both styles in light and dark and
+with `prefers-color-scheme` media follow the system theme. `appearance.js` rewrites them to the
+stored theme's background before the app starts, and the app rewrites them whenever the appearance
+changes: with a mode picked by hand both tags get that mode's colour. Task 1.1 checks legibility of both styles in light and dark and
 whether iOS applies a `theme-color` change at runtime in a Home Screen app; the design switches
 to `black-translucent` only if `default` is unreadable in dark mode.
 
@@ -59,29 +64,36 @@ standalone and does register.
 
 | Request | Strategy |
 | --- | --- |
-| navigation | network. On a network error, after 4 seconds, or on any status outside 200–299 (Tailscale's 502, the listener's 503, a 403 from the host check), the precached `index.html` |
+| navigation | network. On a network error, after 4 seconds, or on any status outside 200–299 other than a redirect (Tailscale's 502, the listener's 503, a 403 from the host check), the precached `index.html` |
 | build file in the precache | the precache |
 | build file missing from the precache | the network |
 | `/api/*`, `/ws`, anything else | not intercepted |
 
 - The Vite plugin writes the build id and the precache list (HTML, scripts, styles, icons,
   manifest, `appearance.js`) into `dist/build.json` as `{ "build", "precache" }`, and from there
-  into `sw.js`. The build id is a digest of the precached files. Install
-  precaches with `cache: "reload"`. Activate deletes caches of other build ids, then
-  `skipWaiting` and `clients.claim`.
+  into `sw.js`. The build id is a digest of the precached files. The plugin then marks each page
+  with `<meta name="kinglet-build">`, so the page knows its own build. The worker's code lives in
+  `src/worker/serviceWorker.ts` as a self-contained function; the plugin writes its source with the
+  build id and list as arguments. Install precaches with `cache: "reload"` and calls `skipWaiting`
+  once every file is stored; a missing file fails the install. Activate deletes caches of other
+  build ids, then calls `clients.claim`.
+- A redirect answer to a navigation passes through. Without a cached page the worker passes the
+  network's error answer on.
 - The worker stores only the precache list's responses. No mail, session or API answer is in any
   cache. The precached `index.html` keeps the remote listener's headers, including its CSP.
 - When it serves the cached shell for a failed navigation, the worker remembers the reason for
-  that client (`resultingClientId`). The page asks for it with `postMessage` on start.
+  that client (`resultingClientId`): network error, timeout or the status. The page asks for it
+  with `postMessage({ type: "kinglet.launch" })` on start and waits at most 500 ms; without a
+  controlling worker it does not ask.
 
 ### Updates, kill switch and removal
 
 | Event | Action |
 | --- | --- |
-| reconnect, or `visibilitychange` to visible | the page reads `GET /api/device`; when `session.build` differs from its own build id, it calls `registration.update()` |
-| `controllerchange` (new worker active) | reload, unless compose is open; then "Update ready · Reload" |
-| a lazy chunk fails to load | reload once |
-| a later build drops the worker | it still serves `/sw.js`, as a kill switch that deletes every Kinglet cache, calls `registration.unregister()` and reloads its clients |
+| reconnect, or `visibilitychange` to visible (installed app only) | the page reads `GET /api/device`; when `session.build` differs from its own build id, it calls `registration.update()` |
+| `controllerchange` (new worker active) | when a worker controlled the page before and the page's build differs from the host's: reload, unless compose or Focus & Reply is open; then "Update ready · Reload". The first worker taking over a page reloads nothing |
+| a lazy chunk fails to load | reload once; the second failure in a row shows the error. Applies everywhere, also on the desktop |
+| a later build drops the worker | it still serves `/sw.js`, as a kill switch that deletes every Kinglet cache, calls `registration.unregister()` and reloads its clients. Such a build passes `staticDelivery({ worker: "remove" })` |
 | 401 from `/api/device` or the socket, sign-out, revocation | the page calls `registration.unregister()` and `caches.delete()` for each Kinglet cache, and removes `kinglet.lastHost` |
 
 The server reads `build.json` from the web build at start and returns it as `DeviceSession.build`,
@@ -100,17 +112,19 @@ because it is stored from the remote listener's own response.
 | --- | --- |
 | until the device check answers | the static splash in `index.html`: logo and "Connecting…" |
 | shell from the cache after a failed navigation | "Kinglet is not reachable" at once, with the host name and last contact from `kinglet.lastHost`, "Check that Tailscale is on and Home Mac is awake. If its address changed, open the new address in Safari and add Kinglet again", and Retry. The device check runs in the background |
-| shell from the network, device check fails | the same screen after at most 4 seconds (remote `detectListener` timeout; the administrative address keeps 10 seconds) |
+| shell from the network, device check fails | the same screen after at most 4 seconds (remote `detectListener` timeout; the administrative address keeps 10 seconds), with the reason the check saw |
 | host answers | the Inbox, or Link this device on 401 |
 
-The screen retries by itself every 30 seconds while in front, on `online` and when the app
-returns to the front. Worst case for a sleeping host: 4 seconds of navigation timeout, then the
+The screen names the reason: no connection, no answer within 4 seconds, Kinglet not running (502),
+remote access off (503), the address refused (403) or another status. It retries by itself every
+30 seconds while in front, on `online` and when the app returns to the front. The address advice
+is the same in a Safari tab. Worst case for a sleeping host: 4 seconds of navigation timeout, then the
 screen at once, within the 5 seconds the spec asks for.
 
 ### Install hint
 
-The link screen shows the hint above the form when the page is not standalone on an iPhone or iPad
-(`navigator.maxTouchPoints > 1` with an iPhone, iPad or Mac user agent):
+The link screen shows the hint instead of the form when the page is not standalone on an iPhone
+or iPad (`navigator.maxTouchPoints > 1` with an iPhone, iPad or Mac user agent):
 
 | Detected | Hint |
 | --- | --- |
@@ -169,7 +183,9 @@ ignore the column.
 
 `notificationsSupported` is false when `navigator.standalone` is defined and
 `navigator.maxTouchPoints > 1`. In a Home Screen app WebKit shows notifications only through a
-service worker, and Safari there has no `Notification`. The bell and the Settings switch are hidden.
+service worker, and Safari there has no `Notification`. The bell and the Settings switch, with its
+"This device" heading, are hidden. A desktop browser without `Notification` still shows the switch
+disabled.
 Phase 6 adds **Enable alerts**.
 
 ### Effects on the desktop
@@ -181,6 +197,8 @@ Phase 6 adds **Enable alerts**.
 | the remote CSP's two explicit directives | no |
 | renewal accepts the previous secret for 60 seconds and explains a replaced secret | only for a Mac web app made with Add to Dock |
 | manifest and touch icon links in `index.html` | no, unless installed |
+| the "Connecting…" splash until the device check answers | for a moment, instead of a blank window |
+| a failed lazy chunk reloads the page once | only after an update while the window is open |
 
 ### Phase 6 notes
 
@@ -196,7 +214,7 @@ Phase 6 adds **Enable alerts**.
 | --- | --- |
 | contracts | `DeviceSession.build` and the 401 body round-trip |
 | server | `staticAssets.test.ts`: each encoding, a missing `.br`, cache headers per path on the remote listener, the administrative listener unchanged, files served without a device cookie, `/api/*` still `no-store`, the CSP's `worker-src` and `manifest-src`. `deviceSession.test.ts`: the renewal table with the 60-second window, `replaced` and `signedOut` bodies, the migration on an existing profile. `remoteSocket.test.ts`: a socket upgrade with the previous secret after 60 s is refused |
-| web | `serviceWorker.test.ts` with a fake `self`, `caches` and `fetch`: each navigation fallback (error, timeout, 502, 503, 403), precache hit and miss, pass-through of `/api/*` and `/ws`, no non-build response stored, the cached shell's CSP header, cleanup on activate, the kill switch. `install.test.tsx`: each hint row, standalone, the default names, registration only where the table says. `homeScreen.test.tsx`: splash, unreachable at once after a cached shell, the 4-second remote timeout, the 30-second retry, build id comparison and `registration.update()`, reload and the compose banner, removal on 401 and sign-out, the replaced text. `notifications.test.tsx`: no bell on iPhone and iPad |
+| web | `serviceWorker.test.ts` with a fake `self`, `caches` and `fetch`: each navigation fallback (error, timeout, 502, 503, 403), precache hit and miss, pass-through of `/api/*` and `/ws`, no non-build response stored, the cached shell's CSP header, cleanup on activate, the kill switch, and the written script running on its own. `install.test.tsx`: head tags, splash, manifest and icon sizes, `theme-color` updates, each hint row, standalone, the default names, registration only where the table says. `homeScreen.test.tsx`: unreachable at once after a cached shell, the 4-second remote timeout, the 30-second retry, build id comparison and `registration.update()`, reload and the compose banner, removal on 401, revocation and sign-out, the reload after a failed chunk. `linkDevice.test.tsx`: the replaced text. `notifications.test.tsx`: no bell or switch on iPhone and iPad |
 | manual | task 1.1 and task 5.2 on a real iPhone, iPad and Mac |
 
 ### Requirements modified on top of unarchived changes

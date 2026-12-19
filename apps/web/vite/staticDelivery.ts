@@ -3,8 +3,15 @@ import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 import type { Plugin, Rolldown } from "vite";
+import {
+  BUILD_META,
+  WORKER_PATH,
+  workerScript,
+  type WorkerKind,
+} from "../src/worker/serviceWorker.ts";
 
 export const BUILD_FILE = "build.json";
+export const WORKER_FILE = WORKER_PATH.slice(1);
 export const COMPRESS_MIN_BYTES = 1024;
 
 const TEXT_EXTENSIONS = new Set([
@@ -18,7 +25,7 @@ const TEXT_EXTENSIONS = new Set([
   ".txt",
   ".webmanifest",
 ]);
-const OUTSIDE_PRECACHE = new Set([BUILD_FILE, "sw.js"]);
+const OUTSIDE_PRECACHE = new Set([BUILD_FILE, WORKER_FILE]);
 
 export interface BuildDescription {
   readonly build: string;
@@ -72,10 +79,23 @@ const compressible = (root: string, file: string) =>
   TEXT_EXTENSIONS.has(NodePath.extname(file).toLowerCase()) &&
   NodeFs.statSync(NodePath.join(root, file)).size >= COMPRESS_MIN_BYTES;
 
-export const describeBuild = (root: string): BuildDescription => {
+const markPages = (root: string, precache: ReadonlyArray<string>, build: string) => {
+  for (const url of precache.filter((file) => file.endsWith(".html"))) {
+    const path = NodePath.join(root, url.slice(1));
+    const html = NodeFs.readFileSync(path, "utf8");
+    NodeFs.writeFileSync(
+      path,
+      html.replace("</head>", `<meta name="${BUILD_META}" content="${build}" /></head>`),
+    );
+  }
+};
+
+export const describeBuild = (root: string, worker: WorkerKind = "precache"): BuildDescription => {
   const precache = precacheList(listFiles(root));
   const description = { build: buildIdOf(root, precache), precache };
+  markPages(root, precache, description.build);
   NodeFs.writeFileSync(NodePath.join(root, BUILD_FILE), `${JSON.stringify(description)}\n`);
+  NodeFs.writeFileSync(NodePath.join(root, WORKER_FILE), workerScript(worker, description));
   for (const file of listFiles(root).filter((candidate) => compressible(root, candidate))) {
     const path = NodePath.join(root, file);
     const data = NodeFs.readFileSync(path);
@@ -152,7 +172,7 @@ export const formatSizes = (rows: ReadonlyArray<SizeRow>) => {
   ].join("\n");
 };
 
-export const staticDelivery = (): Plugin => {
+export const staticDelivery = (options: { readonly worker?: WorkerKind } = {}): Plugin => {
   let root = "";
   let log: (message: string) => void = () => undefined;
   return {
@@ -166,7 +186,7 @@ export const staticDelivery = (): Plugin => {
       order: "post",
       sequential: true,
       handler: (_options, bundle) => {
-        const description = describeBuild(root);
+        const description = describeBuild(root, options.worker);
         log(`Build ${description.build}, ${description.precache.length} files to precache`);
         log(formatSizes(sizeReport(root, bundle)));
       },
