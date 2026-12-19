@@ -17,7 +17,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Reader } from "../src/components/mail/Reader.tsx";
-import { useMessageActions } from "../src/hooks/useMessageActions.ts";
+import { LONG_PRESS_MS } from "../src/hooks/useLongPress.ts";
+import { useMessageActions, type MessageActions } from "../src/hooks/useMessageActions.ts";
 import { deviceSessionAtom } from "../src/state/devices.ts";
 import {
   accountsAtom,
@@ -27,6 +28,8 @@ import {
   triageAtom,
 } from "../src/state/mail.ts";
 import { replyLaterAtom } from "../src/state/replyLater.ts";
+import { fakeActions } from "./support/fakeActions.ts";
+import { resetViewport, setViewport, viewports } from "./support/viewport.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -171,6 +174,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  resetViewport();
+  vi.useRealTimers();
 });
 
 function Harness() {
@@ -321,5 +326,151 @@ describe("suggested reply in the reader", () => {
     expect(composed).toMatchObject({ replyToMessageId: m1, subject: "Re: Lunch on Friday?" });
     expect(composed?.text).toContain("> Can we move lunch to Friday?");
     expect(calls.send).toEqual([]);
+  });
+});
+
+const newsletter = message(m1, { subject: "December news" }, "");
+
+const showWith = (actions: MessageActions, detail: MessageDetail = lunch) => {
+  const values: ReadonlyArray<readonly [Atom.Atom<unknown>, unknown]> = [
+    [selectedMessageIdAtom, m1],
+    [messageDetailAtom(m1), AsyncResult.success(detail)],
+    [triageAtom, AsyncResult.success([])],
+    [replyLaterAtom, AsyncResult.success([])],
+    [accountsAtom, AsyncResult.success([account])],
+    [deviceSessionAtom, null],
+  ];
+  const registry = AtomRegistry.make({ initialValues: values, scheduleTask });
+  act(() =>
+    root.render(
+      <RegistryContext.Provider value={registry}>
+        <Reader actions={actions} onBack={() => undefined} onAsk={null} />
+      </RegistryContext.Provider>,
+    ),
+  );
+};
+
+const button = (label: string) =>
+  container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+
+const bar = () => container.querySelector<HTMLElement>('[role="toolbar"]');
+
+const sheetLabels = () =>
+  [...document.querySelectorAll<HTMLButtonElement>('[data-sheet="actions"] li button')].map(
+    (item) => item.textContent?.trim(),
+  );
+
+const press = (element: Element, type: string) =>
+  act(() => {
+    element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+  });
+
+const loadFrame = (contentWidth: number, frameWidth: number) => {
+  const frame = container.querySelector("iframe")!;
+  const inner = frame.contentDocument!;
+  Object.defineProperty(inner.documentElement, "scrollWidth", {
+    configurable: true,
+    value: contentWidth,
+  });
+  Object.defineProperty(inner.documentElement, "clientWidth", {
+    configurable: true,
+    value: frameWidth,
+  });
+  act(() => {
+    frame.dispatchEvent(new Event("load"));
+  });
+  return { frame, body: inner.body };
+};
+
+describe("compact reader", () => {
+  it("shows Back and the subject on top and the actions at the bottom", () => {
+    setViewport(viewports.phonePortrait);
+    showWith(fakeActions());
+    const header = container.querySelector("header")!;
+    expect(header.querySelector('[aria-label="Back to Inbox"]')).not.toBeNull();
+    expect(header.querySelector("h1")?.textContent).toBe("Lunch on Friday?");
+    expect(button("Reply all (a)")).toBeNull();
+    const labels = [...bar()!.querySelectorAll("button")].map((item) =>
+      item.getAttribute("aria-label"),
+    );
+    expect(labels).toEqual(["Archive", "Delete", "Reply", "Add to Reply later", "More"]);
+    expect(bar()!.className).toContain("pb-safe");
+  });
+
+  it("runs the bar's actions", () => {
+    setViewport(viewports.phonePortrait);
+    const actions = fakeActions();
+    showWith(actions);
+    act(() => button("Archive")!.click());
+    act(() => button("Delete")!.click());
+    act(() => button("Reply")!.click());
+    act(() => button("Add to Reply later")!.click());
+    expect(actions.archive).toHaveBeenCalledOnce();
+    expect(actions.trash).toHaveBeenCalledOnce();
+    expect(actions.reply).toHaveBeenCalledWith("reply");
+    expect(actions.toggleReplyLater).toHaveBeenCalledOnce();
+  });
+
+  it("asks before deleting for good in the Trash", () => {
+    setViewport(viewports.phonePortrait);
+    const actions = fakeActions({ folderRole: "trash" });
+    showWith(actions);
+    act(() => button("Delete")!.click());
+    expect(actions.trash).not.toHaveBeenCalled();
+  });
+
+  it("offers Reply all and Forward on a long press of Reply", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    setViewport(viewports.phonePortrait);
+    const actions = fakeActions();
+    showWith(actions);
+    const reply = button("Reply")!;
+    press(reply, "pointerdown");
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
+    press(reply, "pointerup");
+    press(reply, "click");
+    expect(actions.reply).not.toHaveBeenCalled();
+    expect(sheetLabels()).toEqual(["Reply all", "Forward"]);
+    act(() =>
+      [...document.querySelectorAll<HTMLButtonElement>('[data-sheet="actions"] li button')]
+        .find((item) => item.textContent === "Reply all")!
+        .click(),
+    );
+    expect(actions.reply).toHaveBeenCalledWith("replyAll");
+  });
+
+  it("scales a wide HTML body down to the reader's width", () => {
+    setViewport(viewports.phonePortrait);
+    showWith(fakeActions(), {
+      ...newsletter,
+      html: '<table width="600"><tr><td>December news</td></tr></table>',
+    });
+    const { frame, body } = loadFrame(600, 358);
+    expect(frame.style.width).toBe("1px");
+    expect(frame.style.minWidth).toBe("100%");
+    expect(Number(body.style.getPropertyValue("zoom"))).toBeCloseTo(358 / 600);
+  });
+
+  it("leaves a body that fits unscaled", () => {
+    setViewport(viewports.phonePortrait);
+    showWith(fakeActions(), { ...newsletter, html: "<p>December news</p>" });
+    const { body } = loadFrame(358, 358);
+    expect(body.style.getPropertyValue("zoom")).toBe("");
+  });
+
+  it("keeps today's toolbar and no zoom in a 1280px window", () => {
+    setViewport(viewports.desktop);
+    showWith(fakeActions(), {
+      ...newsletter,
+      html: '<table width="600"><tr><td>December news</td></tr></table>',
+    });
+    expect(button("Reply all (a)")).not.toBeNull();
+    expect(button("More")).toBeNull();
+    expect(container.querySelector('[aria-label="Back to messages"]')?.className).toContain(
+      "md:hidden",
+    );
+    const { frame, body } = loadFrame(600, 358);
+    expect(frame.style.width).toBe("");
+    expect(body.style.getPropertyValue("zoom")).toBe("");
   });
 });

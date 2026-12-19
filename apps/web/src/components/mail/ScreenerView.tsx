@@ -10,7 +10,7 @@ import {
   type SenderDestination,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
-import { Check, ChevronDown, MailX, Menu, Sparkles, X } from "lucide-react";
+import { Check, ChevronDown, MailX, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
 import { preselectedDestination, type ScreenerActions } from "../../hooks/useScreenerActions.ts";
@@ -18,7 +18,8 @@ import { destinationIcons } from "./MoveSenderMenu.tsx";
 import { formatListDate } from "../../lib/format.ts";
 import { noticeAtom, selectedMessageIdAtom } from "../../state/mail.ts";
 import { screenerKeys, suggestSendersAtom } from "../../state/screener.ts";
-import { Button, IconButton } from "../ui/Button.tsx";
+import { FoldersButton } from "../shell/CompactNav.tsx";
+import { Button } from "../ui/Button.tsx";
 
 export interface BatchAction {
   readonly label: string;
@@ -378,13 +379,7 @@ export function ScreenerView(props: {
   return (
     <>
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
-        <IconButton
-          aria-label="Show folders"
-          className="-ml-2 md:hidden"
-          onClick={props.onShowFolders}
-        >
-          <Menu className="size-5" />
-        </IconButton>
+        <FoldersButton onClick={props.onShowFolders} />
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">
           {props.view === "pending" ? "Screener" : "Screened out"}
         </h1>

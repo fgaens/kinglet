@@ -2,6 +2,29 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@custom-variant compact {
+  @media (max-width: 599px), (max-width: 1023px) and (pointer: coarse) {
+    @slot;
+  }
+}
+
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+@utility px-safe {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+@utility touch-callout-none {
+  -webkit-touch-callout: none;
+}
+
 :root {
   --background: oklch(0.99 0 0);
   --surface: oklch(0.975 0.003 300);
@@ -70,4 +93,25 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+}
+
+@media (max-width: 599px), (max-width: 1023px) and (pointer: coarse) {
+  html,
+  body,
+  #root {
+    height: 100dvh;
+  }
+
+  html,
+  body {
+    overscroll-behavior: none;
+  }
+
+  body {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #root .overflow-y-auto {
+    overscroll-behavior: contain;
+  }
 }

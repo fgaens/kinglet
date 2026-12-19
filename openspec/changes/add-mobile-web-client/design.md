@@ -68,8 +68,8 @@ desktop effects of [`add-home-screen-app`](../add-home-screen-app/design.md) are
 | list (start, the unified Inbox) | none | **Mailboxes** |
 | Mailboxes (the sidebar, full screen) | `#/mailboxes` | Back |
 | message | `#/message/<messageId>` | Back, with the list's title |
-| assistant | `#/assistant` | Back |
-| Settings | `#/settings/<section>` | Close |
+| assistant | `#/assistant` | today's panel, whose Close goes back |
+| Settings | `#/settings/<section>` | Close, where today's dialog has it |
 | reserved for phase 6 | `#/alert/<arrivalId>` | — |
 
 One module, `lib/history.ts`, handles every compact screen, Settings included:
@@ -77,10 +77,13 @@ One module, `lib/history.ts`, handles every compact screen, Settings included:
 | Action | History |
 | --- | --- |
 | open a screen | `pushState` with `{ kinglet: depth + 1 }` |
-| switch Settings section, choose a folder in Mailboxes | `replaceState` |
+| switch Settings section | `replaceState` |
+| choose a folder in Mailboxes | the same as in-app Back: the list shows the folder and no entry is added |
 | in-app Back or Close, with `history.state.kinglet > 0` | `history.back()` |
 | in-app Back or Close with no Kinglet entry below (launched at `#/message/<id>`, or the layout became compact with a message open) | `replaceState` to the list |
 | browser Back or Safari's edge swipe | `popstate` sets the screen from the hash |
+| the shown message changes on the message screen (Archive selects the next one) | `replaceState` with the new id |
+| the layout becomes compact with a message selected | `replaceState` to `#/message/<id>` |
 
 The in-app Back is always shown and is the supported way back. Safari's edge swipe works in a
 browser tab. The Home Screen app may have none, and nothing relies on it. Screens switch without
@@ -88,19 +91,20 @@ push or slide animations. Outside compact, routes are not written and `settingsR
 as today, so desktop history does not change. Loading `#/message/<id>` opens the message through
 `messages.locate` in any layout, like a notification click: a moved message opens in its folder
 with "Moved to Archive by Newsletters", a deleted one shows the list with "This message is no
-longer in Kinglet".
+longer in Kinglet" and drops the hash. Outside compact the link's hash otherwise stays as loaded.
 
 The list stays mounted while the message, Mailboxes or the assistant is shown. It is hidden with
 `invisible` and `inert` under the screen on top, so its scroll position and loaded pages survive
-Back.
+Back. Leaving the message screen clears the selection, so a later switch to the wide layout or
+back to compact does not reopen a message the user already closed.
 
 ### Narrow reader
 
 | Part | Compact |
 | --- | --- |
-| header | Back with the list's title, then the subject |
-| bottom bar | Archive, Delete, Reply (tap: reply; long press: sheet with Reply all and Forward), Reply later, More |
-| More | the action sheet with every other action of `messageMenu()` |
+| header | Back with the list's title, then the subject, and Ask assistant when the device has it |
+| bottom bar | Archive, Delete (in the Trash: the Delete permanently confirmation), Reply (tap: reply; long press: sheet with Reply all and Forward), Reply later, More |
+| More | the same action sheet as a long press on the row, every action of `messageMenu()`, plus Read aloud where the browser can speak |
 | HTML body | when the frame document's `scrollWidth` exceeds the frame, CSS `zoom` on its `body` to the ratio, then measure the height again; the frame gets `width: 1px; min-width: 100%` so WebKit cannot widen it |
 
 The triage line and Suggested reply card come from `add-reader-triage-context` and need no
@@ -111,8 +115,10 @@ compact work. Pinch zoom of the page stays available.
 - A long press of 500ms on a row, or More, opens a Base UI `Drawer` from the bottom built from the
   same `messageMenu()` groups as the context menu. Snooze, Move to folder, Move sender and Notify
   open as a second page with Back.
-- In compact, the row does not render Base UI's context menu trigger for touch, so only the sheet
-  opens. Rows get `select-none` and `-webkit-touch-callout: none`. Message bodies stay selectable.
+- In compact, the row does not render Base UI's context menu trigger at all, so only the sheet
+  opens. A `contextmenu` event on a compact row (Android's long press, a right click in a narrow
+  desktop window) also opens the sheet. Rows get `select-none` and `-webkit-touch-callout: none`
+  (the `touch-callout-none` utility). Message bodies stay selectable.
 - Kinglet's own controls in compact get at least 44×44px: `IconButton`, `Button`, the bottom bar,
   sheet items, Sorting's Show, list headers, Mailboxes rows. Content inside a mail body is not
   changed. Tests assert the `compact:` size classes on these components.
@@ -136,7 +142,7 @@ compact work. Pinch zoom of the page stays available.
 
 | Quirk | Decision |
 | --- | --- |
-| notch, Dynamic Island, home indicator, landscape insets | `viewport-fit=cover` in `index.html`. Compact headers pad with `env(safe-area-inset-top)`, the bottom bar, sheets and lists with `env(safe-area-inset-bottom)`, and both sides in landscape. The insets are 0 on desktops |
+| notch, Dynamic Island, home indicator, landscape insets | `viewport-fit=cover` in `index.html`. The `pt-safe`, `pb-safe` and `px-safe` utilities pad with `env(safe-area-inset-*)`: each compact screen pads its top, so its header sits below the status bar, and both sides; the list, Mailboxes, the assistant, Settings, the reader's bottom bar and sheets pad the bottom. Only compact elements carry them. The insets are 0 on desktops |
 | `100vh` taller than the visible area in Safari | compact sets `html, body, #root` to `100dvh` |
 | page bounce | compact sets `overscroll-behavior: none` on `html` and `body` and `contain` on scrollers |
 | tap highlight | compact sets `-webkit-tap-highlight-color: transparent` and uses `active:` states |
