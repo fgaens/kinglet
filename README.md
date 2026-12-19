@@ -287,9 +287,34 @@ Limits:
 
 ### iPhone and iPad
 
-An iPhone or iPad uses Kinglet in Safari as a linked device. Install Tailscale on it and sign in to
-the same tailnet, open the host's address (for example `https://home-mac.tailnet-example.ts.net`)
-and link it as above.
+An iPhone or iPad uses Kinglet as a linked device, best as an app on the Home Screen. Install
+Tailscale on it and sign in to the same tailnet, then:
+
+| Step    | Where                                                                             | What happens                                                                                                              |
+| ------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Open    | Safari: the host's address, for example `https://home-mac.tailnet-example.ts.net` | The link screen says to add Kinglet to the Home Screen first. Chrome, Edge and Firefox use their own Share menu.          |
+| Install | Safari: **Share → Add to Home Screen**                                            | The Kinglet icon appears on the Home Screen. A browser view inside another app can't do this; open the address in Safari. |
+| Link    | The Kinglet app on the Home Screen                                                | Link this device opens with the name "Kinglet on iPhone" or "Kinglet on iPad". Approve the code on the host as above.     |
+| Use     | The Kinglet app                                                                   | It opens without Safari's address bar and updates itself when the host is updated.                                        |
+
+Link inside the installed app. A link made in Safari before adding the app may not carry over,
+and a copied one ends at the next renewal with "Another Kinglet app on this device renewed this
+link. Link this app on its own." Each install is its own device on the host. **Link in this browser
+instead** keeps using Kinglet in the Safari tab.
+
+The app belongs to the address it was added from. When the host's tailnet name changes, the old
+icon reaches nothing: remove it, open the new address in Safari, add Kinglet again and link it.
+
+| Without the host                      | What you see                                                                                                                                    |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Opening the app                       | "Connecting…" until the host answers, then the Inbox.                                                                                           |
+| Tailscale off, host asleep or stopped | Within 5 seconds "Kinglet is not reachable" with the host's name, the last contact and what to check. It retries every 30 seconds and on Retry. |
+| Remote access off on the host         | The same screen, saying remote access is off.                                                                                                   |
+| Signed out or revoked                 | Link this device; the app's cached files are deleted.                                                                                           |
+
+The app caches only its own code and icons, never mail; without the host nothing can be read or
+sent. New-mail notifications are not offered on iPhone and iPad yet: the bell and the Settings
+switch are hidden there.
 
 | Window                                                        | Layout                                                     |
 | ------------------------------------------------------------- | ---------------------------------------------------------- |

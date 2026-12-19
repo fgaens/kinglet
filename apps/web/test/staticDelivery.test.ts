@@ -4,7 +4,12 @@ import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 import { build, createLogger } from "vite";
 import { describe, expect, it } from "vitest";
-import { BUILD_FILE, type BuildDescription, staticDelivery } from "../vite/staticDelivery.ts";
+import {
+  BUILD_FILE,
+  type BuildDescription,
+  staticDelivery,
+  WORKER_FILE,
+} from "../vite/staticDelivery.ts";
 
 const settingsText = "Settings for Jane Doe's accounts. ".repeat(200);
 
@@ -37,7 +42,7 @@ document.addEventListener("click", () => import("./settings.js").then((module) =
   return root;
 };
 
-const buildFixture = async (root: string) => {
+const buildFixture = async (root: string, options: Parameters<typeof staticDelivery>[0] = {}) => {
   const lines: Array<string> = [];
   const logger = createLogger("warn");
   logger.info = (message) => {
@@ -48,7 +53,7 @@ const buildFixture = async (root: string) => {
     configFile: false,
     logLevel: "warn",
     customLogger: logger,
-    plugins: [staticDelivery()],
+    plugins: [staticDelivery(options)],
     build: { outDir: "dist", emptyOutDir: true, reportCompressedSize: false },
   });
   const dist = NodePath.join(root, "dist");
@@ -134,5 +139,25 @@ describe("static delivery plugin", () => {
     const later = output.split("\n").find((line) => line.trim().startsWith("settings"));
     expect(later).toContain(kilobytes(size(settings)));
     expect(later).toContain(settings);
+  });
+
+  it("writes the worker with the build's id and precache list and marks the page", async () => {
+    const { dist, description } = await buildFixture(makeFixture("Hello from Kinglet"));
+    const worker = NodeFs.readFileSync(NodePath.join(dist, WORKER_FILE), "utf8");
+    expect(WORKER_FILE).toBe("sw.js");
+    expect(worker).toContain(JSON.stringify(description.build));
+    expect(worker).toContain(JSON.stringify(description.precache));
+    expect(worker).toContain("respondWith");
+    expect(description.precache).not.toContain("/sw.js");
+    expect(NodeFs.readFileSync(NodePath.join(dist, "index.html"), "utf8")).toContain(
+      `<meta name="kinglet-build" content="${description.build}" />`,
+    );
+  });
+
+  it("writes the kill switch instead when the build drops the worker", async () => {
+    const { dist } = await buildFixture(makeFixture("Hello from Kinglet"), { worker: "remove" });
+    const worker = NodeFs.readFileSync(NodePath.join(dist, WORKER_FILE), "utf8");
+    expect(worker).toContain("unregister");
+    expect(worker).not.toContain("respondWith");
   });
 });

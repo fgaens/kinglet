@@ -37,38 +37,38 @@
 
 ## 4. Web
 
-- [ ] 4.1 Add the manifest, the touch icon and the PNG icons rendered from `icon.svg`, the status
+- [x] 4.1 Add the manifest, the touch icon and the PNG icons rendered from `icon.svg`, the status
   bar and `theme-color` tags, and `theme-color` updates in `appearance.js`. Add the static splash
   to `index.html`. Test in `install.test.tsx` the head tags and the splash.
 - [x] 4.2 Add the Vite plugin that writes `.br`, `.gz`, `build.json` with the build id and the
   precache list, and prints compressed sizes. Load `SettingsOverlay`, `AssistantPanel`,
   `FocusReply`, `AddAccountDialog` and `OAuthSignIn` with `React.lazy`. Test the plugin on a
   fixture build, and in `settings.test.tsx` that Settings still opens from a deep link.
-- [ ] 4.3 Add `/sw.js` with the design's strategies, cleanup, `skipWaiting`, `clients.claim`, the
+- [x] 4.3 Add `/sw.js` with the design's strategies, cleanup, `skipWaiting`, `clients.claim`, the
   fallback reason per client and the kill-switch variant. Test in `serviceWorker.test.ts` each
   navigation fallback (error, timeout, 502, 503, 403), a 200 passed through, precache hit and miss,
   `/api/*` and `/ws` not intercepted, no non-build response stored, the cached page's CSP header,
   old caches deleted on activate, and the kill switch deleting caches and unregistering.
-- [ ] 4.4 Register the worker only in the standalone app on the remote address with a linked
+- [x] 4.4 Register the worker only in the standalone app on the remote address with a linked
   device and not under Electron. Add the build id check with `registration.update()`, the reload
   on `controllerchange` or "Update ready · Reload" while compose is open, one reload after a failed
   chunk, and unregistering with `caches.delete()` on a 401, sign-out and revocation. Test in
   `homeScreen.test.tsx` each registration case, the update path, the compose banner, the removal
   paths and the revoked-while-offline scenario.
-- [ ] 4.5 Add the unreachable launch: the reason from the worker, the remote 4-second
+- [x] 4.5 Add the unreachable launch: the reason from the worker, the remote 4-second
   `detectListener` timeout, the host name and last contact from `kinglet.lastHost`, the address
   advice and the 30-second retry. Test in `homeScreen.test.tsx` the Tailscale off, host asleep and
   slow route scenarios and that the administrative address keeps 10 seconds.
-- [ ] 4.6 Add the install hint per browser, Link in this browser instead, the default names and
+- [x] 4.6 Add the install hint per browser, Link in this browser instead, the default names and
   the replaced-session text. Test in `install.test.tsx` each hint row with fixture user agents and
   `maxTouchPoints`, the installed app, the iPad with a Mac user agent, and in `linkDevice.test.tsx`
   the `replaced` text.
-- [ ] 4.7 Hide the notification bell and switch on iPhone and iPad. Extend
+- [x] 4.7 Hide the notification bell and switch on iPhone and iPad. Extend
   `notifications.test.tsx` with the Home Screen app scenario and keep the desktop scenarios.
 
 ## 5. Documentation and verification
 
-- [ ] 5.1 Document installing Kinglet on iPhone and iPad, linking inside the installed app, that a
+- [x] 5.1 Document installing Kinglet on iPhone and iPad, linking inside the installed app, that a
   renamed host address needs a new install, and what works without the host in the README. Mark
   phase 5 done in `openspec/ideas/linked-mail-host.md` when all three phase 5 changes are done.
 - [ ] 5.2 Run `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`, `pnpm test`, `pnpm test:it` and

@@ -7,6 +7,7 @@ import {
   DENIED_TEXT,
   EXPIRED_TEXT,
   LinkDeviceScreen,
+  REPLACED_TEXT,
 } from "../src/components/shell/LinkDeviceScreen.tsx";
 import { RemoteRoot } from "../src/components/shell/RemoteRoot.tsx";
 import { SignInNotice } from "../src/components/shell/SignInNotice.tsx";
@@ -239,6 +240,35 @@ describe("remote root", () => {
     await poll();
     expect(text()).toContain("Inbox · Jane's MacBook Air · mail");
     expect(container.querySelector("h1")).toBeNull();
+  });
+
+  it("asks to link this app on its own when another app renewed the link", () => {
+    render(
+      <RemoteRoot
+        initial={{ _tag: "unlinked", reason: "replaced" }}
+        api={fakeApi()}
+        detect={() => Promise.resolve({ _tag: "unlinked", reason: "replaced" })}
+        app={<StubApp />}
+      />,
+    );
+    expect(container.querySelector("h1")?.textContent).toBe("Link this device");
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(REPLACED_TEXT);
+    expect(REPLACED_TEXT).toBe(
+      "Another Kinglet app on this device renewed this link. Link this app on its own.",
+    );
+    expect(field()).not.toBeNull();
+  });
+
+  it("says nothing about another app when the device was signed out", () => {
+    render(
+      <RemoteRoot
+        initial={{ _tag: "unlinked", reason: "signedOut" }}
+        api={fakeApi()}
+        detect={() => Promise.resolve({ _tag: "unlinked", reason: "signedOut" })}
+        app={<StubApp />}
+      />,
+    );
+    expect(text()).not.toContain(REPLACED_TEXT);
   });
 
   it("renews an old session and keeps the renewed one", async () => {

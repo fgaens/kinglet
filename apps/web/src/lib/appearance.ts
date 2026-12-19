@@ -64,6 +64,12 @@ export const applyAppearance = (
   for (const [name, value] of Object.entries(paletteVariables(dark ? theme.dark : theme.light))) {
     root.style.setProperty(name, value);
   }
+  for (const tag of root.ownerDocument.querySelectorAll('meta[name="theme-color"]')) {
+    const darkTag =
+      appearance.mode === "dark" ||
+      (appearance.mode === "system" && (tag.getAttribute("media") ?? "").includes("dark"));
+    tag.setAttribute("content", (darkTag ? theme.dark : theme.light).background);
+  }
 };
 
 export const serializeAppearance = (appearance: Appearance) => {

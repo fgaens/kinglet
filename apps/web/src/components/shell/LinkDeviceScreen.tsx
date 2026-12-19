@@ -1,5 +1,6 @@
 import { DEVICE_NAME_MAX, deviceNameProblem, type DeviceSession } from "@kinglet/contracts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { INSTALL_HINTS, type InstallHint } from "../../lib/homeScreen.ts";
 import type { DeviceApi } from "../../rpc/device.ts";
 import { Button } from "../ui/Button.tsx";
 import { Input } from "../ui/Field.tsx";
@@ -14,6 +15,9 @@ export type LinkPhase =
 
 export const DENIED_TEXT = "The host denied this request or closed Link a device.";
 export const EXPIRED_TEXT = "This request expired before the host approved it.";
+export const REPLACED_TEXT =
+  "Another Kinglet app on this device renewed this link. Link this app on its own.";
+export const LINK_HERE_TEXT = "Link in this browser instead";
 
 export function LinkScreenFrame(props: { readonly children: ReactNode }) {
   return (
@@ -31,16 +35,42 @@ const remaining = (expiresAt: number, now: number) => {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
 
+function ReplacedNotice(props: { readonly replaced: boolean }) {
+  return props.replaced ? (
+    <p className="text-sm" role="alert">
+      {REPLACED_TEXT}
+    </p>
+  ) : null;
+}
+
 export function LinkDeviceContent(props: {
   readonly phase: LinkPhase;
+  readonly hint: InstallHint | null;
+  readonly replaced: boolean;
   readonly name: string;
   readonly busy: boolean;
   readonly now: number;
   readonly onName: (name: string) => void;
   readonly onRequest: () => void;
   readonly onRestart: () => void;
+  readonly onLinkHere: () => void;
 }) {
   const { phase } = props;
+  if (props.hint !== null && phase._tag === "form") {
+    return (
+      <LinkScreenFrame>
+        <ReplacedNotice replaced={props.replaced} />
+        <p className="text-sm" role="note">
+          {INSTALL_HINTS[props.hint]}
+        </p>
+        <div>
+          <Button variant="ghost" onClick={props.onLinkHere}>
+            {LINK_HERE_TEXT}
+          </Button>
+        </div>
+      </LinkScreenFrame>
+    );
+  }
   if (phase._tag === "waiting") {
     return (
       <LinkScreenFrame>
@@ -82,6 +112,7 @@ export function LinkDeviceContent(props: {
   const problem = phase.problem;
   return (
     <LinkScreenFrame>
+      <ReplacedNotice replaced={props.replaced} />
       <p className="text-sm text-muted">
         Kinglet runs on another computer. Ask it for access, then type the code that appears here in
         Kinglet on that computer.
@@ -123,10 +154,13 @@ export function LinkDeviceContent(props: {
 export function LinkDeviceScreen(props: {
   readonly api: DeviceApi;
   readonly defaultName: string;
+  readonly hint?: InstallHint | null;
+  readonly replaced?: boolean;
   readonly onLinked: (session: DeviceSession) => void;
   readonly pollMs?: number;
 }) {
   const [name, setName] = useState(props.defaultName);
+  const [hint, setHint] = useState(props.hint ?? null);
   const [phase, setPhase] = useState<LinkPhase>({ _tag: "form", problem: null });
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -187,6 +221,8 @@ export function LinkDeviceScreen(props: {
   return (
     <LinkDeviceContent
       phase={phase}
+      hint={hint}
+      replaced={props.replaced === true}
       name={name}
       busy={busy}
       now={now}
@@ -197,6 +233,7 @@ export function LinkDeviceScreen(props: {
       }}
       onRequest={() => void onRequest()}
       onRestart={() => setPhase({ _tag: "form", problem: null })}
+      onLinkHere={() => setHint(null)}
     />
   );
 }

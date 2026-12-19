@@ -1,26 +1,29 @@
 import { useAtomValue } from "@effect/atom-react";
 import { lazy, Suspense, useState } from "react";
+import { loadChunk } from "../../lib/homeScreen.ts";
 import { useSettingsSection } from "../../lib/settingsRoute.ts";
 import { focusReplyAtom } from "../../state/replyLater.ts";
 
 const SettingsOverlay = lazy(() =>
-  import("../settings/SettingsOverlay.tsx").then((module) => ({
+  loadChunk(() => import("../settings/SettingsOverlay.tsx")).then((module) => ({
     default: module.SettingsOverlay,
   })),
 );
 
 const FocusReply = lazy(() =>
-  import("../mail/FocusReply.tsx").then((module) => ({ default: module.FocusReply })),
+  loadChunk(() => import("../mail/FocusReply.tsx")).then((module) => ({
+    default: module.FocusReply,
+  })),
 );
 
 const AssistantPanel = lazy(() =>
-  import("../assistant/AssistantPanel.tsx").then((module) => ({
+  loadChunk(() => import("../assistant/AssistantPanel.tsx")).then((module) => ({
     default: module.AssistantPanel,
   })),
 );
 
 const AddAccountDialog = lazy(() =>
-  import("../mail/AddAccountDialog.tsx").then((module) => ({
+  loadChunk(() => import("../mail/AddAccountDialog.tsx")).then((module) => ({
     default: module.AddAccountDialog,
   })),
 );

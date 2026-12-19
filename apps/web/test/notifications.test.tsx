@@ -194,6 +194,16 @@ describe("NotificationsForm", () => {
     expect(switchFor("notify-desktop")?.getAttribute("aria-disabled")).toBe("true");
     expect(container.textContent).toContain("This browser cannot show notifications");
   });
+
+  it("hides the device switch in the Home Screen app and keeps the shared settings", () => {
+    render(form({ device: { offered: false, supported: false, enabled: false, blocked: false } }));
+    expect(switchFor("notify-desktop")).toBeNull();
+    expect(container.textContent).not.toContain("Desktop notifications");
+    expect(container.textContent).not.toContain("This device");
+    expect(container.querySelectorAll('input[type="radio"]')).toHaveLength(3);
+    expect(byLabel("jane@example.com")?.textContent).toContain("Always");
+    expect(byLabel("Offsite plans")?.textContent).toContain("jane@example.com");
+  });
 });
 
 describe("NotifyMenuContent", () => {
@@ -271,6 +281,8 @@ describe("device notification switch", () => {
   afterEach(() => {
     window.localStorage.clear();
     Reflect.deleteProperty(window, "Notification");
+    Reflect.deleteProperty(navigator, "standalone");
+    Reflect.deleteProperty(navigator, "maxTouchPoints");
     vi.resetModules();
   });
 
@@ -290,6 +302,42 @@ describe("device notification switch", () => {
     state.storeNotificationsEnabled(false);
     expect(window.localStorage.getItem("kinglet.notifications")).toBe("off");
     expect(state.storedEnabled()).toBe(false);
+  });
+
+  it("is not offered on iPhone and iPad, where only push can notify", async () => {
+    window.localStorage.setItem("kinglet.notifications", "on");
+    withPermission("granted");
+    Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+    vi.resetModules();
+    const state = await import("../src/state/notifications.ts");
+    const { NotificationToggle } = await import("../src/components/shell/NotificationToggle.tsx");
+    expect(state.notificationsOffered).toBe(false);
+    expect(state.notificationsSupported).toBe(false);
+    expect(state.storedEnabled()).toBe(false);
+    render(
+      <RegistryProvider>
+        <NotificationToggle />
+      </RegistryProvider>,
+    );
+    expect(container.querySelector("button")).toBeNull();
+  });
+
+  it("is still offered in Safari on a Mac", async () => {
+    withPermission("granted");
+    Object.defineProperty(navigator, "standalone", { configurable: true, value: false });
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 0 });
+    vi.resetModules();
+    const state = await import("../src/state/notifications.ts");
+    const { NotificationToggle } = await import("../src/components/shell/NotificationToggle.tsx");
+    expect(state.notificationsOffered).toBe(true);
+    expect(state.notificationsSupported).toBe(true);
+    render(
+      <RegistryProvider>
+        <NotificationToggle />
+      </RegistryProvider>,
+    );
+    expect(container.querySelector('[aria-label="Turn on notifications"]')).not.toBeNull();
   });
 
   it("stays off when the browser no longer grants permission", async () => {

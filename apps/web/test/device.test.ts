@@ -99,11 +99,22 @@ describe("detectListener", () => {
     });
   });
 
-  it("says the host is unavailable on the remote address when it does not answer", async () => {
-    expect(await detectListener(answering(503), true)).toEqual({ _tag: "unavailable" });
-    expect(await detectListener(failing(), true)).toEqual({ _tag: "unavailable" });
+  it("says the host is unavailable on the remote address and why", async () => {
+    expect(await detectListener(answering(503), true)).toEqual({
+      _tag: "unavailable",
+      reason: { _tag: "status", status: 503 },
+    });
+    expect(await detectListener(answering(502), true)).toEqual({
+      _tag: "unavailable",
+      reason: { _tag: "status", status: 502 },
+    });
+    expect(await detectListener(failing(), true)).toEqual({
+      _tag: "unavailable",
+      reason: { _tag: "network" },
+    });
     expect(await detectListener(answering(200, { device: "?" }), true)).toEqual({
       _tag: "unavailable",
+      reason: { _tag: "status", status: 200 },
     });
   });
 

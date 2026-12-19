@@ -12,6 +12,7 @@ import { Cause, Exit } from "effect";
 import { ChevronRight, ExternalLink } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
 import { discoveryNotice, presetSignInHint } from "../../lib/accounts.ts";
+import { loadChunk } from "../../lib/homeScreen.ts";
 import { addAccountAtom, discoverAccountAtom } from "../../state/mail.ts";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
@@ -19,7 +20,7 @@ import { Field, Input, PasswordInput, Select } from "../ui/Field.tsx";
 import { ProviderIcon } from "./ProviderIcon.tsx";
 
 const OAuthSignIn = lazy(() =>
-  import("./OAuthSignIn.tsx").then((module) => ({ default: module.OAuthSignIn })),
+  loadChunk(() => import("./OAuthSignIn.tsx")).then((module) => ({ default: module.OAuthSignIn })),
 );
 
 const emptyEndpoint = (port: number, security: ConnectionSecurity): ServerEndpoint => ({

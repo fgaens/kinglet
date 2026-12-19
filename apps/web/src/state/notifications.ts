@@ -1,12 +1,16 @@
 import type { AppNotification } from "@kinglet/contracts";
 import { Effect } from "effect";
 import { Atom } from "effect/reactivity";
+import { currentPlatform, isAppleTouch } from "../lib/homeScreen.ts";
 import { KingletClient } from "../rpc/client.ts";
 import { subscribe } from "../rpc/subscribe.ts";
 
 export const STORAGE_KEY = "kinglet.notifications";
 
-export const notificationsSupported = typeof window !== "undefined" && "Notification" in window;
+export const notificationsOffered =
+  typeof window !== "undefined" && !isAppleTouch(currentPlatform());
+
+export const notificationsSupported = notificationsOffered && "Notification" in window;
 
 const readStored = () => {
   try {

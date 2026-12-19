@@ -2,6 +2,7 @@ import { useAtom, useAtomSet } from "@effect/atom-react";
 import { noticeAtom } from "../state/mail.ts";
 import {
   notificationsEnabledAtom,
+  notificationsOffered,
   notificationsSupported,
   storeNotificationsEnabled,
 } from "../state/notifications.ts";
@@ -33,6 +34,7 @@ export function useDeviceNotifications() {
   };
 
   return {
+    offered: notificationsOffered,
     supported: notificationsSupported,
     enabled,
     blocked: notificationsSupported && Notification.permission === "denied",

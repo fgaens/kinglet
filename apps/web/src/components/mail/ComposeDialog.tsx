@@ -16,6 +16,7 @@ import { useChangesBlocked } from "../../hooks/useConnection.ts";
 import { useCompact } from "../../hooks/useLayout.ts";
 import { useVisualViewport } from "../../hooks/useVisualViewport.ts";
 import { dictationSupported, useDictation } from "../../lib/dictation.ts";
+import { loadChunk } from "../../lib/homeScreen.ts";
 import {
   accountsAtom,
   composeAtom,
@@ -35,7 +36,9 @@ const modeClass = (active: boolean) =>
   }`;
 
 const MarkdownPreview = lazy(() =>
-  import("./MarkdownPreview.tsx").then((module) => ({ default: module.MarkdownPreview })),
+  loadChunk(() => import("./MarkdownPreview.tsx")).then((module) => ({
+    default: module.MarkdownPreview,
+  })),
 );
 
 const textAreaLook =

@@ -17,8 +17,9 @@ next message uses it, even if the Mac is asleep and the host is a different mach
 4. **Processed mail delivery** *(done; verification on a background host with a paired browser
    pending)* coordinates visibility and notification decisions with the actual outcome of each
    automation run.
-5. **Mobile web client** makes that Inbox usable on iPhone and iPad, in three changes: the triage
-   reason and suggested reply in the reader, the compact client, and the Home Screen app.
+5. **Mobile web client** *(done; real-device verification pending)* makes that Inbox usable on
+   iPhone and iPad, in three changes: the triage reason and suggested reply in the reader, the
+   compact client, and the Home Screen app.
 6. **Mobile push** sends alerts when the client is closed. This completes the private pilot.
 7. **Kinglet Connect** adds managed discovery and connectivity for users without a private
    network.
