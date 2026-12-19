@@ -18,7 +18,7 @@ ships before it and [`add-home-screen-app`](../add-home-screen-app/proposal.md) 
 - **Hash routes and history** in compact: `#/mailboxes`, `#/message/<id>`, `#/assistant` and
   Settings' `#/settings/<section>` share one history model. In-app Back returns to the list even
   when no Kinglet entry lies below, such as after an iPad leaves Split View. `#/alert/<arrivalId>`
-  is reserved for phase 6. The list stays mounted, so Back keeps its scroll position.
+  is reserved for phase 7. The list stays mounted, so Back keeps its scroll position.
 - **Narrow reader** in compact: Back and the subject on top, and Archive, Delete, Reply, Reply
   later and More in a bottom bar. Wide HTML mail is scaled to the screen's width.
 - **Action sheet** from a long press on a row or from More, built from the existing message menu,
@@ -40,7 +40,7 @@ ships before it and [`add-home-screen-app`](../add-home-screen-app/proposal.md) 
 - Any change to windows outside compact. Their toolbar still clips below about 1150px, as today.
 - A phone layout for agent conversations. A device with `assistant` gets today's panel full
   screen.
-- Web Push and Kinglet Connect (phases 6 and 7). Offline mail, queued changes and undo.
+- Web Push and Kinglet Connect (phases 7 and 8). Offline mail, queued changes and undo.
 
 ## Capabilities
 

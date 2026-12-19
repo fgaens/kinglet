@@ -70,7 +70,7 @@ desktop effects of [`add-home-screen-app`](../add-home-screen-app/design.md) are
 | message | `#/message/<messageId>` | Back, with the list's title |
 | assistant | `#/assistant` | today's panel, whose Close goes back |
 | Settings | `#/settings/<section>` | Close, where today's dialog has it |
-| reserved for phase 6 | `#/alert/<arrivalId>` | — |
+| reserved for phase 7 | `#/alert/<arrivalId>` | — |
 
 One module, `lib/history.ts`, handles every compact screen, Settings included:
 

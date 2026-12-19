@@ -19,7 +19,7 @@ explanation.
 ## Goals / Non-Goals
 
 **Goals:** an installed Kinglet app on iPhone and iPad that opens fast, says clearly when the host
-is unreachable, updates itself with the host, never keeps mail, and gives phase 6 a stable worker
+is unreachable, updates itself with the host, never keeps mail, and gives phase 7 a stable worker
 to attach push to.
 
 **Non-Goals:** see the [proposal](proposal.md).
@@ -49,7 +49,7 @@ to `black-translucent` only if `default` is unreadable in dark mode.
 
 ### The service worker
 
-`/sw.js`, scope `/`. The path and scope never change, because phase 6's push subscription belongs
+`/sw.js`, scope `/`. The path and scope never change, because phase 7's push subscription belongs
 to this registration.
 
 | Where | Registers |
@@ -186,7 +186,7 @@ ignore the column.
 service worker, and Safari there has no `Notification`. The bell and the Settings switch, with its
 "This device" heading, are hidden. A desktop browser without `Notification` still shows the switch
 disabled.
-Phase 6 adds **Enable alerts**.
+Phase 7 adds **Enable alerts**.
 
 ### Effects on the desktop
 
@@ -200,11 +200,11 @@ Phase 6 adds **Enable alerts**.
 | the "Connecting…" splash until the device check answers | for a moment, instead of a blank window |
 | a failed lazy chunk reloads the page once | only after an update while the window is open |
 
-### Phase 6 notes
+### Phase 7 notes
 
 - Push attaches to this worker's registration; `/sw.js` and scope `/` must not move.
 - iOS and iPadOS 18.4 added Declarative Web Push, where the push message itself describes the
-  notification and the worker need not run. Phase 6 should weigh it against a worker `push`
+  notification and the worker need not run. Phase 7 should weigh it against a worker `push`
   handler. Nothing here depends on either.
 - Tapping an alert while the route is down lands on the unreachable screen from the cached shell.
 

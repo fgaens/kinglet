@@ -55,7 +55,7 @@ each id. `notificationContent` returns nothing for `AlertWithdrawn`. A `new-mail
 open: it names other messages too.
 
 The `Notification` API has no lookup by tag outside a service worker, so a reload forgets earlier
-notifications. Phase 6 shows notifications from the service worker and closes them with
+notifications. Phase 7 shows notifications from the service worker and closes them with
 `registration.getNotifications({ tag })`.
 
 ### Mail-only devices

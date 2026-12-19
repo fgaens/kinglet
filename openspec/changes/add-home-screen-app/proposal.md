@@ -3,7 +3,7 @@
 With [`add-mobile-web-client`](../add-mobile-web-client/proposal.md) the Inbox fits an iPhone, but
 only in a Safari tab. Adding it to the Home Screen today gives a screenshot icon, no app identity,
 a blank page for up to 10 seconds when the host is unreachable and a 946 KB uncompressed first
-load. Phase 6 of the [linked mail host](../../ideas/linked-mail-host.md) sends push to an installed
+load. Phase 7 of the [linked mail host](../../ideas/linked-mail-host.md) sends push to an installed
 Home Screen web app with a service worker, so phase 5 has to install one that push can use later
 without moving it.
 
@@ -38,7 +38,7 @@ without moving it.
 ## Non-goals
 
 - Web Push, Declarative Web Push, **Enable alerts** and opening an alert while the app is closed
-  (phase 6).
+  (phase 7).
 - An offline mailbox. The worker caches the app, never mail.
 - One installed app that follows a renamed host address. A new address needs a new install.
 - A hard size budget gate. Sizes are reported.

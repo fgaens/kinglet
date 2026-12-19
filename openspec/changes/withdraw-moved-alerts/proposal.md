@@ -22,7 +22,7 @@ decided the message did not need them, so the alert should go away.
   is a good next change and can reuse `AlertWithdrawn`. Actions in other mail apps stay out.
 - `set_sender_destination`. It changes where the sender's mail shows, not where it is stored.
 - Closing notifications shown before the page was reloaded. A page cannot find them again.
-- Push notifications. Phase 6 carries `AlertWithdrawn` to the service worker.
+- Push notifications. Phase 7 carries `AlertWithdrawn` to the service worker.
 
 ## Capabilities
 
