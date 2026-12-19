@@ -77,7 +77,7 @@ gone". This ships on its own, before drafts.
 
 ## 5. PR: Focus & Reply
 
-- [ ] 5.1 Web: make Focus & Reply keep `draftId` in `ReplyPane`'s state across restarts, save its
+- [x] 5.1 Web: make Focus & Reply keep `draftId` in `ReplyPane`'s state across restarts, save its
   reply, keep it on Skip, Done, Snooze and Exit with "Reply kept in Drafts", drop the Exit warning,
   start from an existing draft and change `replyToMessageId` when it retargets. Extend
   `replyLater.test.tsx` with the Skip keeps the reply, Exit while writing and Draft from the iPhone
@@ -85,7 +85,7 @@ gone". This ships on its own, before drafts.
 
 ## 6. Documentation and verification
 
-- [ ] 6.1 Document drafts on the host, copies and the device copy in the README. Mark phase 6 done
+- [x] 6.1 Document drafts on the host, copies and the device copy in the README. Mark phase 6 done
   in `openspec/ideas/linked-mail-host.md`.
 - [ ] 6.2 Run `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`, `pnpm test` and
   `openspec validate add-host-drafts --strict`. On a real iPhone in the Home Screen app over the

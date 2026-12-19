@@ -33,6 +33,7 @@ import {
   newDraftId,
   rememberOpenDraft,
   statusText,
+  type DraftStatus,
 } from "../../state/drafts.ts";
 import {
   accountsAtom,
@@ -142,6 +143,9 @@ export function ComposeForm(props: {
   const send = useAtomSet(sendMailAtom, { mode: "promiseExit" });
   const setNotice = useAtomSet(noticeAtom);
   const [draft, setDraft] = useState(props.initial);
+  const target = props.replyTo;
+  if (props.saving === true && target !== undefined && draft.replyToMessageId !== target.messageId)
+    setDraft({ ...draft, replyToMessageId: target.messageId, replyHeaders: target.headers });
   const [showCopies, setShowCopies] = useState(props.initial.cc !== "" || props.initial.bcc !== "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -520,6 +524,21 @@ function ComposeSheet(props: {
 
 export const NOT_SAVED_YET = "Draft not saved yet. Kinglet keeps trying while it stays open.";
 
+export const closedNotice = (status: DraftStatus, saved: string | null) => {
+  switch (status._tag) {
+    case "failed":
+      return `Draft not saved: ${status.message}`;
+    case "kept":
+      return `Draft saved on ${status.place}`;
+    case "retrying":
+    case "unkept":
+    case "saving":
+      return NOT_SAVED_YET;
+    default:
+      return saved;
+  }
+};
+
 export function ComposeDialog() {
   useDraftLifecycle();
   const [compose, setCompose] = useAtom(composeAtom);
@@ -562,11 +581,8 @@ export function ComposeDialog() {
     close();
     if (draftId === null) return;
     void store.close(draftId).then((status) => {
-      if (status._tag === "failed") notify(`Draft not saved: ${status.message}`);
-      else if (status._tag === "kept") notify(`Draft saved on ${status.place}`);
-      else if (status._tag === "retrying" || status._tag === "unkept" || status._tag === "saving")
-        notify(NOT_SAVED_YET);
-      else if (changed) notify("Draft saved");
+      const text = closedNotice(status, changed ? "Draft saved" : null);
+      if (text !== null) notify(text);
     });
   };
   const onOpenChange = (next: boolean) => {
