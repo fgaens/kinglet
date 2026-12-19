@@ -22,7 +22,6 @@ import {
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { useContext } from "react";
-import { composeFor } from "../components/mail/FocusReply.tsx";
 import {
   accountsAtom,
   composeAtom,
@@ -64,6 +63,7 @@ import {
   setDestinationAtom,
   setNotifyAtom,
 } from "../state/senders.ts";
+import { composeFor } from "../lib/focusReply.ts";
 import { copyAddress, draftWithAi, openUnlessChanged } from "../lib/menuActions.ts";
 import { archiveRoleFor, moveFolders, selectionAfter } from "../lib/messageMenu.ts";
 import { useSpeech } from "../lib/speech.ts";
@@ -465,6 +465,7 @@ export function useMessageActions(target?: MessageSummary) {
     toggleMute,
     inReplyLater: replyLaterEntry !== null,
     replyLaterDraft: replyLaterEntry?.draft ?? null,
+    openAiDraft,
     toggleReplyLater,
     focusReply: replyLater.focus,
     openSnooze: () => {

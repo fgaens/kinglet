@@ -1,4 +1,13 @@
-import type { ReplyLaterId } from "@kinglet/contracts";
+import {
+  formatAddressInput,
+  replyDraft,
+  signedText,
+  type Account,
+  type MessageDetail,
+  type ReplyLaterId,
+  type ReplyMode,
+} from "@kinglet/contracts";
+import type { ComposeState } from "../state/mail.ts";
 
 export type FocusOutcome = "sent" | "skipped" | "done" | "snoozed";
 
@@ -52,4 +61,22 @@ export const summary = (state: FocusState) => {
   const counts: Record<FocusOutcome, number> = { sent: 0, skipped: 0, done: 0, snoozed: 0 };
   for (const outcome of Object.values(state.outcomes)) counts[outcome]++;
   return counts;
+};
+
+export const composeFor = (
+  detail: MessageDetail,
+  account: Pick<Account, "id" | "email" | "signature">,
+  mode: Exclude<ReplyMode, "forward">,
+  draftText: string | null,
+): ComposeState => {
+  const prepared = replyDraft(detail, mode, account.email);
+  return {
+    accountId: account.id,
+    to: formatAddressInput(prepared.to),
+    cc: formatAddressInput(prepared.cc),
+    bcc: "",
+    subject: prepared.subject,
+    text: signedText(draftText ?? "", account.signature, prepared.text),
+    replyToMessageId: detail.summary.id,
+  };
 };

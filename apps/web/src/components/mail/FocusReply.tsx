@@ -1,16 +1,12 @@
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
-  formatAddressInput,
-  replyDraft,
-  signedText,
   snoozeOptions,
   type Account,
   type IsoDateTime,
   type MessageDetail,
   type MessageId,
   type ReplyLaterEntry,
-  type ReplyMode,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -30,6 +26,7 @@ import { useNow } from "../../hooks/useNow.ts";
 import { useReplyLater } from "../../hooks/useReplyLater.ts";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
 import {
+  composeFor,
   currentId,
   finished,
   progressLabel,
@@ -65,24 +62,6 @@ import { draftStatusText } from "./ReplyLaterBar.tsx";
 const failureText = (cause: Cause.Cause<{ readonly message: string }>) => {
   const error = Cause.findErrorOption(cause);
   return error._tag === "Some" ? error.value.message : "Something went wrong";
-};
-
-export const composeFor = (
-  detail: MessageDetail,
-  account: Pick<Account, "id" | "email" | "signature">,
-  mode: Exclude<ReplyMode, "forward">,
-  draftText: string | null,
-): ComposeState => {
-  const prepared = replyDraft(detail, mode, account.email);
-  return {
-    accountId: account.id,
-    to: formatAddressInput(prepared.to),
-    cc: formatAddressInput(prepared.cc),
-    bcc: "",
-    subject: prepared.subject,
-    text: signedText(draftText ?? "", account.signature, prepared.text),
-    replyToMessageId: detail.summary.id,
-  };
 };
 
 export const retarget = (
