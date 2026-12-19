@@ -17,7 +17,8 @@ next message uses it, even if the Mac is asleep and the host is a different mach
 4. **Processed mail delivery** *(done; verification on a background host with a paired browser
    pending)* coordinates visibility and notification decisions with the actual outcome of each
    automation run.
-5. **Mobile web client** makes that Inbox usable on iPhone and iPad.
+5. **Mobile web client** makes that Inbox usable on iPhone and iPad, in three changes: the triage
+   reason and suggested reply in the reader, the compact client, and the Home Screen app.
 6. **Mobile push** sends alerts when the client is closed. This completes the private pilot.
 7. **Kinglet Connect** adds managed discovery and connectivity for users without a private
    network.
@@ -166,6 +167,16 @@ rule-behaviour change gets its own proposal.
   the publisher's [APNs signing key](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns)
   centrally. Keep mail content off that service. Apple [doesn't guarantee background push delivery](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app),
   so processing must finish on the host independently of a phone waking up.
+
+*Later:* phase 5 leaves these out of the mobile web client; each needs its own proposal.
+
+- A read-only device access level, with `messages.get` that does not mark mail seen and a `read`
+  RPC class.
+- Swipe gestures on message rows.
+- Pull to refresh in message lists.
+- A two-pane medium layout for iPads in portrait and Split View.
+- Loading compact lists 50 rows at a time.
+- A failing size budget for the first load; phase 5 only reports compressed sizes.
 
 ## Failure modes worth showing in the UI
 
