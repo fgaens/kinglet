@@ -1,15 +1,25 @@
 import { RegistryContext, scheduleTask } from "@effect/atom-react";
-import { AtomRegistry } from "effect/reactivity";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AccountId } from "@kinglet/contracts";
+import {
+  replyHeadersOf,
+  type AccountId,
+  type MailboxId,
+  type MessageDetail,
+  type MessageId,
+  type ReplyMode,
+} from "@kinglet/contracts";
 import {
   ComposeDialog,
   ComposeForm,
   switchAccount,
 } from "../src/components/mail/ComposeDialog.tsx";
 import { useConnectionWatch } from "../src/hooks/useConnection.ts";
+import { useMessageActions } from "../src/hooks/useMessageActions.ts";
+import { composeFor } from "../src/lib/focusReply.ts";
+import { composeAtom, messageDetailAtom, selectedMessageIdAtom } from "../src/state/mail.ts";
 import { connectionStateAtom, type ConnectionState } from "../src/rpc/client.ts";
 import { resetViewport, setViewport, viewports, type Viewport } from "./support/viewport.ts";
 
@@ -157,6 +167,154 @@ describe("compose", () => {
     expect(sent[0]).toMatchObject({
       payload: {
         draft: { accountId: "acc-2", text: "Friday works.\n\n-- \nJ. Doe\nExample BV" },
+      },
+    });
+  });
+});
+
+const original = (
+  id: MessageId,
+  messageIdHeader: string,
+  references: ReadonlyArray<string>,
+): MessageDetail => ({
+  summary: {
+    id,
+    accountId: "acc-1" as AccountId,
+    mailboxId: "box-1" as MailboxId,
+    subject: "Lunch on Friday?",
+    from: [{ name: "Bob", address: "bob@example.com" }],
+    to: [
+      { name: "Jane Doe", address: "jane@example.com" },
+      { name: "Carol", address: "carol@example.com" },
+    ],
+    cc: [],
+    date: "2026-12-18T09:12:00.000Z" as MessageDetail["summary"]["date"],
+    flags: { seen: true, flagged: false, answered: false, draft: false },
+    hasAttachments: false,
+    snippet: "",
+    size: 1,
+  },
+  messageIdHeader,
+  inReplyTo: null,
+  references,
+  replyTo: [],
+  text: "Can we move lunch to Friday?",
+  html: null,
+  attachments: [],
+  unsubscribe: null,
+});
+
+const lunch = original("m1" as MessageId, "<a@example.com>", ["<r@example.com>"]);
+const lunchHeaders = { messageIdHeader: "<a@example.com>", references: ["<r@example.com>"] };
+const jane = { id: "acc-1" as AccountId, email: "jane@example.com", signature: "" };
+
+const clickSend = () =>
+  act(async () =>
+    [...document.querySelectorAll("button")]
+      .find((button) => button.textContent === "Send")
+      ?.click(),
+  );
+
+const sentDraft = () => (sent[0] as { readonly payload: { readonly draft: object } }).payload.draft;
+
+function ReplyHarness(props: { readonly mode: ReplyMode }) {
+  const actions = useMessageActions();
+  return (
+    <>
+      <button type="button" onClick={() => void actions.reply(props.mode)}>
+        Open
+      </button>
+      <ComposeDialog />
+    </>
+  );
+}
+
+describe("reply headers", () => {
+  const replyWith = async (mode: ReplyMode) => {
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [composeAtom, null],
+        [selectedMessageIdAtom, lunch.summary.id],
+        [messageDetailAtom(lunch.summary.id), AsyncResult.success(lunch)],
+      ],
+      scheduleTask,
+    });
+    act(() =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <ReplyHarness mode={mode} />
+        </RegistryContext.Provider>,
+      ),
+    );
+    await act(async () =>
+      [...document.querySelectorAll("button")]
+        .find((button) => button.textContent === "Open")
+        ?.click(),
+    );
+    await clickSend();
+  };
+
+  it("sends the original's headers with Reply", async () => {
+    await replyWith("reply");
+    expect(sentDraft()).toMatchObject({
+      replyToMessageId: "m1",
+      replyHeaders: lunchHeaders,
+    });
+  });
+
+  it("sends the original's headers with Reply all", async () => {
+    await replyWith("replyAll");
+    expect(sentDraft()).toMatchObject({
+      cc: [{ name: "Carol", address: "carol@example.com" }],
+      replyToMessageId: "m1",
+      replyHeaders: lunchHeaders,
+    });
+  });
+
+  it("sends no reply headers with Forward", async () => {
+    await replyWith("forward");
+    typeInto(
+      document.querySelector<HTMLInputElement>('input[placeholder="name@example.com, …"]')!,
+      "carol@example.com",
+    );
+    await clickSend();
+    expect(sentDraft()).toMatchObject({ replyToMessageId: null });
+    expect(sentDraft()).not.toHaveProperty("replyHeaders");
+  });
+
+  it("sends the headers composeFor fills for a suggested reply", async () => {
+    act(() =>
+      root.render(
+        <ComposeForm
+          initial={composeFor(lunch, jane, "reply", "Friday works.")}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    await clickSend();
+    expect(sentDraft()).toMatchObject({ replyToMessageId: "m1", replyHeaders: lunchHeaders });
+  });
+
+  it("sends the headers of the message Focus & Reply targets now", async () => {
+    const newer = original("m2" as MessageId, "<b@example.com>", [
+      "<r@example.com>",
+      "<a@example.com>",
+    ]);
+    act(() =>
+      root.render(
+        <ComposeForm
+          initial={composeFor(lunch, jane, "reply", null)}
+          replyTo={{ messageId: newer.summary.id, headers: replyHeadersOf(newer) }}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    await clickSend();
+    expect(sentDraft()).toMatchObject({
+      replyToMessageId: "m2",
+      replyHeaders: {
+        messageIdHeader: "<b@example.com>",
+        references: ["<r@example.com>", "<a@example.com>"],
       },
     });
   });

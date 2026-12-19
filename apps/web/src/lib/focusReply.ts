@@ -1,6 +1,7 @@
 import {
   formatAddressInput,
   replyDraft,
+  replyHeadersOf,
   signedText,
   type Account,
   type MessageDetail,
@@ -78,5 +79,6 @@ export const composeFor = (
     subject: prepared.subject,
     text: signedText(draftText ?? "", account.signature, prepared.text),
     replyToMessageId: detail.summary.id,
+    replyHeaders: replyHeadersOf(detail),
   };
 };

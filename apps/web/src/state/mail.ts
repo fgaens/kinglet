@@ -5,6 +5,7 @@ import type {
   MessageListScope,
   MessageSummary,
   PendingMode,
+  ReplyHeaders,
   SearchScope,
   TriageCategory,
 } from "@kinglet/contracts";
@@ -245,6 +246,7 @@ export interface ComposeState {
   readonly subject: string;
   readonly text: string;
   readonly replyToMessageId: MessageId | null;
+  readonly replyHeaders?: ReplyHeaders;
   readonly followUpDays?: number | null;
 }
 

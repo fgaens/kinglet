@@ -6,13 +6,13 @@ no code. Group 6 closes the change.
 Today a move deletes the original's row and Send fails with "The message you are replying to is
 gone". This ships on its own, before drafts.
 
-- [ ] 1.1 Contracts: add the optional `replyHeaders` to `Draft`. Test the round-trip and that a
+- [x] 1.1 Contracts: add the optional `replyHeaders` to `Draft`. Test the round-trip and that a
   `Draft` without it still decodes in `compose.test.ts`.
-- [ ] 1.2 Server: in `MailComposer.loadOriginal`, fall back to a row with that Message-ID in the
+- [x] 1.2 Server: in `MailComposer.loadOriginal`, fall back to a row with that Message-ID in the
   same account outside Sent and Drafts, then to `replyHeaders` without marking answered; remove
   Reply later entries by the same headers. Test in `compose.test.ts` a reply after
   `messages.move`, after a permanent delete, and without `replyHeaders` failing as today.
-- [ ] 1.3 Web: fill `replyHeaders` in Reply, Reply all, `composeFor` and Focus & Reply. Test in
+- [x] 1.3 Web: fill `replyHeaders` in Reply, Reply all, `composeFor` and Focus & Reply. Test in
   `compose.test.tsx` that the send payload carries them.
 
 ## 2. Prove the save on a real iPhone

@@ -170,6 +170,94 @@ describe("sending mail", () => {
       }),
     );
   });
+
+  it.live("finds a moved original by its Message-ID and marks that copy answered", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Plans", { messageId: "<a@example.com>" });
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        const { account, scope } = yield* setup(client);
+        const original = yield* firstMessage(client, scope, "Plans");
+        yield* client["replyLater.add"]({ messageIds: [original.id] });
+        yield* client["messages.move"]({
+          messageIds: [original.id],
+          target: { _tag: "role", role: "archive" },
+        });
+        const archive = (yield* client["mailboxes.list"]()).find((m) => m.role === "archive");
+        if (archive === undefined) throw new Error("no archive");
+        yield* client["mailboxes.open"]({ mailboxId: archive.id });
+        const archiveScope = { _tag: "mailbox" as const, mailboxId: archive.id };
+        const archived = yield* firstMessage(client, archiveScope, "Plans");
+        expect(yield* client["replyLater.list"]()).toHaveLength(1);
+        yield* client["mail.send"]({
+          draft: draft(account.id, {
+            subject: "Re: Plans",
+            replyToMessageId: original.id,
+            replyHeaders: { messageIdHeader: "<a@example.com>", references: [] },
+          }),
+        });
+        expect(fake.sent[0]?.raw).toContain("In-Reply-To: <a@example.com>");
+        expect(fake.folders.get("Archive")?.messages[0]?.header.flags.answered).toBe(true);
+        const updated = yield* firstMessage(client, archiveScope, "Plans");
+        expect(updated.id).toBe(archived.id);
+        expect(updated.flags.answered).toBe(true);
+        expect(yield* client["replyLater.list"]()).toEqual([]);
+      }),
+    );
+  });
+
+  it.live("threads with the reply headers when the original was deleted permanently", () => {
+    const fake = new FakeMailServer();
+    fake.addFolder("Trash", "trash");
+    fake.deliver("INBOX", "Plans", { messageId: "<a@example.com>" });
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        const { account, scope } = yield* setup(client);
+        const original = yield* firstMessage(client, scope, "Plans");
+        yield* client["messages.delete"]({ messageIds: [original.id] });
+        const trash = (yield* client["mailboxes.list"]()).find((m) => m.role === "trash");
+        if (trash === undefined) throw new Error("no trash");
+        yield* client["mailboxes.open"]({ mailboxId: trash.id });
+        const trashed = yield* firstMessage(
+          client,
+          { _tag: "mailbox", mailboxId: trash.id },
+          "Plans",
+        );
+        yield* client["messages.delete"]({ messageIds: [trashed.id] });
+        yield* client["mail.send"]({
+          draft: draft(account.id, {
+            subject: "Re: Plans",
+            replyToMessageId: original.id,
+            replyHeaders: { messageIdHeader: "<a@example.com>", references: ["<r@example.com>"] },
+          }),
+        });
+        const raw = fake.sent[0]?.raw ?? "";
+        expect(raw).toContain("In-Reply-To: <a@example.com>");
+        expect(raw).toContain("References: <r@example.com> <a@example.com>");
+      }),
+    );
+  });
+
+  it.live("fails as before when the original is gone and the reply has no headers", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Plans", { messageId: "<a@example.com>" });
+    return withApp(fake, (client) =>
+      Effect.gen(function* () {
+        const { account, scope } = yield* setup(client);
+        const original = yield* firstMessage(client, scope, "Plans");
+        yield* client["messages.move"]({
+          messageIds: [original.id],
+          target: { _tag: "role", role: "archive" },
+        });
+        const error = yield* client["mail.send"]({
+          draft: draft(account.id, { subject: "Re: Plans", replyToMessageId: original.id }),
+        }).pipe(Effect.flip);
+        expect(error.reason).toBe("notFound");
+        expect(error.message).toBe("The message you are replying to is gone");
+        expect(fake.sent).toHaveLength(0);
+      }),
+    );
+  });
 });
 
 describe("message actions", () => {

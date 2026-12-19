@@ -7,6 +7,7 @@ import {
   type Account,
   type ComposeError,
   type MessageId,
+  type ReplyHeaders,
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -84,7 +85,7 @@ export function ComposeForm(props: {
   readonly onChange?: (draft: ComposeState) => void;
   readonly onBusyChange?: (busy: boolean) => void;
   readonly showDiscard?: boolean;
-  readonly replyTo?: MessageId;
+  readonly replyTo?: { readonly messageId: MessageId; readonly headers: ReplyHeaders };
   readonly sheetHeader?: (send: ReactNode) => ReactNode;
 }) {
   const compact = useCompact();
@@ -142,6 +143,7 @@ export function ComposeForm(props: {
       setError("Add at least one recipient");
       return;
     }
+    const replyHeaders = props.replyTo?.headers ?? draft.replyHeaders;
     markBusy(true);
     setError(null);
     const exit = await send({
@@ -153,7 +155,8 @@ export function ComposeForm(props: {
           bcc: bcc.addresses,
           subject: draft.subject,
           text: draft.text,
-          replyToMessageId: props.replyTo ?? draft.replyToMessageId,
+          replyToMessageId: props.replyTo?.messageId ?? draft.replyToMessageId,
+          ...(replyHeaders === undefined ? {} : { replyHeaders }),
           ...(followUpDays === null ? {} : { followUpDays }),
         },
       },

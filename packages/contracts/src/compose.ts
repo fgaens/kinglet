@@ -3,6 +3,12 @@ import { AccountId, MailboxId, MessageId } from "./ids.ts";
 import { FollowUpDays } from "./followUps.ts";
 import { Address } from "./mail.ts";
 
+export const ReplyHeaders = Schema.Struct({
+  messageIdHeader: Schema.NullOr(Schema.String),
+  references: Schema.Array(Schema.String),
+});
+export type ReplyHeaders = typeof ReplyHeaders.Type;
+
 export const Draft = Schema.Struct({
   accountId: AccountId,
   to: Schema.Array(Address),
@@ -11,6 +17,7 @@ export const Draft = Schema.Struct({
   subject: Schema.String,
   text: Schema.String,
   replyToMessageId: Schema.NullOr(MessageId),
+  replyHeaders: Schema.optionalKey(ReplyHeaders),
   followUpDays: Schema.optionalKey(FollowUpDays),
 });
 export type Draft = typeof Draft.Type;
