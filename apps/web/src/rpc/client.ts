@@ -1,6 +1,6 @@
 import { BrowserSocket } from "@effect/platform-browser";
 import { DeviceAccess, KingletRpcs, type DeviceSession } from "@kinglet/contracts";
-import { Effect, Layer, Schedule } from "effect";
+import { Duration, Effect, Layer, Schedule } from "effect";
 import { Atom, AtomRpc } from "effect/reactivity";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { isDeviceSignedOut } from "./device.ts";
@@ -11,6 +11,32 @@ export type ConnectionState = "connecting" | "connected" | "disconnected" | "sig
 export const connectionStateAtom = Atom.make<ConnectionState>("connecting").pipe(Atom.keepAlive);
 
 export const deviceSessionAtom = Atom.make<DeviceSession | null>(null).pipe(Atom.keepAlive);
+
+const retryWaiters = new Set<() => void>();
+
+export const retryConnection = () => {
+  for (const wake of retryWaiters) wake();
+};
+
+const retryRequested = Effect.callback<void>((resume) => {
+  const wake = () => {
+    retryWaiters.delete(wake);
+    resume(Effect.void);
+  };
+  retryWaiters.add(wake);
+  return Effect.sync(() => {
+    retryWaiters.delete(wake);
+  });
+});
+
+export const reconnectPolicy = Schedule.min([
+  Schedule.exponential("250 millis"),
+  Schedule.spaced("5 seconds"),
+]).pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.raceFirst(Effect.sleep(duration), retryRequested).pipe(Effect.as(Duration.zero)),
+  ),
+);
 
 const wsUrl = () => {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -25,7 +51,7 @@ export class KingletClient extends AtomRpc.Service<KingletClient>()("KingletClie
       Effect.sync(() => get.registry.set(connectionStateAtom, state));
     return RpcClient.layerProtocolSocket({
       retryTransientErrors: true,
-      retryPolicy: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("5 seconds")]),
+      retryPolicy: reconnectPolicy,
       onTransientError: () =>
         Effect.flatMap(
           Effect.promise(() => (linked ? isDeviceSignedOut() : isSignedOut(storedKey()))),

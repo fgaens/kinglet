@@ -285,6 +285,36 @@ Limits:
   id; it refuses to show mail from a different host at the saved address. Turn off Run in
   Background first.
 
+### iPhone and iPad
+
+An iPhone or iPad uses Kinglet in Safari as a linked device. Install Tailscale on it and sign in to
+the same tailnet, open the host's address (for example `https://home-mac.tailnet-example.ts.net`)
+and link it as above.
+
+| Window                                                        | Layout                                                     |
+| ------------------------------------------------------------- | ---------------------------------------------------------- |
+| iPhone, iPad in portrait, Split View or Slide Over            | Compact: one screen at a time, Mailboxes → list → message. |
+| iPad in landscape, 13" iPad in portrait, any window ≥ 1024 px | The three panes of the desktop.                            |
+| Desktop browser narrower than 600 px                          | Compact.                                                   |
+
+| In the compact layout | How                                                                                                            |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Back                  | The button at the top left, which never leaves Kinglet, Safari's Back or a swipe from the left edge.           |
+| Message actions       | Archive, Delete, Reply, Reply later and More at the bottom of a message. Hold Reply for Reply all and Forward. |
+| Row actions           | Hold a row for half a second for the same actions as the desktop's context menu.                               |
+| Write                 | Compose fills the screen with Cancel and Send at the top, above the keyboard.                                  |
+| Links                 | `#/message/<id>` opens that message where it is now.                                                           |
+
+| Connection                           | What you see                                                                                             |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| A drop shorter than 2 seconds        | Nothing.                                                                                                 |
+| After 2 seconds                      | "Reconnecting…" at the top. Archive, Delete, Send and the other changes are disabled; nothing is queued. |
+| After 10 seconds, or no network      | "Can't reach Home Mac · Last contact 14:32 · Retry". The mail on screen stays.                           |
+| Back after more than 30 seconds away | The lists, counts and host health reload.                                                                |
+
+The device keeps only the host's name and the time of the last contact (`kinglet.lastHost`), never
+mail, and forgets them on sign-out or revocation. An unsent message lives only in the open page.
+
 ## Mac app
 
 Install: download `Kinglet-<version>-universal.dmg` from

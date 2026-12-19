@@ -129,12 +129,13 @@ compact work. Pinch zoom of the page stays available.
 | Part | Decision |
 | --- | --- |
 | frame | full-screen sheet instead of the centered dialog |
-| header | Cancel, the title, Send |
-| position | `top: visualViewport.offsetTop` and `height: visualViewport.height`, updated on the visual viewport's `resize` and `scroll`, so the header stays above the keyboard when iOS pans the page |
-| body | fills the rest and scrolls. Write and Preview, dictation and the account choice stay |
-| fields | 16px text, so iOS does not zoom. To, Cc and Bcc get `inputmode="email"`, `autocapitalize="off"`, `autocorrect="off"` and `spellcheck={false}`, not `type="email"`, whose validation rejects lists |
-| offline | Send disabled with "Offline"; the draft stays |
+| header | Cancel, the title, Send. Cancel asks before discarding a changed draft, like the dialog's close |
+| position | `top: visualViewport.offsetTop` and `height: visualViewport.height`, updated on the visual viewport's `resize` and `scroll`, so the header stays above the keyboard when iOS pans the page. Without `visualViewport` the sheet is `100dvh` |
+| body | fills the rest and scrolls; the message field takes the remaining height. Write and Preview, dictation, the account choice and Remind me stay |
+| fields | 16px text, so iOS does not zoom: `compact:text-base` on `Field.tsx`'s shared control and on the message field, so every Kinglet text field in compact gets it. In compact, To, Cc and Bcc get `inputmode="email"`, `autocapitalize="off"`, `autocorrect="off"` and `spellcheck={false}`, not `type="email"`, whose validation rejects lists. Wide windows keep today's attributes |
+| offline | Send disabled with "Offline" while a connection message shows; the draft stays |
 | reconnect | the sheet and its text survive a socket reconnect, such as the host changing the device's assistant permission |
+| layout change | the draft survives a switch between the sheet and the dialog, such as an iPad turning to landscape while writing |
 
 `maximum-scale` and `user-scalable=no` are not used.
 
@@ -155,21 +156,40 @@ The status bar style and `theme-color` belong to the installed app and are in
 | State | Detected by | Compact shows |
 | --- | --- | --- |
 | connected | socket open | nothing |
-| reconnecting | socket closed less than 10 seconds | after 2 seconds, "Reconnecting…" under the header |
-| offline | `navigator.onLine` false, or reconnecting for 10 seconds | "Can't reach Home Mac · Last contact 14:32 · Retry". Data on screen stays. Change controls and Send are disabled |
+| reconnecting | socket closed less than 10 seconds | after 2 seconds, "Reconnecting…" ("Connecting…" before the first connection) in a bar at the top of the screen. Change controls and Send are disabled |
+| offline | `navigator.onLine` false, or reconnecting for 10 seconds | "Can't reach Home Mac · Last contact 14:32 · Retry" in the same bar. Data on screen stays. Change controls and Send are disabled |
 | signed out or revoked | 401 | Link this device (phase 3) |
 
+- One `useConnectionWatch()` in `App` turns the socket state and `navigator.onLine` into
+  `connectionNoticeAtom`. The banner and `useChangesBlocked()` read it, and both apply in compact
+  only, so wide windows show and disable nothing new.
+- The bar sits above the screen's header, below the status bar, and takes over the screen's
+  `pt-safe`. The headers belong to each list view, the reader and the assistant, so a bar under
+  them would cover the first rows instead.
+- Controls stay enabled for the first 2 seconds, so a short drop changes nothing on screen. From
+  "Reconnecting…" on, these are disabled: the reader's bottom bar (Archive, Delete, Reply later),
+  the sheet's items except Reply, Reply all, Forward, Show in folder, Search for sender and Copy
+  sender address, the toolbar the Feed shows in compact and its Snooze, Move sender and
+  Notifications menus, Triage and Add all to Reply later, Draft all, Mark all as read, Dismiss on
+  follow-ups, Unsubscribe, the Screener's decisions and Suggest, and Send. Reply and More stay, so
+  a draft can be started and read.
 - Nothing is queued while disconnected. A change sent just before a drop may still reach the host;
   the lists reloaded after reconnecting show the outcome.
-- Retry restarts the socket. Otherwise the existing backoff, capped at 5 seconds, stays. There is
-  no forced reconnect on returning to the app.
+- Retry ends the current backoff wait, so the socket opens at once, and shows "Reconnecting…" for
+  another 8 seconds. The reconnect schedule races each backoff delay against a Retry signal
+  (`retryConnection()` in `rpc/client.ts`). Otherwise the existing backoff, capped at 5 seconds,
+  stays. There is no forced reconnect on returning to the app.
 - After the page was hidden for more than 30 seconds, `visibilitychange` to visible invalidates
-  the lists, counts and health, because iOS may have frozen a socket that still looks open. A real
-  reconnect is covered by the existing resubscribe catch-up in `subscribe.ts`.
+  the lists and counts (the keys the resubscribe catch-up uses) and fetches `environment.get` for
+  the health, because iOS may have frozen a socket that still looks open. This runs in compact and
+  only while the socket counts as connected: a closed socket reloads through the existing
+  resubscribe catch-up in `subscribe.ts` once it reconnects, and invalidating while it is closed
+  would replace the lists on screen with errors.
 - On the remote address the client keeps `kinglet.lastHost` in `localStorage`: host name,
-  environment id and last contact time, written on connect and at most once a minute while
-  connected, removed on sign-out and revocation. It holds no mail. `add-home-screen-app` reads it
-  for the unreachable screen.
+  environment id and last contact time, written on the first connect and then at most once a
+  minute while connected, also across reconnects. It is removed on sign-out, when the socket's
+  device check answers 401, and when the page lands on Link this device. It holds no mail.
+  `add-home-screen-app` reads it for the unreachable screen.
 
 ### Test strategy
 

@@ -33,13 +33,13 @@
   `actionSheet.test.tsx` the long press, a short press that opens the message, Snooze as a second
   page, More, the size classes on `IconButton`, `Button`, Show and the bottom bar, and that a
   right click at 1280px still opens the context menu.
-- [ ] 2.5 Add the compose sheet with the visual viewport tracking, 16px fields, the address field
+- [x] 2.5 Add the compose sheet with the visual viewport tracking, 16px fields, the address field
   attributes and Offline. Extend `compose.test.tsx` with each phone compose scenario under the
   compact viewport, including a reconnect that keeps the draft, and keep the desktop dialog tests.
 - [x] 2.6 Add `viewport-fit=cover`, the compact safe-area paddings, `dvh` heights,
   `overscroll-behavior` and the tap highlight rule. Test that the compact headers, bottom bar and
   sheets carry the safe-area classes and that the wide shell does not.
-- [ ] 2.7 Add the compact connection banner, Retry, the disabled change controls and Send, the
+- [x] 2.7 Add the compact connection banner, Retry, the disabled change controls and Send, the
   list reload after more than 30 seconds hidden, and `kinglet.lastHost`. Test in
   `connection.test.tsx` the 2- and 10-second states, `navigator.onLine` false, no message for a
   1-second drop, the reload after 31 seconds and none after 20, `kinglet.lastHost` written at most
@@ -47,7 +47,7 @@
 
 ## 3. Documentation and verification
 
-- [ ] 3.1 Document using Kinglet on iPhone and iPad in a browser in the README.
+- [x] 3.1 Document using Kinglet on iPhone and iPad in a browser in the README.
 - [ ] 3.2 Run `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`, `pnpm test` and
   `openspec validate add-mobile-web-client --strict`. On a background host with automatic triage
   and an archive rule, in Safari on a real iPhone and iPad over the tailnet: read a released

@@ -2,6 +2,7 @@ import { useAtom } from "@effect/atom-react";
 import { SENDER_NOTIFY_LABELS, SENDER_NOTIFY_OPTIONS, type SenderNotify } from "@kinglet/contracts";
 import { BellRing, Check } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { useChangesBlocked } from "../../hooks/useConnection.ts";
 import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { notifyMenuOpenAtom } from "../../state/mail.ts";
 import { IconButton } from "../ui/Button.tsx";
@@ -66,6 +67,7 @@ export function NotifyMenuContent(props: {
 
 export function NotifyMenu(props: { readonly actions: MessageActions }) {
   const { actions } = props;
+  const blocked = useChangesBlocked();
   const [open, setOpen] = useAtom(notifyMenuOpenAtom);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -99,7 +101,7 @@ export function NotifyMenu(props: { readonly actions: MessageActions }) {
         title="Notifications"
         aria-haspopup="menu"
         aria-expanded={open}
-        disabled={actions.current === null}
+        disabled={actions.current === null || blocked}
         onClick={() => setOpen(!open)}
       >
         <BellRing className={`size-4 ${active ? "text-accent" : ""}`} />

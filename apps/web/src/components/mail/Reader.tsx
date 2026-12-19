@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ASSISTANT_NOT_ALLOWED_TEXT, useAssistantAllowed } from "../../hooks/useDevice.ts";
+import { useChangesBlocked } from "../../hooks/useConnection.ts";
 import { useCompact } from "../../hooks/useLayout.ts";
 import { useLongPress } from "../../hooks/useLongPress.ts";
 import type { MessageActions } from "../../hooks/useMessageActions.ts";
@@ -61,6 +62,7 @@ export function Toolbar(props: {
 }) {
   const { actions } = props;
   const current = actions.current;
+  const blocked = useChangesBlocked();
   return (
     <div className="flex shrink-0 items-center gap-0.5" role="toolbar" aria-label="Message actions">
       {props.onAsk === null ? null : (
@@ -96,7 +98,7 @@ export function Toolbar(props: {
       <IconButton
         aria-label="Archive (e)"
         title="Archive (e)"
-        disabled={current === null}
+        disabled={current === null || blocked}
         onClick={actions.archive}
       >
         <Archive className="size-4" />
@@ -104,7 +106,7 @@ export function Toolbar(props: {
       <IconButton
         aria-label="Delete (#)"
         title="Delete (#)"
-        disabled={current === null}
+        disabled={current === null || blocked}
         onClick={actions.trash}
       >
         <Trash2 className="size-4" />
@@ -116,7 +118,7 @@ export function Toolbar(props: {
         aria-label={actions.muted ? "Unmute conversation (m)" : "Mute conversation (m)"}
         title={actions.muted ? "Unmute conversation (m)" : "Mute conversation (m)"}
         aria-pressed={actions.muted}
-        disabled={current === null}
+        disabled={current === null || blocked}
         onClick={actions.toggleMute}
       >
         {actions.muted ? <Bell className="size-4 text-accent" /> : <BellOff className="size-4" />}
@@ -125,7 +127,7 @@ export function Toolbar(props: {
         aria-label={actions.inReplyLater ? "Remove from Reply later (l)" : "Add to Reply later (l)"}
         title={actions.inReplyLater ? "Remove from Reply later (l)" : "Add to Reply later (l)"}
         aria-pressed={actions.inReplyLater}
-        disabled={current === null}
+        disabled={current === null || blocked}
         onClick={actions.toggleReplyLater}
       >
         <MessageSquareReply
@@ -151,7 +153,7 @@ export function Toolbar(props: {
         aria-label={current?.flags.flagged ? "Unflag (s)" : "Flag (s)"}
         title={current?.flags.flagged ? "Unflag (s)" : "Flag (s)"}
         aria-pressed={current?.flags.flagged ?? false}
-        disabled={current === null}
+        disabled={current === null || blocked}
         onClick={actions.toggleFlag}
       >
         <Flag className={`size-4 ${current?.flags.flagged ? "fill-warning text-warning" : ""}`} />
@@ -159,7 +161,7 @@ export function Toolbar(props: {
       <IconButton
         aria-label={current?.flags.seen === false ? "Mark read (u)" : "Mark unread (u)"}
         title={current?.flags.seen === false ? "Mark read (u)" : "Mark unread (u)"}
-        disabled={current === null}
+        disabled={current === null || blocked}
         onClick={actions.toggleRead}
       >
         {current?.flags.seen === false ? (
@@ -181,6 +183,7 @@ export function BottomBar(props: {
 }) {
   const { actions } = props;
   const current = actions.current;
+  const blocked = useChangesBlocked();
   const replyPress = useLongPress(() => props.onSheet("reply"));
   const remove = () => {
     if (current === null) return;
@@ -196,7 +199,7 @@ export function BottomBar(props: {
       <IconButton
         aria-label="Archive"
         className="size-11"
-        disabled={current === null}
+        disabled={current === null || blocked}
         onClick={actions.archive}
       >
         <Archive className="size-5" />
@@ -204,7 +207,7 @@ export function BottomBar(props: {
       <IconButton
         aria-label="Delete"
         className="size-11"
-        disabled={current === null}
+        disabled={current === null || blocked}
         onClick={remove}
       >
         <Trash2 className="size-5" />
@@ -222,7 +225,7 @@ export function BottomBar(props: {
         aria-label={actions.inReplyLater ? "Remove from Reply later" : "Add to Reply later"}
         aria-pressed={actions.inReplyLater}
         className="size-11"
-        disabled={current === null}
+        disabled={current === null || blocked}
         onClick={actions.toggleReplyLater}
       >
         <MessageSquareReply

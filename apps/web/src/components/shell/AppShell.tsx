@@ -1,8 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useState, type ReactNode } from "react";
 import { useCompactScreens, type Pane, type Screen } from "../../hooks/useCompactScreens.ts";
 import { useCompact } from "../../hooks/useLayout.ts";
 import { usePaneWidths } from "../../hooks/usePaneWidths.ts";
 import { MIN_READER_WIDTH, paneLimits } from "../../lib/paneWidths.ts";
+import { connectionNoticeAtom } from "../../state/connection.ts";
+import { ConnectionBanner } from "./ConnectionBanner.tsx";
 import { EnvironmentStatus } from "./EnvironmentStatus.tsx";
 import { NotificationToggle } from "./NotificationToggle.tsx";
 import { PaneResizer } from "./PaneResizer.tsx";
@@ -27,57 +30,61 @@ function CompactShell(
 ) {
   const { screen, navigate } = props;
   const covered = screen !== "list";
+  const top = useAtomValue(connectionNoticeAtom)._tag === "none" ? "pt-safe" : "";
   return (
     <div
       data-layout="compact"
-      className="relative h-full overflow-hidden bg-background text-foreground"
+      className="flex h-full flex-col overflow-hidden bg-background text-foreground"
     >
-      <section
-        data-pane="list"
-        inert={covered}
-        className={`absolute inset-0 flex flex-col bg-background pt-safe px-safe pb-safe ${
-          covered ? "invisible" : ""
-        }`}
-      >
-        {props.list(navigate)}
-      </section>
-      {screen === "mailboxes" ? (
-        <aside
-          data-pane="sidebar"
-          className="absolute inset-0 flex flex-col bg-surface pt-safe px-safe pb-safe"
+      <ConnectionBanner />
+      <div className="relative min-h-0 flex-1">
+        <section
+          data-pane="list"
+          inert={covered}
+          className={`absolute inset-0 flex flex-col bg-background ${top} px-safe pb-safe ${
+            covered ? "invisible" : ""
+          }`}
         >
-          <header className="flex h-12 shrink-0 items-center gap-2 px-4">
-            <BackButton label="Back" onClick={() => navigate("list")} />
-            <h1 className="min-w-0 flex-1 truncate font-semibold tracking-tight">Mailboxes</h1>
-          </header>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            {props.sidebar(navigate)}
-          </div>
-          <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-1.5">
-            <EnvironmentStatus />
-            <div className="-mr-2 flex shrink-0 items-center gap-0.5">
-              <SettingsButton />
-              <NotificationToggle />
+          {props.list(navigate)}
+        </section>
+        {screen === "mailboxes" ? (
+          <aside
+            data-pane="sidebar"
+            className={`absolute inset-0 flex flex-col bg-surface ${top} px-safe pb-safe`}
+          >
+            <header className="flex h-12 shrink-0 items-center gap-2 px-4">
+              <BackButton label="Back" onClick={() => navigate("list")} />
+              <h1 className="min-w-0 flex-1 truncate font-semibold tracking-tight">Mailboxes</h1>
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              {props.sidebar(navigate)}
             </div>
-          </div>
-        </aside>
-      ) : null}
-      {screen === "message" ? (
-        <main
-          data-pane="reader"
-          className="absolute inset-0 flex flex-col bg-background pt-safe px-safe"
-        >
-          {props.reader(navigate)}
-        </main>
-      ) : null}
-      {screen === "assistant" ? (
-        <aside
-          data-pane="assistant"
-          className="absolute inset-0 flex flex-col bg-background pt-safe px-safe pb-safe"
-        >
-          {props.assistant(navigate)}
-        </aside>
-      ) : null}
+            <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-1.5">
+              <EnvironmentStatus />
+              <div className="-mr-2 flex shrink-0 items-center gap-0.5">
+                <SettingsButton />
+                <NotificationToggle />
+              </div>
+            </div>
+          </aside>
+        ) : null}
+        {screen === "message" ? (
+          <main
+            data-pane="reader"
+            className={`absolute inset-0 flex flex-col bg-background ${top} px-safe`}
+          >
+            {props.reader(navigate)}
+          </main>
+        ) : null}
+        {screen === "assistant" ? (
+          <aside
+            data-pane="assistant"
+            className={`absolute inset-0 flex flex-col bg-background ${top} px-safe pb-safe`}
+          >
+            {props.assistant(navigate)}
+          </aside>
+        ) : null}
+      </div>
     </div>
   );
 }

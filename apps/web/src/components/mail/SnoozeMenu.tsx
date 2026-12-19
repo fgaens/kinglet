@@ -2,6 +2,7 @@ import { useAtom } from "@effect/atom-react";
 import { snoozeOptions } from "@kinglet/contracts";
 import { AlarmClockOff, Clock } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { useChangesBlocked } from "../../hooks/useConnection.ts";
 import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { useNow } from "../../hooks/useNow.ts";
 import { formatFullDate } from "../../lib/format.ts";
@@ -15,6 +16,7 @@ export const optionTime = (date: Date, now: Date) =>
 
 export function SnoozeMenu(props: { readonly actions: MessageActions }) {
   const { actions } = props;
+  const blocked = useChangesBlocked();
   const [open, setOpen] = useAtom(snoozeMenuOpenAtom);
   const now = useNow(60_000);
   const ref = useRef<HTMLDivElement>(null);
@@ -54,7 +56,7 @@ export function SnoozeMenu(props: { readonly actions: MessageActions }) {
         }
         aria-haspopup="menu"
         aria-expanded={open}
-        disabled={actions.current === null}
+        disabled={actions.current === null || blocked}
         onClick={() => setOpen(!open)}
       >
         <Clock className={`size-4 ${actions.snoozedUntil === null ? "" : "text-accent"}`} />

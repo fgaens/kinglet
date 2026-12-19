@@ -212,6 +212,10 @@ export const mailEventsAtom = KingletClient.runtime
   )
   .pipe(Atom.keepAlive);
 
+export const reloadMailAtom = KingletClient.runtime.fn(() =>
+  Reactivity.invalidate([...sharedKeys, ...openedKeys]),
+);
+
 export const openMailboxAtom = KingletClient.mutation("mailboxes.open");
 export const loadOlderAtom = KingletClient.mutation("messages.loadOlder");
 export const addAccountAtom = KingletClient.mutation("accounts.addImap");

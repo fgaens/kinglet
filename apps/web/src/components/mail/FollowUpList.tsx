@@ -2,6 +2,7 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { formatAddressInput, signatureBlock, type FollowUp } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
+import { useChangesBlocked } from "../../hooks/useConnection.ts";
 import { displayName, formatListDate } from "../../lib/format.ts";
 import {
   accountsAtom,
@@ -21,6 +22,7 @@ function FollowUpRow(props: {
   readonly onDismiss: () => void;
 }) {
   const { followUp } = props;
+  const blocked = useChangesBlocked();
   return (
     <li className="flex flex-col gap-1 border-b border-border px-4 py-2.5">
       <div className="flex items-center gap-2">
@@ -45,7 +47,12 @@ function FollowUpRow(props: {
         <Button variant="ghost" className="h-7 px-2 text-xs" onClick={props.onFollowUp}>
           Follow up
         </Button>
-        <Button variant="ghost" className="h-7 px-2 text-xs" onClick={props.onDismiss}>
+        <Button
+          variant="ghost"
+          className="h-7 px-2 text-xs"
+          disabled={blocked}
+          onClick={props.onDismiss}
+        >
           Dismiss
         </Button>
       </div>

@@ -4,6 +4,7 @@ import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { ExternalLink, MailX } from "lucide-react";
 import { useState } from "react";
+import { useChangesBlocked } from "../../hooks/useConnection.ts";
 import { formatListDate } from "../../lib/format.ts";
 import { accountsAtom, unsubscribeAtom } from "../../state/mail.ts";
 import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
@@ -23,6 +24,7 @@ export function UnsubscribeControl(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const blocked = useChangesBlocked();
 
   const run = async () => {
     setBusy(true);
@@ -55,7 +57,7 @@ export function UnsubscribeControl(props: {
       <button
         type="button"
         className={actionClass}
-        disabled={busy}
+        disabled={busy || blocked}
         title={
           info.method === "mail"
             ? `Sends an unsubscribe email to ${info.target}`
