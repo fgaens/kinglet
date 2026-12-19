@@ -40,7 +40,7 @@ Inbox; decisions survive a restart; one view for every client.
 
 The idea document proposed **After processing** as an option "for linked clients". I dropped the
 option and apply it to every client. A per-client or per-host switch would let the Mac and the
-phone disagree about the Inbox and its unread count, and phase 6 needs one push decision per
+phone disagree about the Inbox and its unread count, and phase 7 needs one push decision per
 arrival. The cost is up to 60 seconds of delay for mail that automation can touch, and only while
 automatic triage is on. Mail automation cannot touch is released when it is stored. The per-client
 **Show** toggle lists pending mail on that client without changing any decision.
@@ -312,13 +312,13 @@ After 4a's recovery and before the deadline worker starts:
 | `job` with no queue entry and no run item | `done`, `unknown` |
 | released, alert `pending` | `decideAlert` |
 
-### What phases 5 and 6 reuse
+### What phases 5 and 7 reuse
 
 | Later need | Provided here |
 | --- | --- |
 | a mobile Inbox of processed mail | the server-side filter, `pending` and `sorting` |
 | one push decision per arrival | `decideAlert` in the release transaction |
-| a durable push per device | phase 6 inserts `push_outbox (device_id, arrival_id) UNIQUE` inside `decideAlert` |
+| a durable push per device | phase 7 inserts `push_outbox (device_id, arrival_id) UNIQUE` inside `decideAlert` |
 | an opaque event id | `mail_arrivals.id` |
 | opening a pushed alert | `messages.locate` |
 | a fresh snapshot after reconnect | `messages.list`, `mailboxes.list` and health |
@@ -339,7 +339,7 @@ The rest start from `openspec/specs`. Archive phases 1 to 3 and `add-durable-mai
 - **The deadline wins often** → 40-message batches and the global triage turn can exceed 60 s.
   Health counts `byDeadline` so the pilot can decide on smaller live batches.
 - **A late rule moves announced mail** → counted as `movedAfterAlert`, not withdrawn.
-- **An alert lost in a crash** → at most once by design. Phase 6's outbox in the same transaction
+- **An alert lost in a crash** → at most once by design. Phase 7's outbox in the same transaction
   makes push durable.
 - **One extra row per new inbox message** → a partial index on open rows, 30-day pruning.
 - **Other mail apps show the mail first** → stated in the README.

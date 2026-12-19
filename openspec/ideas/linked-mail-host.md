@@ -20,10 +20,14 @@ next message uses it, even if the Mac is asleep and the host is a different mach
 5. **Mobile web client** *(done; real-device verification pending)* makes that Inbox usable on
    iPhone and iPad, in three changes: the triage reason and suggested reply in the reader, the
    compact client, and the Home Screen app.
-6. **Mobile push** sends alerts when the client is closed. This completes the private pilot.
-7. **Kinglet Connect** adds managed discovery and connectivity for users without a private
+6. **Drafts on the host** saves a draft on the host while the user types and when the app goes to
+   the background, so iOS ending the app loses nothing and a reply started on the iPhone can be
+   finished on the Mac. The phone keeps its own copy only while it cannot reach the host. Copying
+   drafts to the account's IMAP Drafts folder comes later.
+7. **Mobile push** sends alerts when the client is closed. This completes the private pilot.
+8. **Kinglet Connect** adds managed discovery and connectivity for users without a private
    network.
-8. **Native Apple clients** can reuse the same host and authorization model.
+9. **Native Apple clients** can reuse the same host and authorization model.
 
 ## What the user experiences in the private pilot
 

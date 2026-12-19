@@ -44,7 +44,7 @@ whether Funnel reuses the Serve entry. Task 1.1 checks them.
 
 **Goals:** a second Mac and a desktop browser use the host over one private HTTPS address with
 their own revocable sessions. The administrative surface does not change and cannot be reached
-through that address. Later clients (phase 5 mobile web, phase 8 native) reuse the listener,
+through that address. Later clients (phase 5 mobile web, phase 9 native) reuse the listener,
 pairing, the device registry and the permission check.
 
 **Non-Goals:** see the [proposal](proposal.md). This design adds no route management, no
@@ -55,7 +55,7 @@ discovery service, no settings revisions and no push subscriptions.
 ### Phase 3 serves a second Mac and a desktop browser
 
 The pilot's phone flow needs a mobile layout, a manifest, a service worker and push. Those are
-phases 5 and 6. A second Mac running the desktop app and a desktop browser can use the existing
+phases 5 and 7. A second Mac running the desktop app and a desktop browser can use the existing
 web client. They exercise the whole boundary: the route, pairing, sessions, permissions and
 revocation. A phone browser can pair through the same flow, but nothing is built for it.
 Approval grants `mail` rather than every device having it, so phase 5 can add a read-only

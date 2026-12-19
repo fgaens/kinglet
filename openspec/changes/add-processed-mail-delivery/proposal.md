@@ -41,7 +41,7 @@ durable and identifiable by job id.
 
 ## Non-goals
 
-- The mobile web client, Web Push and push subscriptions (phases 5 and 6). This change leaves room
+- The mobile web client, Web Push and push subscriptions (phases 5 and 7). This change leaves room
   for them.
 - A setting to turn the wait off, a user-configurable wait and a per-device mode.
 - Showing delivery numbers in Settings.
