@@ -81,7 +81,7 @@
 
 ## 7. Documentation and verification
 
-- [ ] 7.1 Document remote access with Tailscale Serve, Funnel refusal, pairing, permissions,
+- [x] 7.1 Document remote access with Tailscale Serve, Funnel refusal, pairing, permissions,
   revocation limits and copied profiles in the README, and mark phase 3 done in
   `openspec/ideas/linked-mail-host.md`.
 - [ ] 7.2 Run `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`, `pnpm test`, `pnpm test:it` and
