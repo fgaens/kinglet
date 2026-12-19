@@ -13,6 +13,7 @@ import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Sparkles } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useManagedOn } from "../../hooks/useDevice.ts";
 import { useNow } from "../../hooks/useNow.ts";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
 import { closeSettings } from "../../lib/settingsRoute.ts";
@@ -25,6 +26,7 @@ import {
   updateSettingsAtom,
 } from "../../state/settings.ts";
 import { Button } from "../ui/Button.tsx";
+import { ManagedNote } from "./ManagedNote.tsx";
 import { RulesForm } from "./RulesSection.tsx";
 import { SettingRow } from "./ScreenerSection.tsx";
 
@@ -289,6 +291,11 @@ const messageOf = (cause: Cause.Cause<{ readonly message: string }>, fallback: s
 };
 
 export function AssistantSection() {
+  const managedOn = useManagedOn();
+  return managedOn === null ? <HostAssistantSection /> : <ManagedNote text={managedOn} />;
+}
+
+function HostAssistantSection() {
   const settings = AsyncResult.getOrElse(useAtomValue(settingsAtom), () => null);
   const update = useAtomSet(updateSettingsAtom, { mode: "promiseExit" });
   const learn = useAtomSet(learnWritingStyleAtom, { mode: "promiseExit" });

@@ -11,10 +11,11 @@ import { Reader } from "./components/mail/Reader.tsx";
 import { ScreenerView } from "./components/mail/ScreenerView.tsx";
 import { Sidebar } from "./components/mail/Sidebar.tsx";
 import { SettingsOverlay } from "./components/settings/SettingsOverlay.tsx";
-import { AppShell } from "./components/shell/AppShell.tsx";
+import { AppShell, type Pane } from "./components/shell/AppShell.tsx";
 import { Notice } from "./components/shell/Notice.tsx";
 import { SignInNotice } from "./components/shell/SignInNotice.tsx";
 import { useDesktopNotifications } from "./hooks/useDesktopNotifications.ts";
+import { useAssistantAllowed } from "./hooks/useDevice.ts";
 import { useMailShortcuts } from "./hooks/useMailShortcuts.ts";
 import { useMessageActions } from "./hooks/useMessageActions.ts";
 import { useScreenerActions } from "./hooks/useScreenerActions.ts";
@@ -24,13 +25,26 @@ import { environmentEventsAtom } from "./state/environment.ts";
 import { listViewAtom, mailEventsAtom, selectedScopeAtom } from "./state/mail.ts";
 import { settingsEventsAtom } from "./state/settings.ts";
 
+function AgentEvents() {
+  useAtomMount(agentEventsAtom);
+  return null;
+}
+
 export function App() {
   useAtomMount(mailEventsAtom);
-  useAtomMount(agentEventsAtom);
   useAtomMount(settingsEventsAtom);
   useAtomMount(environmentEventsAtom);
   useDesktopNotifications();
-  const [assistantOpen, setAssistantOpen] = useAtom(assistantOpenAtom);
+  const [assistantOpenValue, setAssistantOpen] = useAtom(assistantOpenAtom);
+  const assistantAllowed = useAssistantAllowed();
+  const assistantOpen = assistantAllowed && assistantOpenValue;
+  const ask = (navigate: (pane: Pane) => void) =>
+    assistantAllowed
+      ? () => {
+          setAssistantOpen(true);
+          navigate("assistant");
+        }
+      : null;
   const actions = useMessageActions();
   const listView = useAtomValue(listViewAtom);
   const screener = useScreenerActions();
@@ -57,10 +71,7 @@ export function App() {
             <FeedView
               actions={actions}
               onShowFolders={() => navigate("sidebar")}
-              onAsk={() => {
-                setAssistantOpen(true);
-                navigate("assistant");
-              }}
+              onAsk={ask(navigate)}
             />
           ) : destination === "paperTrail" ? (
             <PaperTrailView
@@ -77,26 +88,22 @@ export function App() {
           )
         }
         reader={(navigate) => (
-          <Reader
-            actions={actions}
-            onBack={() => navigate("list")}
-            onAsk={() => {
-              setAssistantOpen(true);
-              navigate("assistant");
-            }}
-          />
+          <Reader actions={actions} onBack={() => navigate("list")} onAsk={ask(navigate)} />
         )}
         assistantOpen={assistantOpen}
         wideList={destination === "feed"}
-        assistant={(navigate) => (
-          <AssistantPanel
-            onClose={() => {
-              setAssistantOpen(false);
-              navigate("list");
-            }}
-          />
-        )}
+        assistant={(navigate) =>
+          assistantAllowed ? (
+            <AssistantPanel
+              onClose={() => {
+                setAssistantOpen(false);
+                navigate("list");
+              }}
+            />
+          ) : null
+        }
       />
+      {assistantAllowed ? <AgentEvents /> : null}
       <ComposeDialog />
       <MessageMenuHost />
       <FocusReply />

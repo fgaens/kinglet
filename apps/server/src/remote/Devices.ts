@@ -5,8 +5,19 @@ import {
   type Device,
   type DeviceId,
   type IsoDateTime,
+  type RpcAccess,
 } from "@kinglet/contracts";
-import { Clock, Context, Effect, Layer, Option, Schema, SubscriptionRef } from "effect";
+import {
+  Clock,
+  Context,
+  Deferred,
+  Effect,
+  Layer,
+  Option,
+  Schema,
+  Semaphore,
+  SubscriptionRef,
+} from "effect";
 import { SqlClient } from "effect/sql";
 import * as NodeCrypto from "node:crypto";
 import { ServerConfig } from "../config/ServerConfig.ts";
@@ -48,6 +59,14 @@ export interface IssuedSession {
   readonly secret: string;
 }
 
+export interface DeviceSocket {
+  readonly deviceId: DeviceId;
+  readonly permissions: ReadonlyArray<DevicePermission>;
+  readonly closed: Deferred.Deferred<void>;
+}
+
+export type SocketRefusal = "signedOut" | "permission";
+
 const decodePermissions = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(DevicePermission)),
 );
@@ -72,6 +91,9 @@ export const hashSecret = (secret: string) =>
 export const newSecret = () => NodeCrypto.randomBytes(32).toString("base64url");
 
 const iso = (ms: number) => new Date(ms).toISOString() as IsoDateTime;
+
+const samePermissions = (a: ReadonlyArray<DevicePermission>, b: ReadonlyArray<DevicePermission>) =>
+  a.length === b.length && a.every((permission) => b.includes(permission));
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -106,9 +128,77 @@ const make = Effect.gen(function* () {
 
   const list = Effect.map(rows, (found) => found.map(toDevice));
 
-  const state = yield* SubscriptionRef.make<ReadonlyArray<Device>>(yield* list);
+  const initial = yield* list;
+  const state = yield* SubscriptionRef.make<ReadonlyArray<Device>>(initial);
+  const refreshLock = Semaphore.makeUnsafe(1);
+  let live = new Map(initial.map((device) => [device.id, device]));
+  const sockets = new Set<DeviceSocket>();
 
-  const refresh = Effect.flatMap(list, (devices) => SubscriptionRef.set(state, devices));
+  const takeSockets = (stale: (socket: DeviceSocket) => boolean) => {
+    const taken = [...sockets].filter(stale);
+    for (const socket of taken) sockets.delete(socket);
+    return taken;
+  };
+
+  const closeSockets = (taken: ReadonlyArray<DeviceSocket>) =>
+    Effect.forEach(taken, (socket) => Deferred.succeed(socket.closed, undefined), {
+      discard: true,
+    });
+
+  const dropDevice = (id: DeviceId) =>
+    Effect.suspend(() => {
+      live.delete(id);
+      return closeSockets(takeSockets((socket) => socket.deviceId === id));
+    });
+
+  const refresh = refreshLock.withPermits(1)(
+    Effect.gen(function* () {
+      const devices = yield* list;
+      const stale = yield* Effect.sync(() => {
+        live = new Map(devices.map((device) => [device.id, device]));
+        return takeSockets((socket) => {
+          const device = live.get(socket.deviceId);
+          return device === undefined || !samePermissions(device.permissions, socket.permissions);
+        });
+      });
+      yield* SubscriptionRef.set(state, devices);
+      yield* closeSockets(stale);
+    }),
+  );
+
+  const bindSocket = (id: DeviceId) =>
+    Effect.sync(() => {
+      const device = live.get(id);
+      if (device === undefined) return Option.none<DeviceSocket>();
+      const socket: DeviceSocket = {
+        deviceId: id,
+        permissions: device.permissions,
+        closed: Deferred.makeUnsafe<void>(),
+      };
+      sockets.add(socket);
+      return Option.some(socket);
+    });
+
+  const releaseSocket = (socket: DeviceSocket) =>
+    Effect.sync(() => {
+      sockets.delete(socket);
+    });
+
+  const checkSocket = (socket: DeviceSocket, access: RpcAccess) =>
+    Effect.sync((): SocketRefusal | null => {
+      if (!sockets.has(socket)) return "signedOut";
+      const device = live.get(socket.deviceId);
+      if (device === undefined) return "signedOut";
+      if (access === "local") return "permission";
+      return device.permissions.includes(access) && socket.permissions.includes(access)
+        ? null
+        : "permission";
+    });
+
+  const closeAllSockets = Effect.suspend(() => closeSockets(takeSockets(() => true)));
+
+  const openSockets = (id: DeviceId) =>
+    Effect.sync(() => [...sockets].filter((socket) => socket.deviceId === id).length);
 
   const byId = (id: DeviceId) =>
     sql<Row>`SELECT ${columns} FROM devices WHERE id = ${id} AND instance = ${instance}`.pipe(
@@ -234,6 +324,7 @@ const make = Effect.gen(function* () {
   });
 
   const revoke = Effect.fn("Devices.revoke")(function* (id: DeviceId) {
+    yield* dropDevice(id);
     yield* sql`DELETE FROM devices WHERE id = ${id}`.pipe(Effect.orDie);
     yield* refresh;
   });
@@ -247,6 +338,7 @@ const make = Effect.gen(function* () {
     id: DeviceId,
     assistant: boolean,
   ) {
+    yield* closeSockets(yield* Effect.sync(() => takeSockets((socket) => socket.deviceId === id)));
     const updated = yield* sql<Row>`
       UPDATE devices SET permissions = ${JSON.stringify(permissionsFor(assistant))}
       WHERE id = ${id} AND instance = ${instance}
@@ -268,6 +360,11 @@ const make = Effect.gen(function* () {
     revoke,
     removeUncollected,
     setAssistant,
+    bindSocket,
+    releaseSocket,
+    checkSocket,
+    closeAllSockets,
+    openSockets,
   };
 });
 

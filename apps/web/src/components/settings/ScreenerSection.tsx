@@ -3,10 +3,12 @@ import type { ScreenerSettings, ScreenerSummary, ServerSettingsPatch } from "@ki
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
+import { useManagedOn } from "../../hooks/useDevice.ts";
 import { settingsHash } from "../../lib/settingsRoute.ts";
 import { screenerSummaryAtom } from "../../state/screener.ts";
 import { settingsAtom, updateSettingsAtom } from "../../state/settings.ts";
 import { Switch } from "../ui/Switch.tsx";
+import { ManagedNote } from "./ManagedNote.tsx";
 
 const senders = (n: number) => (n === 1 ? "1 sender" : `${n} senders`);
 
@@ -45,10 +47,12 @@ export function ScreenerSettingsForm(props: {
   readonly summary: ScreenerSummary | null;
   readonly saving: boolean;
   readonly error: string | null;
+  readonly managedOn?: string | null;
   readonly onChange: (patch: NonNullable<ServerSettingsPatch["screener"]>) => void;
 }) {
   if (props.settings === null) return <p className="text-sm text-muted">Loading…</p>;
   const { enabled, moveScreenedOut } = props.settings;
+  const managedOn = props.managedOn ?? null;
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted">
@@ -58,24 +62,28 @@ export function ScreenerSettingsForm(props: {
         conversations always come through. Kinglet only hides mail on this device: it stays on your
         server and is never deleted.
       </p>
-      <ul className="divide-y divide-border rounded-lg border border-border bg-surface-raised">
-        <SettingRow
-          id="screener-enabled"
-          title="Screen first-time senders"
-          description="Mail from new senders waits in the Screener until you allow or deny them."
-          checked={enabled}
-          disabled={props.saving}
-          onChange={(checked) => props.onChange({ enabled: checked })}
-        />
-        <SettingRow
-          id="screener-move"
-          title="Move screened-out mail to a Screened Out folder"
-          description="Also moves mail from denied senders to an IMAP folder named Screened Out, so other mail apps stop showing it. Allowing a sender moves it back."
-          checked={moveScreenedOut}
-          disabled={props.saving || !enabled}
-          onChange={(checked) => props.onChange({ moveScreenedOut: checked })}
-        />
-      </ul>
+      {managedOn !== null ? (
+        <ManagedNote text={managedOn} />
+      ) : (
+        <ul className="divide-y divide-border rounded-lg border border-border bg-surface-raised">
+          <SettingRow
+            id="screener-enabled"
+            title="Screen first-time senders"
+            description="Mail from new senders waits in the Screener until you allow or deny them."
+            checked={enabled}
+            disabled={props.saving}
+            onChange={(checked) => props.onChange({ enabled: checked })}
+          />
+          <SettingRow
+            id="screener-move"
+            title="Move screened-out mail to a Screened Out folder"
+            description="Also moves mail from denied senders to an IMAP folder named Screened Out, so other mail apps stop showing it. Allowing a sender moves it back."
+            checked={moveScreenedOut}
+            disabled={props.saving || !enabled}
+            onChange={(checked) => props.onChange({ moveScreenedOut: checked })}
+          />
+        </ul>
+      )}
       {enabled && props.summary !== null ? (
         <p className="text-sm" role="status">
           {props.summary.grandfathered === 0
@@ -104,6 +112,7 @@ export function ScreenerSection() {
   const settings = AsyncResult.getOrElse(useAtomValue(settingsAtom), () => null);
   const summary = AsyncResult.getOrElse(useAtomValue(screenerSummaryAtom), () => null);
   const update = useAtomSet(updateSettingsAtom, { mode: "promiseExit" });
+  const managedOn = useManagedOn();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -134,6 +143,7 @@ export function ScreenerSection() {
       summary={summary}
       saving={saving}
       error={error}
+      managedOn={managedOn}
       onChange={(patch) => void change(patch)}
     />
   );

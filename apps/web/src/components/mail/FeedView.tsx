@@ -109,7 +109,7 @@ export function FeedCard(props: {
 export function FeedView(props: {
   readonly actions: MessageActions;
   readonly onShowFolders: () => void;
-  readonly onAsk: () => void;
+  readonly onAsk: (() => void) | null;
 }) {
   const [limit, setLimit] = useAtom(listLimitAtom(scopeKey(feedScope)));
   const result = useAtomValue(messageListAtom(messageListKey(feedScope, limit)));

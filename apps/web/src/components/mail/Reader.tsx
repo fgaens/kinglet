@@ -20,6 +20,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { useEffect } from "react";
+import { ASSISTANT_NOT_ALLOWED_TEXT, useAssistantAllowed } from "../../hooks/useDevice.ts";
 import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { displayName, formatAddressList, formatBytes, formatFullDate } from "../../lib/format.ts";
 import { speechSupported, useSpeech } from "../../lib/speech.ts";
@@ -33,15 +34,26 @@ import { MessageUnsubscribe } from "./UnsubscribeControl.tsx";
 import { SnoozeMenu } from "./SnoozeMenu.tsx";
 import { WorkItemLinks } from "./WorkItemLinks.tsx";
 
-export function Toolbar(props: { readonly actions: MessageActions; readonly onAsk: () => void }) {
+export function Toolbar(props: {
+  readonly actions: MessageActions;
+  readonly onAsk: (() => void) | null;
+}) {
   const { actions } = props;
   const current = actions.current;
   return (
     <div className="flex shrink-0 items-center gap-0.5" role="toolbar" aria-label="Message actions">
-      <IconButton aria-label="Ask assistant (.)" title="Ask assistant (.)" onClick={props.onAsk}>
-        <Sparkles className="size-4 text-accent" />
-      </IconButton>
-      <span className="mx-1 h-5 w-px bg-border" />
+      {props.onAsk === null ? null : (
+        <>
+          <IconButton
+            aria-label="Ask assistant (.)"
+            title="Ask assistant (.)"
+            onClick={props.onAsk}
+          >
+            <Sparkles className="size-4 text-accent" />
+          </IconButton>
+          <span className="mx-1 h-5 w-px bg-border" />
+        </>
+      )}
       <IconButton aria-label="Reply (r)" title="Reply (r)" onClick={() => actions.reply("reply")}>
         <Reply className="size-4" />
       </IconButton>
@@ -144,6 +156,7 @@ export function MessageBody(props: {
   readonly detail: MessageDetail;
 }) {
   const { detail } = props;
+  const assistantAllowed = useAssistantAllowed();
   return (
     <article className="mx-auto flex max-w-3xl flex-col gap-4">
       <div className="flex flex-col gap-1">
@@ -164,7 +177,13 @@ export function MessageBody(props: {
         )}
       </div>
       <WorkItemLinks detail={detail} />
-      <SuggestionChips messageId={props.messageId} />
+      {assistantAllowed ? (
+        <SuggestionChips messageId={props.messageId} />
+      ) : (
+        <p className="text-xs text-muted" role="note">
+          {ASSISTANT_NOT_ALLOWED_TEXT}
+        </p>
+      )}
       {detail.html !== null ? (
         <HtmlBody html={detail.html} />
       ) : (
@@ -194,7 +213,7 @@ function MessageView(props: {
   readonly messageId: MessageId;
   readonly actions: MessageActions;
   readonly onBack: () => void;
-  readonly onAsk: () => void;
+  readonly onAsk: (() => void) | null;
 }) {
   const result = useAtomValue(messageDetailAtom(props.messageId));
   const detail = AsyncResult.getOrElse(result, () => null);
@@ -231,16 +250,18 @@ function MessageView(props: {
 export function Reader(props: {
   readonly actions: MessageActions;
   readonly onBack: () => void;
-  readonly onAsk: () => void;
+  readonly onAsk: (() => void) | null;
 }) {
   const messageId = useAtomValue(selectedMessageIdAtom);
   if (messageId === null) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-muted">
         Select a message to read it.
-        <Button variant="ghost" onClick={props.onAsk}>
-          <Sparkles className="size-4 text-accent" /> Ask the assistant
-        </Button>
+        {props.onAsk === null ? null : (
+          <Button variant="ghost" onClick={props.onAsk}>
+            <Sparkles className="size-4 text-accent" /> Ask the assistant
+          </Button>
+        )}
       </div>
     );
   }

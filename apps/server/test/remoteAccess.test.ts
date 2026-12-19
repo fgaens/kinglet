@@ -1,7 +1,7 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { tailscaleServeCommand, tailscaleServeOffCommand } from "@kinglet/contracts";
-import { Effect, Fiber, Layer, Option, Stream } from "effect";
+import { Effect, Fiber, Layer, Stream } from "effect";
 import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect } from "vitest";
@@ -10,11 +10,6 @@ import {
   RemoteAccess,
   type ProbeResponse,
 } from "../src/remote/RemoteAccess.ts";
-import { EnvironmentName } from "../src/environment/EnvironmentName.ts";
-import { makeSqlLayer } from "../src/persistence/Sql.ts";
-import { Devices } from "../src/remote/Devices.ts";
-import { Pairing } from "../src/remote/Pairing.ts";
-import { RemoteListener } from "../src/remote/RemoteListener.ts";
 import { RemoteServe } from "../src/remote/RemoteRoutes.ts";
 import { eventually, makeClient } from "./support/mailClient.ts";
 import {
@@ -25,7 +20,7 @@ import {
   occupy,
   rawRequest,
 } from "./support/remote.ts";
-import { makeTempHome, makeTestApp, testConfig, testEnvironment } from "./support/testApp.ts";
+import { makeTempHome, makeTestApp, testEnvironment } from "./support/testApp.ts";
 
 const offline = () => Effect.succeed<ProbeResponse>({ error: "getaddrinfo ENOTFOUND" });
 
@@ -35,36 +30,22 @@ interface RemoteOptions {
   readonly fetchProbe?: (url: string) => Effect.Effect<ProbeResponse>;
 }
 
-const served = (home: string, options: RemoteOptions = {}) => {
-  NodeFs.mkdirSync(NodePath.join(home, "userdata"), { recursive: true });
-  return RemoteServe.pipe(
-    Layer.provideMerge(Pairing.layer),
-    Layer.provideMerge(Devices.layer),
+const served = (home: string, options: RemoteOptions = {}) =>
+  RemoteServe.pipe(
     Layer.provideMerge(
-      EnvironmentName.layerWith({
-        computerName: Effect.succeed("Jane's Mac mini"),
-        hostName: () => "janes-mini.local",
-        timeout: "2 seconds",
-      }),
-    ),
-    Layer.provideMerge(RemoteAccess.layerWith({ fetchProbe: options.fetchProbe ?? offline })),
-    Layer.provideMerge(RemoteListener.layer),
-    Layer.provideMerge(makeSqlLayer(NodePath.join(makeTempHome(), "kinglet.sqlite"))),
-    Layer.provideMerge(
-      testConfig(
+      makeTestApp({
         home,
-        Option.none(),
-        undefined,
-        {
+        fetchProbe: options.fetchProbe ?? offline,
+        database: NodePath.join(makeTempHome(), "kinglet.sqlite"),
+        environment: {
           ...testEnvironment,
           instance: options.instance === undefined ? testEnvironment.instance : options.instance,
         },
-        options.host,
-      ),
+        ...(options.host === undefined ? {} : { host: options.host }),
+      }),
     ),
     Layer.provideMerge(NodeHttpServer.layerHttpServices),
   );
-};
 
 const withRemote = <A, E>(
   home: string,

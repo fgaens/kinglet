@@ -83,6 +83,7 @@ export interface TestAppOptions {
   readonly agentRefresh?: Duration.Input;
   readonly host?: string;
   readonly fetchProbe?: RemoteAccessOptions["fetchProbe"];
+  readonly database?: string;
 }
 
 export const makeTestApp = (options: TestAppOptions = {}) => buildTestApp(options, AgentMcp.none);
@@ -152,7 +153,9 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
         options.discovery ?? DiscoveryTransport.none,
       ),
     ),
-    Layer.provideMerge(makeSqlLayer(NodePath.join(home, "userdata", "kinglet.sqlite"))),
+    Layer.provideMerge(
+      makeSqlLayer(options.database ?? NodePath.join(home, "userdata", "kinglet.sqlite")),
+    ),
     Layer.provideMerge(
       testConfig(
         home,

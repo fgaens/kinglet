@@ -1,13 +1,16 @@
 import { BrowserSocket } from "@effect/platform-browser";
-import { KingletRpcs } from "@kinglet/contracts";
+import { DeviceAccess, KingletRpcs, type DeviceSession } from "@kinglet/contracts";
 import { Effect, Layer, Schedule } from "effect";
 import { Atom, AtomRpc } from "effect/reactivity";
 import { RpcClient, RpcSerialization } from "effect/rpc";
-import { isSignedOut, socketProtocols, storedKey } from "./session.ts";
+import { isDeviceSignedOut } from "./device.ts";
+import { clientProtocols, isSignedOut, storedKey } from "./session.ts";
 
 export type ConnectionState = "connecting" | "connected" | "disconnected" | "signedOut";
 
 export const connectionStateAtom = Atom.make<ConnectionState>("connecting").pipe(Atom.keepAlive);
+
+export const deviceSessionAtom = Atom.make<DeviceSession | null>(null).pipe(Atom.keepAlive);
 
 const wsUrl = () => {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -15,8 +18,9 @@ const wsUrl = () => {
 };
 
 export class KingletClient extends AtomRpc.Service<KingletClient>()("KingletClient", {
-  group: KingletRpcs,
+  group: KingletRpcs.middleware(DeviceAccess),
   protocol: (get) => {
+    const linked = get.registry.get(deviceSessionAtom) !== null;
     const setState = (state: ConnectionState) =>
       Effect.sync(() => get.registry.set(connectionStateAtom, state));
     return RpcClient.layerProtocolSocket({
@@ -24,7 +28,7 @@ export class KingletClient extends AtomRpc.Service<KingletClient>()("KingletClie
       retryPolicy: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("5 seconds")]),
       onTransientError: () =>
         Effect.flatMap(
-          Effect.promise(() => isSignedOut(storedKey())),
+          Effect.promise(() => (linked ? isDeviceSignedOut() : isSignedOut(storedKey()))),
           (signedOut) => setState(signedOut ? "signedOut" : "disconnected"),
         ),
     }).pipe(
@@ -34,9 +38,7 @@ export class KingletClient extends AtomRpc.Service<KingletClient>()("KingletClie
           onDisconnect: setState("disconnected"),
         }),
       ),
-      Layer.provide(
-        BrowserSocket.layerWebSocket(wsUrl(), { protocols: socketProtocols(storedKey()) }),
-      ),
+      Layer.provide(BrowserSocket.layerWebSocket(wsUrl(), { protocols: clientProtocols(linked) })),
       Layer.provide(RpcSerialization.layerJson),
     );
   },

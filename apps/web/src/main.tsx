@@ -19,7 +19,12 @@ if (root) {
           {listener._tag === "administrative" ? (
             <App />
           ) : (
-            <RemoteRoot initial={listener} api={makeDeviceApi()} detect={() => detectListener()} />
+            <RemoteRoot
+              initial={listener}
+              api={makeDeviceApi()}
+              detect={() => detectListener()}
+              app={<App />}
+            />
           )}
         </RegistryProvider>
       </StrictMode>,

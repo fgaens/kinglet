@@ -9,9 +9,12 @@ import {
   selectedThreadIdAtom,
 } from "../state/agents.ts";
 import { noticeAtom } from "../state/mail.ts";
+import { useAssistantAllowed } from "./useDevice.ts";
 
 export const useDefaultProvider = (): AgentProviderKind | null => {
   const statuses = AsyncResult.getOrElse(useAtomValue(providersAtom), () => []);
+  const allowed = useAssistantAllowed();
+  if (!allowed) return null;
   return statuses.find((status) => status.installed && status.authenticated)?.kind ?? null;
 };
 

@@ -21,9 +21,8 @@ import { Pairing, PAIRING_COOKIE, type PairingRefused } from "./Pairing.ts";
 import { RemoteAccess } from "./RemoteAccess.ts";
 import { RemoteListener } from "./RemoteListener.ts";
 import { remoteRefusal, remoteSecurityHeaders } from "./remoteGuard.ts";
+import { linkFirst, LOGIN_HEADER, REMOTE_SOCKET_PATH, RemoteRpcRoute } from "./RemoteRpc.ts";
 
-const REMOTE_SOCKET_PATH = "/ws";
-const LOGIN_HEADER = "tailscale-user-login";
 const PAIRING_COOKIE_GRACE_SECONDS = 120;
 
 const ABSENT_PATHS: ReadonlyArray<HttpRouter.PathInput> = [
@@ -109,8 +108,6 @@ const problem = (error: PairingRefused) =>
     { reason: error.reason, message: error.message } satisfies PairingProblem,
     { status: problemStatus[error.reason] },
   );
-
-const linkFirst = HttpServerResponse.text("Link this device first", { status: 401 });
 
 const decodePairingInput = Schema.decodeUnknownOption(PairingRequestInput);
 
@@ -227,7 +224,7 @@ const DeviceRoutes = Layer.effectDiscard(
       DEVICE_PATH,
       Effect.gen(function* () {
         const grant = yield* authenticated;
-        if (Option.isNone(grant)) return linkFirst;
+        if (Option.isNone(grant)) return linkFirst();
         return HttpServerResponse.jsonUnsafe(
           yield* sessionOf(grant.value.device, grant.value.renew),
         );
@@ -239,9 +236,9 @@ const DeviceRoutes = Layer.effectDiscard(
       DEVICE_RENEW_PATH,
       Effect.gen(function* () {
         const grant = yield* authenticated;
-        if (Option.isNone(grant)) return linkFirst;
+        if (Option.isNone(grant)) return linkFirst();
         const renewed = yield* devices.renew(grant.value.device.id);
-        if (Option.isNone(renewed)) return linkFirst;
+        if (Option.isNone(renewed)) return linkFirst();
         return withDeviceCookie(
           HttpServerResponse.jsonUnsafe(yield* sessionOf(renewed.value.device, false)),
           renewed.value.secret,
@@ -256,22 +253,10 @@ const DeviceRoutes = Layer.effectDiscard(
         const grant = yield* authenticated;
         if (Option.isSome(grant)) yield* devices.revoke(grant.value.device.id);
         return HttpServerResponse.expireCookieUnsafe(
-          Option.isSome(grant) ? HttpServerResponse.empty({ status: 204 }) : linkFirst,
+          Option.isSome(grant) ? HttpServerResponse.empty({ status: 204 }) : linkFirst(),
           DEVICE_COOKIE,
           cookieOptions,
         );
-      }),
-    );
-
-    yield* router.add(
-      "GET",
-      REMOTE_SOCKET_PATH,
-      Effect.gen(function* () {
-        const grant = yield* authenticated;
-        if (Option.isNone(grant)) return linkFirst;
-        return HttpServerResponse.text("Mail on linked devices is not available yet", {
-          status: 503,
-        });
       }),
     );
   }),
@@ -287,6 +272,7 @@ export const RemoteRoutes = Layer.mergeAll(
   RemoteGuard,
   ProbeRoute,
   DeviceRoutes,
+  RemoteRpcRoute,
   AbsentRoutes,
   StaticRoute,
 );

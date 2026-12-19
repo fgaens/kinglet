@@ -1,0 +1,296 @@
+import { it } from "@effect/vitest";
+import {
+  DeviceAccessError,
+  DeviceRpcs,
+  KingletRpcs,
+  type AppNotification,
+} from "@kinglet/contracts";
+import { Deferred, Effect, Exit, Queue, Stream } from "effect";
+import { RpcClient } from "effect/rpc";
+import { describe, expect } from "vitest";
+import { Devices } from "../src/remote/Devices.ts";
+import { RemoteAccess } from "../src/remote/RemoteAccess.ts";
+import { FakeAgent, reply } from "./support/FakeAgent.ts";
+import { eventually, makeClient, type Client } from "./support/mailClient.ts";
+import { connectDevice, pairDevice, pairingApp, remoteGet, remotePost } from "./support/pairing.ts";
+import { EXTERNAL_URL } from "./support/remote.ts";
+
+const upgrade = {
+  connection: "Upgrade",
+  upgrade: "websocket",
+  "sec-websocket-version": "13",
+  "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+  "sec-websocket-protocol": "kinglet",
+  origin: EXTERNAL_URL,
+};
+
+const run = <A, E, R>(body: (client: Client) => Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const client = yield* makeClient;
+    return yield* body(client);
+  }).pipe(Effect.scoped);
+
+const connected = (cookie: string) =>
+  Effect.gen(function* () {
+    const device = yield* connectDevice(DeviceRpcs, { cookie });
+    yield* Deferred.await(device.connected).pipe(Effect.timeout("2 seconds"));
+    return device;
+  });
+
+const closesWithin = (disconnected: Deferred.Deferred<void>, duration: "1 second") =>
+  Deferred.await(disconnected).pipe(
+    Effect.timeout(duration),
+    Effect.exit,
+    Effect.map(Exit.isSuccess),
+  );
+
+const isOpen = (disconnected: Deferred.Deferred<void>) =>
+  Effect.map(Deferred.isDone(disconnected), (done) => !done);
+
+const refusal = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.flip,
+    Effect.map((error) => (error instanceof DeviceAccessError ? error.reason : "other")),
+  );
+
+const prompt = {
+  provider: "claude",
+  mode: "full-access",
+  contextMessageId: null,
+  text: "Summarise my inbox",
+} as const;
+
+describe("remote socket", () => {
+  it.live("upgrades only with a device session and serves mail to the device", () =>
+    run((host) =>
+      Effect.gen(function* () {
+        const jane = yield* pairDevice(host, "Jane's MacBook Air");
+        expect((yield* remoteGet("/ws", upgrade)).status).toBe(401);
+        expect((yield* remoteGet("/ws", { ...upgrade, cookie: jane.cookie })).status).toBe(101);
+        const { client } = yield* connected(jane.cookie);
+        expect((yield* client["environment.get"]()).description.name).toBe("Jane's Mac mini");
+        expect(yield* client["accounts.list"]()).toEqual([]);
+        expect((yield* client["settings.get"]()).screener).toBeDefined();
+        expect(yield* refusal(client["threads.list"]())).toBe("permission");
+      }),
+    ).pipe(Effect.provide(pairingApp())),
+  );
+
+  it.live("checks a call against the device that opened the socket", () =>
+    run((host) =>
+      Effect.gen(function* () {
+        const jane = yield* pairDevice(host, "Jane's MacBook Air");
+        const john = yield* pairDevice(host, "John's Mac mini", { assistant: true });
+        const own = yield* connected(john.cookie);
+        expect(yield* own.client["threads.list"]()).toEqual([]);
+        const { client } = yield* connected(jane.cookie);
+        const forged = client["threads.list"]().pipe(
+          RpcClient.withHeaders({
+            cookie: john.cookie,
+            "tailscale-user-login": "john@example.com",
+          }),
+        );
+        expect(yield* refusal(forged)).toBe("permission");
+        const created = client["threads.create"](prompt).pipe(
+          RpcClient.withHeaders({ cookie: john.cookie }),
+        );
+        expect(yield* refusal(created)).toBe("permission");
+        expect(yield* host["threads.list"]()).toEqual([]);
+      }),
+    ).pipe(Effect.provide(pairingApp())),
+  );
+
+  it.live("starts no agent for a refused assistant call", () => {
+    const claude = new FakeAgent("claude", reply("session-1", "Hello"));
+    return run((host) =>
+      Effect.gen(function* () {
+        const jane = yield* pairDevice(host, "Jane's MacBook Air");
+        const { client } = yield* connected(jane.cookie);
+        expect(yield* refusal(client["threads.create"](prompt))).toBe("permission");
+        expect(yield* refusal(client["triage.run"]({ provider: "claude" }))).toBe("permission");
+        expect(yield* refusal(client["replyLater.draftAll"]({ provider: "claude" }))).toBe(
+          "permission",
+        );
+        expect(yield* refusal(client["usage.refresh"]())).toBe("permission");
+        expect(yield* refusal(Stream.runHead(client["agent.events"]()))).toBe("permission");
+        yield* Effect.sleep("50 millis");
+        expect(claude.turns).toEqual([]);
+        expect(yield* host["threads.list"]()).toEqual([]);
+      }),
+    ).pipe(Effect.provide(pairingApp({ agents: [claude.adapter] })));
+  });
+
+  it.live("sends assistant notifications only to devices with the assistant", () => {
+    const claude = new FakeAgent("claude", reply("session-1", "Hello"));
+    return run((host) =>
+      Effect.gen(function* () {
+        const jane = yield* pairDevice(host, "Jane's MacBook Air");
+        const john = yield* pairDevice(host, "John's Mac mini", { assistant: true });
+        const listen = (cookie: string) =>
+          Effect.gen(function* () {
+            const { client } = yield* connected(cookie);
+            const received = yield* Queue.unbounded<AppNotification>();
+            yield* client["notifications.events"]().pipe(
+              Stream.runForEach((notification) => Queue.offer(received, notification)),
+              Effect.forkScoped,
+            );
+            return received;
+          });
+        const janeReceived = yield* listen(jane.cookie);
+        const johnReceived = yield* listen(john.cookie);
+        yield* Effect.sleep("100 millis");
+        yield* host["threads.create"]({ ...prompt, mode: "approval-required" });
+        const attention = yield* Queue.take(johnReceived).pipe(Effect.timeout("5 seconds"));
+        expect(attention._tag).toBe("ThreadAttention");
+        yield* Effect.sleep("100 millis");
+        expect(yield* Queue.size(janeReceived)).toBe(0);
+      }),
+    ).pipe(Effect.provide(pairingApp({ agents: [claude.adapter] })));
+  });
+
+  it.live("refuses a local call and changes nothing", () =>
+    run((host) =>
+      Effect.gen(function* () {
+        const jane = yield* pairDevice(host, "Jane's MacBook Air");
+        const john = yield* pairDevice(host, "John's Mac mini");
+        const { client, connected: open } = yield* connectDevice(KingletRpcs, {
+          cookie: jane.cookie,
+        });
+        yield* Deferred.await(open).pipe(Effect.timeout("2 seconds"));
+        const settings = yield* host["settings.get"]();
+        const attempts: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
+          client["environment.rename"]({ name: "Office Mac" }),
+          client["settings.update"]({ patch: { screener: { enabled: false } } }),
+          client["devices.revoke"]({ deviceId: john.device.id }),
+          client["devices.setPermissions"]({ deviceId: jane.device.id, assistant: true }),
+          client["remoteAccess.turnOff"](),
+          client["agentAccess.create"]({ name: "Laptop agent", level: "read" }),
+          client["server.getInfo"](),
+        ];
+        for (const attempt of attempts) {
+          const exit = yield* Effect.exit(attempt.pipe(Effect.timeout("2 seconds")));
+          expect(Exit.isFailure(exit)).toBe(true);
+        }
+        expect((yield* host["environment.get"]()).description.name).toBe("Jane's Mac mini");
+        expect(yield* host["settings.get"]()).toEqual(settings);
+        expect((yield* host["devices.list"]()).map((device) => device.permissions)).toEqual([
+          ["mail"],
+          ["mail"],
+        ]);
+        expect((yield* host["agentAccess.list"]()).tokens).toEqual([]);
+        expect((yield* host["remoteAccess.get"]()).setting?.enabled).toBe(true);
+      }),
+    ).pipe(Effect.provide(pairingApp())),
+  );
+
+  it.live("lets no call succeed after a revoke that races opening sockets", () =>
+    run((host) =>
+      Effect.gen(function* () {
+        const jane = yield* pairDevice(host, "Jane's MacBook Air");
+        const devices = yield* Devices;
+        const range = (length: number) => Array.from({ length }, (_, index) => index);
+        const open = yield* Effect.forEach(range(4), () => connected(jane.cookie));
+        const [opening] = yield* Effect.all(
+          [
+            Effect.forEach(range(8), () => connectDevice(DeviceRpcs, { cookie: jane.cookie }), {
+              concurrency: "unbounded",
+            }),
+            host["devices.revoke"]({ deviceId: jane.device.id }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        for (const { client } of [...open, ...opening]) {
+          const exit = yield* Effect.exit(
+            client["environment.get"]().pipe(Effect.timeout("1 second")),
+          );
+          expect(Exit.isFailure(exit)).toBe(true);
+        }
+        expect(yield* devices.openSockets(jane.device.id)).toBe(0);
+        expect((yield* remoteGet("/ws", { ...upgrade, cookie: jane.cookie })).status).toBe(401);
+      }),
+    ).pipe(Effect.provide(pairingApp())),
+  );
+
+  it.live("closes only the revoked device's socket within one second", () =>
+    run((host) =>
+      Effect.gen(function* () {
+        const jane = yield* pairDevice(host, "Jane's MacBook Air");
+        const john = yield* pairDevice(host, "John's Mac mini");
+        const janeSocket = yield* connected(jane.cookie);
+        const johnSocket = yield* connected(john.cookie);
+        yield* host["devices.revoke"]({ deviceId: jane.device.id });
+        expect(yield* closesWithin(janeSocket.disconnected, "1 second")).toBe(true);
+        expect(yield* isOpen(johnSocket.disconnected)).toBe(true);
+        expect((yield* johnSocket.client["environment.get"]()).description.name).toBe(
+          "Jane's Mac mini",
+        );
+        const after = yield* Effect.exit(
+          janeSocket.client["environment.get"]().pipe(Effect.timeout("1 second")),
+        );
+        expect(Exit.isFailure(after)).toBe(true);
+      }),
+    ).pipe(Effect.provide(pairingApp())),
+  );
+
+  it.live("closes the socket of a device that signs out", () =>
+    run((host) =>
+      Effect.gen(function* () {
+        const jane = yield* pairDevice(host, "Jane's MacBook Air");
+        const john = yield* pairDevice(host, "John's Mac mini");
+        const janeSocket = yield* connected(jane.cookie);
+        const johnSocket = yield* connected(john.cookie);
+        const signedOut = yield* remotePost("/api/device/sign-out", undefined, {
+          cookie: jane.cookie,
+        });
+        expect(signedOut.status).toBe(204);
+        expect(yield* closesWithin(janeSocket.disconnected, "1 second")).toBe(true);
+        expect(yield* isOpen(johnSocket.disconnected)).toBe(true);
+        expect((yield* host["devices.list"]()).map((device) => device.name)).toEqual([
+          "John's Mac mini",
+        ]);
+      }),
+    ).pipe(Effect.provide(pairingApp())),
+  );
+
+  it.live("reconnects a device with its new permissions", () =>
+    run((host) =>
+      Effect.gen(function* () {
+        const jane = yield* pairDevice(host, "Jane's MacBook Air");
+        const john = yield* pairDevice(host, "John's Mac mini");
+        const janeSocket = yield* connected(jane.cookie);
+        const johnSocket = yield* connected(john.cookie);
+        expect(yield* refusal(janeSocket.client["threads.list"]())).toBe("permission");
+        yield* host["devices.setPermissions"]({ deviceId: jane.device.id, assistant: true });
+        expect(yield* closesWithin(janeSocket.disconnected, "1 second")).toBe(true);
+        expect(yield* isOpen(johnSocket.disconnected)).toBe(true);
+        const threads = yield* eventually(
+          janeSocket.client["threads.list"]().pipe(
+            Effect.option,
+            Effect.map((result) => (result._tag === "Some" ? result.value : undefined)),
+          ),
+        );
+        expect(threads).toEqual([]);
+        yield* host["devices.setPermissions"]({ deviceId: jane.device.id, assistant: false });
+        const again = yield* connected(jane.cookie);
+        expect(yield* refusal(again.client["threads.list"]())).toBe("permission");
+      }),
+    ).pipe(Effect.provide(pairingApp())),
+  );
+
+  it.live("closes every device socket when remote access is turned off and keeps the devices", () =>
+    run((host) =>
+      Effect.gen(function* () {
+        const jane = yield* pairDevice(host, "Jane's MacBook Air");
+        const john = yield* pairDevice(host, "John's Mac mini");
+        const janeSocket = yield* connected(jane.cookie);
+        const johnSocket = yield* connected(john.cookie);
+        const remote = yield* RemoteAccess;
+        yield* remote.turnOff;
+        expect(yield* closesWithin(janeSocket.disconnected, "1 second")).toBe(true);
+        expect(yield* closesWithin(johnSocket.disconnected, "1 second")).toBe(true);
+        expect((yield* remoteGet("/ws", { ...upgrade, cookie: jane.cookie })).status).toBe(503);
+        expect((yield* host["devices.list"]()).length).toBe(2);
+      }),
+    ).pipe(Effect.provide(pairingApp())),
+  );
+});
