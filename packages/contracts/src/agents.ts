@@ -48,6 +48,7 @@ export const formatCost = (usd: number) =>
 
 export const QueuedMessage = Schema.Struct({
   id: ThreadItemId,
+  jobId: Schema.optionalKey(Schema.String),
   text: Schema.String,
   run: Schema.optionalKey(RuleRun),
   createdAt: IsoDateTime,
@@ -92,6 +93,9 @@ export type AgentQuestion = typeof AgentQuestion.Type;
 export const QuestionStatus = Schema.Literals(["pending", "answered", "skipped"]);
 export type QuestionStatus = typeof QuestionStatus.Type;
 
+export const RunOutcome = Schema.Literals(["succeeded", "failed", "cancelled", "skipped"]);
+export type RunOutcome = typeof RunOutcome.Type;
+
 export const QuestionAnswers = Schema.Array(
   Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2_000))).check(
     Schema.isMinLength(1),
@@ -104,6 +108,8 @@ export const ThreadItem = Schema.Union([
     id: ThreadItemId,
     text: Schema.String,
     run: Schema.optionalKey(RuleRun),
+    jobId: Schema.optionalKey(Schema.String),
+    outcome: Schema.optionalKey(Schema.Literals(["succeeded", "failed", "cancelled"])),
     createdAt: IsoDateTime,
   }),
   Schema.TaggedStruct("AssistantMessage", {
@@ -138,6 +144,8 @@ export const ThreadItem = Schema.Union([
     id: ThreadItemId,
     level: Schema.Literals(["info", "error"]),
     text: Schema.String,
+    jobId: Schema.optionalKey(Schema.String),
+    outcome: Schema.optionalKey(Schema.Literals(["skipped", "cancelled"])),
     createdAt: IsoDateTime,
   }),
 ]);

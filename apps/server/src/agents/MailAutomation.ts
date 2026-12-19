@@ -6,8 +6,12 @@ import {
   type AutomationHold,
   type IsoDateTime,
   type MailboxId,
+  type MailRule,
   type MailRuleId,
   type MessageId,
+  type QueuedMessage,
+  type ReplyLaterId,
+  type ThreadId,
 } from "@kinglet/contracts";
 import {
   Cause,
@@ -21,18 +25,24 @@ import {
   Stream,
   SubscriptionRef,
 } from "effect";
+import { SqlClient } from "effect/sql";
+import * as NodeCrypto from "node:crypto";
 import { ServerConfig } from "../config/ServerConfig.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailScreener } from "../mail/MailScreener.ts";
 import { MailStore, type StoredMessage } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
 import { ReplyLater } from "../mail/ReplyLater.ts";
+import { ReplyLaterStore } from "../mail/ReplyLaterStore.ts";
 import { SenderStore } from "../mail/SenderStore.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
+import { AgentStore, newItemId, now } from "./AgentStore.ts";
+import { AgentThreads } from "./AgentThreads.ts";
 import { AgentUsage } from "./AgentUsage.ts";
 import { MailRules } from "./MailRules.ts";
 import { MailTriage } from "./MailTriage.ts";
 import { ReplyDrafts } from "./ReplyDrafts.ts";
+import { ruleNewMailText } from "./rulePrompt.ts";
 import { TRIAGE_BATCH } from "./triagePrompt.ts";
 
 export const AUTO_DRAFT_BATCH = 10;
@@ -49,21 +59,39 @@ interface Candidate {
   readonly label: boolean;
 }
 
-interface Draft {
-  readonly id: MessageId;
+interface Drafted {
+  readonly id: ReplyLaterId;
   readonly provider: AgentProviderKind;
+  readonly created: boolean;
+}
+
+interface Batch {
+  readonly accountId: AccountId;
+  readonly mailboxId: MailboxId;
+  readonly from: { readonly uid: number; readonly uidValidity: string | null };
+  readonly past: number;
+  readonly provider: AgentProviderKind;
+  readonly handled: ReadonlyArray<string>;
+  readonly runs: ReadonlyArray<readonly [MailRuleId, ReadonlyArray<MessageId>]>;
+  readonly drafts: ReadonlyArray<MessageId>;
+}
+
+interface PreparedRun {
+  readonly rule: MailRule;
+  readonly message: QueuedMessage & { readonly jobId: string };
 }
 
 type Step = "done" | "more" | AutomationHold;
 
 export interface AutomationReport {
   readonly holds: ReadonlyMap<AccountId, AutomationHold>;
-  readonly working: boolean;
+  readonly working: number;
   readonly lastTriageAt: IsoDateTime | null;
 }
 
 const make = (options: MailAutomationOptions) =>
   Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
     const store = yield* MailStore;
     const events = yield* MailEvents;
     const screener = yield* MailScreener;
@@ -71,20 +99,45 @@ const make = (options: MailAutomationOptions) =>
     const settings = yield* ServerSettingsStore;
     const triage = yield* MailTriage;
     const rules = yield* MailRules;
+    const agents = yield* AgentStore;
+    const threads = yield* AgentThreads;
     const replyLater = yield* ReplyLater;
+    const replyEntries = yield* ReplyLaterStore;
     const drafts = yield* ReplyDrafts;
     const usage = yield* AgentUsage;
     const config = yield* ServerConfig;
     const sync = yield* MailSync;
-    const lock = Semaphore.makeUnsafe(1);
+    const scope = yield* Effect.scope;
+    const locks = new Map<AccountId, Semaphore.Semaphore>();
+    const removedLock = Semaphore.makeUnsafe(1);
     const report = yield* SubscriptionRef.make<AutomationReport>({
       holds: new Map(),
-      working: false,
+      working: 0,
       lastTriageAt: null,
     });
 
-    const setWorking = (working: boolean) =>
-      SubscriptionRef.update(report, (current) => ({ ...current, working }));
+    const lockOf = (accountId: AccountId) => {
+      const existing = locks.get(accountId);
+      if (existing !== undefined) return existing;
+      const created = Semaphore.makeUnsafe(1);
+      locks.set(accountId, created);
+      return created;
+    };
+
+    const withEveryLock = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.gen(function* () {
+        const ids = (yield* store.listAccounts).map((account) => account.id).toSorted();
+        return yield* ids.reduceRight(
+          (inner, accountId) => lockOf(accountId).withPermits(1)(inner),
+          effect,
+        );
+      });
+
+    const setWorking = (change: number) =>
+      SubscriptionRef.update(report, (current) => ({
+        ...current,
+        working: current.working + change,
+      }));
 
     const recordHold = (accountId: AccountId, hold: AutomationHold | null) =>
       SubscriptionRef.update(report, (current) => {
@@ -134,17 +187,96 @@ const make = (options: MailAutomationOptions) =>
         ),
       );
 
-    const draftFor = (messageId: MessageId, provider: AgentProviderKind) =>
-      replyLater.add([messageId]).pipe(
-        Effect.flatMap((added) =>
-          Effect.forEach(
-            added.ids,
-            (id) => drafts.draft(id, provider, { unless: pausedFor(provider) }),
-            { discard: true },
-          ),
-        ),
-        Effect.catch((error) => Effect.logWarning("Automatic reply draft skipped", error.message)),
+    const prepareRuns = Effect.fn("MailAutomation.prepareRuns")(function* (batch: Batch) {
+      const current = (yield* settings.get).assistant.rules;
+      const prepared: Array<PreparedRun> = [];
+      for (const [ruleId, ids] of batch.runs) {
+        const rule = current.find((entry) => entry.id === ruleId);
+        if (rule === undefined || !rule.onNewMail || !ruleCovers(rule, batch.accountId)) continue;
+        const order = new Map(ids.map((id, index) => [id, index] as const));
+        const messages = (yield* store.getMessages(ids))
+          .map((message) => message.summary)
+          .toSorted((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+        if (messages.length === 0) continue;
+        prepared.push({
+          rule,
+          message: {
+            id: newItemId(),
+            jobId: NodeCrypto.randomUUID(),
+            text: ruleNewMailText(messages),
+            run: { ruleId, scope: { messageIds: messages.map((message) => message.id) } },
+            createdAt: now(),
+          },
+        });
+      }
+      return prepared;
+    });
+
+    const startCommitted = (threadId: ThreadId) =>
+      threads.startQueued(threadId, { newMailOnly: true }).pipe(
+        Effect.andThen(threads.queueChanged(threadId)),
+        Effect.catchCause((cause) => Effect.logWarning("Could not start a run on new mail", cause)),
       );
+
+    const commitBatch = Effect.fn("MailAutomation.commitBatch")(function* (
+      batch: Batch,
+      drafted: Array<Drafted>,
+    ) {
+      const runs = yield* prepareRuns(batch);
+      const entries = (yield* Effect.forEach(
+        batch.drafts.slice(-AUTO_DRAFT_BATCH),
+        replyLater.prepare,
+      )).flatMap((entry) => (Option.isSome(entry) ? [entry.value] : []));
+      const at = now();
+      const committed = yield* agents.queueLock.withPermits(1)(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            if (!(yield* store.setAutomationUid(batch.mailboxId, batch.past, batch.from)))
+              return Option.none();
+            if (batch.handled.length > 0) yield* store.markHandled(batch.accountId, batch.handled);
+            const threadIds: Array<ThreadId> = [];
+            for (const run of runs) {
+              const found = yield* agents.findRuleThread(run.rule.id);
+              const threadId = Option.isSome(found)
+                ? found.value.thread.id
+                : (yield* agents.insertThread({
+                    provider: batch.provider,
+                    mode: "approval-required",
+                    title: run.rule.name,
+                    contextMessageId: null,
+                    ruleId: run.rule.id,
+                  })).id;
+              yield* agents.enqueueJob(threadId, run.message);
+              threadIds.push(threadId);
+            }
+            const added: Array<Drafted> = [];
+            for (const entry of entries) {
+              const [id, created] = yield* replyLater.write(entry, at);
+              if (yield* replyEntries.setAutoDraftPending(id, batch.provider, at))
+                added.push({ id, provider: batch.provider, created });
+            }
+            const all = [...drafted, ...added];
+            const dropped = all.slice(0, -AUTO_DRAFT_BATCH);
+            yield* replyEntries.deleteAutoDraftEntries(
+              dropped.flatMap((draft) => (draft.created ? [draft.id] : [])),
+            );
+            yield* replyEntries.clearAutoDrafts(
+              dropped.flatMap((draft) => (draft.created ? [] : [draft.id])),
+            );
+            return Option.some({ threadIds, drafted: all.slice(-AUTO_DRAFT_BATCH) });
+          }),
+        ),
+      );
+      if (Option.isNone(committed)) return false;
+      drafted.splice(0, drafted.length, ...committed.value.drafted);
+      for (const threadId of new Set(committed.value.threadIds)) yield* startCommitted(threadId);
+      if (entries.length > 0) {
+        yield* replyLater.watchSent(batch.accountId);
+        yield* replyLater.check;
+        yield* replyLater.changed;
+      }
+      return true;
+    });
 
     const failedTurns = new Map<MailboxId, { readonly at: string; readonly count: number }>();
 
@@ -161,19 +293,18 @@ const make = (options: MailAutomationOptions) =>
 
     const step = Effect.fn("MailAutomation.step")(function* (
       accountId: AccountId,
-      drafts: Array<Draft>,
+      drafted: Array<Drafted>,
     ) {
       const inbox = yield* store.findMailboxByRole(accountId, "inbox");
       if (Option.isNone(inbox) || inbox.value.automationUid === null) return "done" as Step;
       const mailboxId = inbox.value.id;
       const position = { uid: inbox.value.automationUid, uidValidity: inbox.value.uidValidity };
-      const moveTo = (uid: number) => store.setAutomationUid(mailboxId, uid, position);
       const newer = yield* store.inboxMessagesAbove(mailboxId, position.uid);
       const newest = newer.at(-1);
       if (newest === undefined) return "done" as Step;
       const assistant = (yield* settings.get).assistant;
       if (!assistant.autoTriage) {
-        yield* moveTo(newest.uid);
+        yield* store.setAutomationUid(mailboxId, newest.uid, position);
         return "done" as Step;
       }
       const onNewMail = assistant.rules.filter(
@@ -193,7 +324,7 @@ const make = (options: MailAutomationOptions) =>
       const batch = found.slice(0, TRIAGE_BATCH);
       const last = batch.at(-1);
       if (last === undefined) {
-        yield* moveTo(newest.uid);
+        yield* store.setAutomationUid(mailboxId, newest.uid, position);
         return "done" as Step;
       }
       const more = found.length > batch.length;
@@ -205,8 +336,9 @@ const make = (options: MailAutomationOptions) =>
         yield* Effect.logInfo(`Automatic triage paused: ${reason}`);
         return { _tag: "usageLimit", pause: reason } as Step;
       }
-      const outcome = yield* setWorking(true).pipe(
-        Effect.andThen(
+      const outcome = yield* Effect.acquireUseRelease(
+        setWorking(1),
+        () =>
           triage.newMail(
             provider.value,
             batch.map((candidate) => ({
@@ -214,17 +346,26 @@ const make = (options: MailAutomationOptions) =>
               label: candidate.label,
             })),
           ),
-        ),
-        Effect.ensuring(setWorking(false)),
+        () => setWorking(-1),
       );
       if (outcome._tag === "unavailable") return { _tag: "agentError" } as Step;
+      const nothing = {
+        accountId,
+        mailboxId,
+        from: position,
+        past,
+        provider: provider.value,
+        handled: [],
+        runs: [],
+        drafts: [],
+      } satisfies Batch;
       if (outcome._tag === "failed") {
         if (!failedAgain(mailboxId, `${position.uidValidity}:${position.uid}`))
           return { _tag: "agentError" } as Step;
         yield* Effect.logWarning(
           `Automatic triage skipped ${batch.length} messages after ${TRIAGE_ATTEMPTS} failed turns`,
         );
-        yield* moveTo(past);
+        yield* commitBatch(nothing, drafted);
         return more ? ("more" as Step) : ("done" as Step);
       }
       failedTurns.delete(mailboxId);
@@ -232,13 +373,6 @@ const make = (options: MailAutomationOptions) =>
         ...current,
         lastTriageAt: new Date().toISOString() as IsoDateTime,
       }));
-      yield* moveTo(past);
-      yield* store.markHandled(
-        accountId,
-        batch.flatMap((candidate) =>
-          candidate.message.messageIdHeader === null ? [] : [candidate.message.messageIdHeader],
-        ),
-      );
 
       const picked = new Map<MailRuleId, Array<MessageId>>();
       for (const candidate of batch) {
@@ -246,35 +380,40 @@ const make = (options: MailAutomationOptions) =>
         const ruleId = outcome.answers.get(id)?.ruleId ?? null;
         if (ruleId !== null) picked.set(ruleId, [...(picked.get(ruleId) ?? []), id]);
       }
-      for (const rule of onNewMail) {
-        const ids = picked.get(rule.id);
-        if (ids === undefined) continue;
-        yield* rules
-          .runOnNewMail(rule.id, ids)
-          .pipe(
-            Effect.catch((error) =>
-              Effect.logWarning(`Rule ${rule.name} did not start on new mail`, error.message),
-            ),
-          );
-      }
-
-      if (assistant.autoDraft) {
-        for (const candidate of batch) {
-          const answer = outcome.answers.get(candidate.message.summary.id);
-          if (candidate.label && answer?.ruleId === null && answer.label?.category === "reply")
-            drafts.push({ id: candidate.message.summary.id, provider: provider.value });
-        }
-      }
+      const committed = yield* commitBatch(
+        {
+          ...nothing,
+          handled: batch.flatMap((candidate) =>
+            candidate.message.messageIdHeader === null ? [] : [candidate.message.messageIdHeader],
+          ),
+          runs: onNewMail.flatMap((rule) => {
+            const ids = picked.get(rule.id);
+            return ids === undefined ? [] : [[rule.id, ids] as const];
+          }),
+          drafts: assistant.autoDraft
+            ? batch.flatMap((candidate) => {
+                const answer = outcome.answers.get(candidate.message.summary.id);
+                return candidate.label &&
+                  answer?.ruleId === null &&
+                  answer.label?.category === "reply"
+                  ? [candidate.message.summary.id]
+                  : [];
+              })
+            : [],
+        },
+        drafted,
+      );
+      if (!committed) return "more" as Step;
       return more ? ("more" as Step) : ("done" as Step);
     });
 
     const check = (accountId: AccountId) =>
-      lock.withPermits(1)(
+      lockOf(accountId).withPermits(1)(
         Effect.gen(function* () {
-          const drafts: Array<Draft> = [];
+          const drafted: Array<Drafted> = [];
           yield* Effect.gen(function* () {
             let result: Step = "more";
-            while (result === "more") result = yield* step(accountId, drafts);
+            while (result === "more") result = yield* step(accountId, drafted);
             yield* recordHold(accountId, result === "done" ? null : result);
           }).pipe(
             Effect.onError((cause) =>
@@ -284,17 +423,44 @@ const make = (options: MailAutomationOptions) =>
             ),
             Effect.ensuring(
               Effect.suspend(() =>
-                Effect.forEach(
-                  drafts.slice(-AUTO_DRAFT_BATCH),
-                  (draft) => draftFor(draft.id, draft.provider),
-                  { discard: true },
-                ),
+                drafted.length === 0 ? Effect.void : drafts.queueAutomatic(drafted),
               ),
             ),
           );
           yield* rules.resumeHeld;
         }),
       );
+
+    const checkSafely = (accountId: AccountId) =>
+      check(accountId).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("Mail automation check failed", cause)),
+      );
+
+    const requested = new Map<AccountId, boolean>();
+
+    const checkUntilCalm = (accountId: AccountId): Effect.Effect<void> =>
+      checkSafely(accountId).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            if (requested.get(accountId) !== true) {
+              requested.delete(accountId);
+              return Effect.void;
+            }
+            requested.set(accountId, false);
+            return checkUntilCalm(accountId);
+          }),
+        ),
+      );
+
+    const checkSoon = (accountId: AccountId) =>
+      Effect.suspend(() => {
+        if (requested.has(accountId)) {
+          requested.set(accountId, true);
+          return Effect.void;
+        }
+        requested.set(accountId, false);
+        return Effect.forkIn(checkUntilCalm(accountId), scope).pipe(Effect.asVoid);
+      });
 
     const changes = yield* settings.subscribe;
     let triageOn = (yield* settings.get).assistant.autoTriage;
@@ -304,20 +470,15 @@ const make = (options: MailAutomationOptions) =>
           const wasOn = triageOn;
           triageOn = next.assistant.autoTriage;
           if (wasOn || !triageOn) return;
-          yield* lock.withPermits(1)(store.clearAutomationUids);
+          yield* withEveryLock(store.clearAutomationUids);
           for (const account of yield* store.listAccounts) yield* sync.trigger(account.id);
         }),
       ),
       Effect.forkScoped,
     );
 
-    const checkSafely = (accountId: AccountId) =>
-      check(accountId).pipe(
-        Effect.catchCause((cause) => Effect.logWarning("Mail automation check failed", cause)),
-      );
-
     const checkAll = Effect.gen(function* () {
-      for (const account of yield* store.listAccounts) yield* checkSafely(account.id);
+      for (const account of yield* store.listAccounts) yield* checkSoon(account.id);
     });
 
     const syncedSinceStart = new Set<AccountId>();
@@ -328,7 +489,7 @@ const make = (options: MailAutomationOptions) =>
         if (status._tag !== "idle" || status.lastSyncedAt === null) continue;
         if (Date.parse(status.lastSyncedAt) < config.startedAt.getTime()) continue;
         syncedSinceStart.add(account.id);
-        yield* checkSafely(account.id);
+        yield* checkSoon(account.id);
       }
     });
 
@@ -336,10 +497,10 @@ const make = (options: MailAutomationOptions) =>
       Stream.runForEach((event) => {
         switch (event._tag) {
           case "MessagesChanged":
-            return checkSafely(event.accountId);
+            return checkSoon(event.accountId);
           case "AccountsChanged":
             return checkFirstSyncs.pipe(
-              Effect.andThen(lock.withPermits(1)(forgetRemoved)),
+              Effect.andThen(removedLock.withPermits(1)(forgetRemoved)),
               Effect.catchCause((cause) =>
                 Effect.logWarning("Mail automation check failed", cause),
               ),

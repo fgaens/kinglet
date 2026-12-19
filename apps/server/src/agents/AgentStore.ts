@@ -195,24 +195,59 @@ const make = Effect.gen(function* () {
       )
       .pipe(orDie);
 
-  const queuedMessage = (text: string, run?: RuleRun): QueuedMessage => ({
+  const queuedMessage = (text: string, run?: RuleRun, jobId?: string): QueuedMessage => ({
     id: newItemId(),
+    ...(jobId === undefined ? {} : { jobId }),
     text,
     ...(run === undefined ? {} : { run }),
     createdAt: now(),
   });
 
-  const enqueue = (id: ThreadId, text: string, run?: RuleRun) =>
+  const queuedJob = (queue: ReadonlyArray<QueuedMessage>, jobId: string | undefined) =>
+    jobId === undefined ? undefined : queue.find((message) => message.jobId === jobId);
+
+  const enqueue = (id: ThreadId, text: string, run?: RuleRun, jobId?: string) =>
     updateQueue(id, (queue) => {
-      const message = queuedMessage(text, run);
+      const existing = queuedJob(queue, jobId);
+      if (existing !== undefined) return [existing, queue] as const;
+      const message = queuedMessage(text, run, jobId);
       return [message, [...queue, message]] as const;
     });
 
-  const enqueueFirst = (id: ThreadId, text: string, run?: RuleRun) =>
+  const enqueueFirst = (id: ThreadId, text: string, run?: RuleRun, jobId?: string) =>
     updateQueue(id, (queue) => {
-      const message = queuedMessage(text, run);
+      const existing = queuedJob(queue, jobId);
+      if (existing !== undefined) return [existing, queue] as const;
+      const message = queuedMessage(text, run, jobId);
       return [message, [message, ...queue]] as const;
     });
+
+  const enqueueJob = (id: ThreadId, message: QueuedMessage & { readonly jobId: string }) =>
+    Effect.gen(function* () {
+      const queue = yield* readQueue(id);
+      if (queuedJob(queue, message.jobId) !== undefined) return false;
+      yield* writeQueue(id, [...queue, message]);
+      return true;
+    }).pipe(orDie);
+
+  const takeQueued = (id: ThreadId, queuedId: ThreadItemId, item: ThreadItem) =>
+    queueLock
+      .withPermits(1)(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const queue = yield* readQueue(id);
+            if (!queue.some((message) => message.id === queuedId)) return false;
+            yield* writeQueue(
+              id,
+              queue.filter((message) => message.id !== queuedId),
+            );
+            yield* putItem(id, item);
+            yield* setStatus(id, { _tag: "running" });
+            return true;
+          }),
+        ),
+      )
+      .pipe(orDie);
 
   const peekQueued = (id: ThreadId) =>
     readQueue(id).pipe(
@@ -313,8 +348,11 @@ const make = Effect.gen(function* () {
     setRule,
     getUsageState,
     setUsageState,
+    queueLock,
     enqueue,
     enqueueFirst,
+    enqueueJob,
+    takeQueued,
     peekQueued,
     listQueued,
     unqueue,

@@ -56,11 +56,13 @@ None.
 ## Impact
 
 - `apps/server`: migration `0026_durable_handoff` adds `triage_rule_picks` and
-  `reply_later.draft_auto`. `MailAutomation` gains `commitBatch` and a per-account lock.
-  `AgentStore` gains a transactional enqueue with job-id dedupe and exposes its queue lock.
-  `AgentThreads` records outcomes, skips ended runs on recovery and offers a `runEnded` stream.
-  `MailTriage` stores every pick. `ReplyDrafts` queues pending drafts again at startup.
-  `MailRules.runOnNewMail` is removed.
+  `reply_later.draft_auto`. `MailAutomation` gains `commitBatch`, a per-account lock and checks
+  that run per account. `AgentStore` gains a transactional enqueue with job-id dedupe, a
+  transactional take from the queue, and exposes its queue lock. `AgentThreads` records outcomes,
+  skips ended runs on recovery and offers a `runEnded` stream. `MailTriage` stores every pick.
+  `ReplyLater` splits adding into a read and a write so the write can join the commit.
+  `ReplyDrafts` queues pending drafts again at startup and owns the usage guard of automatic
+  drafts. `MailRules.runOnNewMail` is removed. `Environment` reads the automation's working count.
 - `packages/contracts`: `QueuedMessage` gains an optional `jobId`. The `UserMessage` and `Notice`
-  items gain optional `jobId` and `outcome`. No RPC changes.
+  items gain optional `jobId` and `outcome` (`RunOutcome`). No RPC changes.
 - `apps/web`, `apps/desktop`: no change.

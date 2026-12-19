@@ -17,6 +17,14 @@ import { ReplyLaterStore, conversationHeaders, type ReplyLaterRow } from "./Repl
 
 const now = () => new Date().toISOString() as IsoDateTime;
 
+export interface PreparedEntry {
+  readonly accountId: AccountId;
+  readonly headers: ReadonlyArray<string>;
+  readonly subject: string;
+  readonly fromName: string;
+  readonly fromAddress: string;
+}
+
 const make = Effect.gen(function* () {
   const store = yield* MailStore;
   const entries = yield* ReplyLaterStore;
@@ -54,34 +62,52 @@ const make = Effect.gen(function* () {
       yield* sync.trigger(accountId);
     });
 
-  const addOne = (messageId: MessageId, addedAt: IsoDateTime) =>
+  const prepare = (messageId: MessageId) =>
     Effect.gen(function* () {
       const found = yield* store.getMessage(messageId);
-      if (Option.isNone(found)) return Option.none<readonly [ReplyLaterId, boolean]>();
+      if (Option.isNone(found)) return Option.none<PreparedEntry>();
       const message = found.value;
       const body = yield* store.getBody(messageId);
       const headers = conversationHeaders(
         message,
         Option.match(body, { onNone: () => [], onSome: (value) => value.references }),
       );
-      if (headers.length === 0) return Option.none<readonly [ReplyLaterId, boolean]>();
-      const accountId = message.summary.accountId;
-      const existing = yield* entries.findEntry(accountId, headers);
+      if (headers.length === 0) return Option.none<PreparedEntry>();
+      const from = message.summary.from[0];
+      return Option.some<PreparedEntry>({
+        accountId: message.summary.accountId,
+        headers,
+        subject: message.summary.subject,
+        fromName: from?.name ?? "",
+        fromAddress: from?.address ?? "",
+      });
+    });
+
+  const write = (entry: PreparedEntry, addedAt: IsoDateTime) =>
+    Effect.gen(function* () {
+      const existing = yield* entries.findEntry(entry.accountId, entry.headers);
       const id = Option.getOrElse(existing, () => NodeCrypto.randomUUID() as ReplyLaterId);
       if (Option.isNone(existing)) {
-        const from = message.summary.from[0];
         yield* entries.insertEntry({
           id,
-          accountId,
-          subject: message.summary.subject,
-          fromName: from?.name ?? "",
-          fromAddress: from?.address ?? "",
+          accountId: entry.accountId,
+          subject: entry.subject,
+          fromName: entry.fromName,
+          fromAddress: entry.fromAddress,
           addedAt,
         });
       }
-      yield* entries.addHeaders(id, headers);
-      yield* watchSent(accountId);
-      return Option.some([id, Option.isNone(existing)] as const);
+      yield* entries.addHeaders(id, entry.headers);
+      return [id, Option.isNone(existing)] as const;
+    });
+
+  const addOne = (messageId: MessageId, addedAt: IsoDateTime) =>
+    Effect.gen(function* () {
+      const prepared = yield* prepare(messageId);
+      if (Option.isNone(prepared)) return Option.none<readonly [ReplyLaterId, boolean]>();
+      const added = yield* write(prepared.value, addedAt);
+      yield* watchSent(prepared.value.accountId);
+      return Option.some(added);
     });
 
   const add = Effect.fn("ReplyLater.add")(function* (messageIds: ReadonlyArray<MessageId>) {
@@ -183,7 +209,7 @@ const make = Effect.gen(function* () {
     });
   }).pipe(Effect.withSpan("ReplyLater.list"));
 
-  return { add, remove, list, check, changed };
+  return { add, remove, list, check, changed, prepare, write, watchSent };
 });
 
 export class ReplyLater extends Context.Service<ReplyLater, Effect.Success<typeof make>>()(

@@ -10,8 +10,10 @@ import {
   type ApprovalDecision,
   type CreateThreadInput,
   type MailRule,
+  type QueuedMessage,
   type MessageId,
   type RuleRun,
+  type RunOutcome,
   type ThreadDetail,
   type ThreadId,
   type ThreadItem,
@@ -68,6 +70,12 @@ export interface FailedRun {
   readonly message: string;
 }
 
+export interface EndedRun {
+  readonly jobId: string;
+  readonly threadId: ThreadId;
+  readonly outcome: RunOutcome;
+}
+
 interface PendingApproval {
   readonly threadId: ThreadId;
   readonly item: Extract<ThreadItem, { _tag: "Approval" }>;
@@ -89,6 +97,7 @@ interface ReadyRun {
 interface Turn {
   readonly text: string;
   readonly run: ReadyRun | null;
+  readonly jobId: string | null;
 }
 
 interface Skipped {
@@ -139,6 +148,7 @@ const make = Effect.gen(function* () {
   const shutdown = { closing: false };
   const signal = yield* ShutdownSignal;
   const failedRuns = yield* PubSub.unbounded<FailedRun>();
+  const endedRuns = yield* PubSub.unbounded<EndedRun>();
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       shutdown.closing = true;
@@ -255,13 +265,36 @@ const make = Effect.gen(function* () {
     return tag === "running" || tag === "awaitingApproval" || tag === "awaitingAnswer";
   };
 
+  const userMessage = (turn: Turn): ThreadItem => ({
+    _tag: "UserMessage",
+    id: newItemId(),
+    text: turn.text,
+    ...(turn.run === null ? {} : { run: turn.run.run }),
+    ...(turn.jobId === null ? {} : { jobId: turn.jobId }),
+    createdAt: now(),
+  });
+
   const recordUserMessage = (threadId: ThreadId, turn: Turn) =>
-    store.putItem(threadId, {
-      _tag: "UserMessage",
-      id: newItemId(),
-      text: turn.text,
-      ...(turn.run === null ? {} : { run: turn.run.run }),
-      createdAt: now(),
+    store.putItem(threadId, userMessage(turn));
+
+  const runEnded = (threadId: ThreadId, jobId: string, outcome: RunOutcome) =>
+    PubSub.publish(endedRuns, { jobId, threadId, outcome }).pipe(Effect.asVoid);
+
+  const endRun = (
+    threadId: ThreadId,
+    outcome: "succeeded" | "failed" | "cancelled",
+    turn: Turn | null,
+  ) =>
+    Effect.gen(function* () {
+      if (turn !== null && turn.jobId === null) return;
+      const last = (yield* store.listItems(threadId)).findLast(
+        (item) => item._tag === "UserMessage",
+      );
+      if (last?._tag !== "UserMessage" || last.jobId === undefined || last.outcome !== undefined)
+        return;
+      if (turn !== null && last.jobId !== turn.jobId) return;
+      yield* store.putItem(threadId, { ...last, outcome });
+      yield* runEnded(threadId, last.jobId, outcome);
     });
 
   const usable = (status: { readonly installed: boolean; readonly authenticated: boolean }) =>
@@ -339,24 +372,31 @@ const make = Effect.gen(function* () {
       });
     });
 
-  const prepare = (message: { readonly text: string; readonly run?: RuleRun | undefined }) =>
+  const prepare = (message: {
+    readonly text: string;
+    readonly run?: RuleRun | undefined;
+    readonly jobId?: string | undefined;
+  }) =>
     Effect.gen(function* () {
       const { text, run } = message;
-      if (run === undefined) return ready({ text, run: null });
+      const jobId = message.jobId ?? null;
+      if (run === undefined) return ready({ text, run: null, jobId });
       const checked = yield* checkRun(run);
-      return checked._tag === "skipped" ? checked : ready({ text, run: checked.run });
+      return checked._tag === "skipped" ? checked : ready({ text, run: checked.run, jobId });
     });
 
-  const skip = (threadId: ThreadId, text: string, skipped: Skipped) =>
+  const skip = (threadId: ThreadId, message: QueuedMessage, skipped: Skipped) =>
     Effect.gen(function* () {
       yield* store.putItem(threadId, {
         _tag: "Notice",
         id: newItemId(),
         level: "info",
-        text: `"${text}" did not start: ${skipped.reason}.`,
+        text: `"${message.text}" did not start: ${skipped.reason}.`,
+        ...(message.jobId === undefined ? {} : { jobId: message.jobId, outcome: "skipped" }),
         createdAt: now(),
       });
       if (skipped.ruleGone) yield* store.setRule(threadId, null);
+      if (message.jobId !== undefined) yield* runEnded(threadId, message.jobId, "skipped");
     });
 
   const withUsableProvider = (stored: StoredThread) =>
@@ -417,12 +457,13 @@ const make = Effect.gen(function* () {
           yield* store.setStatus(threadId, ended);
           return Option.none<Turn>();
         }
-        if (Option.isNone(yield* store.unqueue(threadId, head.value.id))) continue;
         if (prepared._tag === "skipped") {
-          yield* skip(threadId, head.value.text, prepared);
+          if (Option.isNone(yield* store.unqueue(threadId, head.value.id))) continue;
+          yield* skip(threadId, head.value, prepared);
           continue;
         }
-        yield* recordUserMessage(threadId, prepared.turn);
+        if (!(yield* store.takeQueued(threadId, head.value.id, userMessage(prepared.turn))))
+          continue;
         return Option.some(prepared.turn);
       }
     });
@@ -441,6 +482,7 @@ const make = Effect.gen(function* () {
         text: notice,
         createdAt: now(),
       });
+      yield* endRun(threadId, "cancelled", null);
       yield* store.setStatus(threadId, { _tag: "idle" });
       yield* changed(threadId);
       yield* events.publish({ _tag: "ThreadsChanged" });
@@ -648,7 +690,8 @@ const make = Effect.gen(function* () {
           .pipe(
             Stream.runForEach(handle),
             Effect.matchCauseEffect({
-              onSuccess: () => moveOn({ _tag: "idle" }),
+              onSuccess: () =>
+                endRun(threadId, "succeeded", turn).pipe(Effect.andThen(moveOn({ _tag: "idle" }))),
               onFailure: (cause) => {
                 if (Cause.hasInterruptsOnly(cause)) {
                   if (cutOffByShutdown(turn)) return Effect.succeed(Option.none<Turn>());
@@ -660,6 +703,7 @@ const make = Effect.gen(function* () {
                       text: "Stopped",
                       createdAt: now(),
                     });
+                    yield* endRun(threadId, "cancelled", turn);
                     yield* settle({ _tag: "idle" });
                     return Option.none<Turn>();
                   });
@@ -679,6 +723,7 @@ const make = Effect.gen(function* () {
                     text: message,
                     createdAt: now(),
                   });
+                  yield* endRun(threadId, "failed", turn);
                   if (run !== null) {
                     const next = yield* moveOn({ _tag: "error", message });
                     if (Option.isSome(next))
@@ -701,6 +746,7 @@ const make = Effect.gen(function* () {
                       text: "Stopped",
                       createdAt: now(),
                     });
+                    yield* endRun(threadId, "cancelled", turn);
                     yield* settle({ _tag: "idle" });
                   }),
             ),
@@ -774,9 +820,12 @@ const make = Effect.gen(function* () {
       title: threadTitle(input.text, subject),
       contextMessageId: input.contextMessageId,
     });
-    yield* startTurn({ thread, providerSessionId: null }, { text: input.text, run: null }, [], {
-      record: true,
-    });
+    yield* startTurn(
+      { thread, providerSessionId: null },
+      { text: input.text, run: null, jobId: null },
+      [],
+      { record: true },
+    );
     return Option.getOrElse(
       Option.map(yield* store.getThread(thread.id), (s) => s.thread),
       () => thread,
@@ -798,9 +847,14 @@ const make = Effect.gen(function* () {
           return yield* queueChanged(threadId);
         }
         yield* requireAvailable(stored.thread.provider);
-        yield* startTurn(stored, { text, run: null }, yield* store.listItems(threadId), {
-          record: true,
-        });
+        yield* startTurn(
+          stored,
+          { text, run: null, jobId: null },
+          yield* store.listItems(threadId),
+          {
+            record: true,
+          },
+        );
       }),
     );
   });
@@ -813,6 +867,19 @@ const make = Effect.gen(function* () {
     const removed = yield* store.unqueue(threadId, queuedId);
     if (Option.isNone(removed)) {
       return yield* new AgentError({ reason: "notFound", message: "This message is not queued" });
+    }
+    const { jobId, text } = removed.value;
+    if (jobId !== undefined) {
+      yield* store.putItem(threadId, {
+        _tag: "Notice",
+        id: newItemId(),
+        level: "info",
+        text: `"${text}" was removed from the queue.`,
+        jobId,
+        outcome: "cancelled",
+        createdAt: now(),
+      });
+      yield* runEnded(threadId, jobId, "cancelled");
     }
     yield* queueChanged(threadId);
   });
@@ -840,7 +907,7 @@ const make = Effect.gen(function* () {
         }
         const prepared = yield* prepare(removed.value);
         if (prepared._tag === "skipped") {
-          yield* skip(threadId, removed.value.text, prepared);
+          yield* skip(threadId, removed.value, prepared);
           return yield* queueChanged(threadId);
         }
         yield* startTurn(stored, prepared.turn, yield* store.listItems(threadId), {
@@ -871,6 +938,10 @@ const make = Effect.gen(function* () {
         reason: "notFound",
         message: `This run cannot be repeated: ${prepared.reason}`,
       });
+    }
+    if (message.outcome !== undefined) {
+      const { outcome: _ended, ...again } = message;
+      yield* store.putItem(threadId, again);
     }
     let current = stored;
     if (provider !== stored.thread.provider) {
@@ -945,7 +1016,12 @@ const make = Effect.gen(function* () {
       const last = (yield* store.listItems(threadId)).findLast(
         (item) => item._tag === "UserMessage",
       );
-      if (last !== undefined && last._tag === "UserMessage" && last.run !== undefined) {
+      if (
+        last !== undefined &&
+        last._tag === "UserMessage" &&
+        last.run !== undefined &&
+        last.outcome === undefined
+      ) {
         const again = yield* repeatable(last.run, last.text);
         yield* store.putItem(threadId, {
           _tag: "Notice",
@@ -954,10 +1030,14 @@ const make = Effect.gen(function* () {
           text: Option.isSome(again)
             ? "Kinglet was closed during this run, so it starts again."
             : `"${last.text}" did not start again: its messages are gone.`,
+          ...(Option.isNone(again) && last.jobId !== undefined
+            ? { jobId: last.jobId, outcome: "skipped" as const }
+            : {}),
           createdAt: now(),
         });
         if (Option.isSome(again))
-          yield* store.enqueueFirst(threadId, again.value.text, again.value.run);
+          yield* store.enqueueFirst(threadId, again.value.text, again.value.run, last.jobId);
+        else if (last.jobId !== undefined) yield* runEnded(threadId, last.jobId, "skipped");
         yield* changed(threadId);
       }
       resumed.push(threadId);
@@ -1016,7 +1096,7 @@ const make = Effect.gen(function* () {
         if (Option.isNone(stored)) return yield* noAgentForRules();
         yield* startTurn(
           stored.value,
-          { text, run: checked.run },
+          { text, run: checked.run, jobId: null },
           yield* store.listItems(threadId),
           {
             record: true,
@@ -1122,10 +1202,12 @@ const make = Effect.gen(function* () {
     answer,
     startRun,
     startQueued,
+    queueChanged,
     resumeHeld,
     resumeInterrupted,
     syncRules,
     failedRuns: Stream.fromPubSub(failedRuns),
+    runEnded: Stream.fromPubSub(endedRuns),
     delete: remove,
     get,
   };

@@ -3,7 +3,7 @@
 ### Requirement: Selected work survives a restart
 After a triage turn on new mail, the server SHALL commit in one transaction: the automation cursor,
 the handled Message-IDs, a queue entry with a new job id for each picked rule run, and Reply Later
-with a pending draft for each automatic reply draft. If the inbox was renumbered or the cursor moved
+with a pending draft for each automatic reply draft, at most the 10 newest of a check. If the inbox was renumbered or the cursor moved
 meanwhile, it SHALL commit nothing and plan again. The server SHALL store the rule the agent picked
 for every message it asked about, also for mail that gets no label, so that planning again after a
 crash or a rollback asks the agent nothing it already answered. A picked rule that no longer

@@ -12,6 +12,7 @@ import type {
 } from "@kinglet/contracts";
 import { Deferred, Effect, Layer, type Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
+import { SqlClient } from "effect/sql";
 import { describe, expect } from "vitest";
 import { AgentMcp } from "../src/agents/AgentMcp.ts";
 import {
@@ -36,6 +37,7 @@ const jane = { name: "Jane Doe", address: "jane@example.com" };
 const news = { name: "Weekly News", address: "news@example.org" };
 const privacy = { name: "Example Privacy Team", address: "privacy@example.com" };
 const prizes = { name: "Prize Desk", address: "prizes@example.net" };
+const bank = { name: "Example Bank", address: "statements@example.com" };
 
 const deletion: MailRule = {
   id: "rule-deletion" as MailRuleId,
@@ -209,7 +211,7 @@ const switched = Effect.sleep("300 millis");
 
 const withRulesOnNewMail = <A, E>(
   rules: RuleAgent,
-  body: (harness: Harness) => Effect.Effect<A, E, Scope.Scope | MailStore>,
+  body: (harness: Harness) => Effect.Effect<A, E, Scope.Scope | MailStore | SqlClient.SqlClient>,
   options: {
     readonly fake?: FakeMailServer;
     readonly home?: string;
@@ -1077,6 +1079,403 @@ describe("notifications for runs on new mail", () => {
           expect(finished.title).toBe("Newsletters");
         }),
       );
+    },
+    20_000,
+  );
+});
+
+const holdTriage = (rules: RuleAgent) => {
+  const release = Deferred.makeUnsafe<void>();
+  const answer = rules.agent.script;
+  rules.agent.script = (turn, n) =>
+    isTriage(turn) && rules.triageTurns().length === 1
+      ? Stream.unwrap(Deferred.await(release).pipe(Effect.as(answer(turn, n))))
+      : answer(turn, n);
+  return Deferred.succeed(release, undefined);
+};
+
+const failQueueWrites = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TEMP TRIGGER fail_queue_writes BEFORE UPDATE OF queue_json ON threads
+    BEGIN SELECT RAISE(ABORT, 'Injected failure'); END
+  `;
+});
+
+const inboxOf = (harness: Harness) =>
+  Effect.gen(function* () {
+    const store = yield* MailStore;
+    const [account] = yield* harness.client["accounts.list"]();
+    const inbox = yield* store.findMailboxByRole(account!.id, "inbox");
+    if (inbox._tag === "None") return yield* Effect.die("no inbox");
+    return inbox.value;
+  });
+
+const handledIds = (harness: Harness) =>
+  Effect.gen(function* () {
+    const store = yield* MailStore;
+    const inbox = yield* inboxOf(harness);
+    return [...(yield* store.handledInboxIdsAbove(inbox.id, 0))];
+  });
+
+describe("the hand-off from triage to rules and drafts", () => {
+  it.live(
+    "stores the rule picked for Feed, Paper Trail and screened mail and plans again without a turn",
+    () => {
+      const rules = ruleAgent({
+        "This week in news": { rule: newsletters.id },
+        "Your statement": {},
+        "Your account has been deleted": { rule: deletion.id },
+      });
+      const fake = new FakeMailServer();
+      fake.deliver("INBOX", "Already there", { from: jane });
+      fake.deliver("INBOX", "Last week in news", { from: news });
+      fake.deliver("INBOX", "Last statement", { from: bank });
+      return withRulesOnNewMail(
+        rules,
+        (harness) =>
+          Effect.gen(function* () {
+            const { client } = harness;
+            const store = yield* MailStore;
+            const sql = yield* SqlClient.SqlClient;
+            yield* client["settings.update"]({ patch: { screener: { enabled: true } } });
+            yield* eventually(
+              client["screener.summary"]().pipe(
+                Effect.map((summary) => (summary.grandfathered > 0 ? true : undefined)),
+              ),
+            );
+            yield* client["senders.setDestination"]({
+              addresses: [news.address],
+              destination: "feed",
+            });
+            yield* client["senders.setDestination"]({
+              addresses: [bank.address],
+              destination: "paperTrail",
+            });
+            yield* failQueueWrites;
+            yield* harness.saveRules([deletion, newsletters]);
+            yield* harness.arrive([
+              ["This week in news", { from: news }],
+              ["Your statement", { from: bank }],
+              ["Your account has been deleted", { from: privacy }],
+            ]);
+            const ids = yield* Effect.forEach(
+              ["This week in news", "Your statement", "Your account has been deleted"],
+              harness.idOf,
+            );
+            const picks = yield* eventually(
+              store
+                .rulePicksAmong(ids)
+                .pipe(Effect.map((found) => (found.size === 3 ? found : undefined))),
+            );
+            expect(ids.map((id) => picks.get(id))).toEqual([newsletters.id, "", deletion.id]);
+            expect(emailsOf(rules.triageTurns()[0]).map((email) => email.subject)).toEqual([
+              "This week in news",
+              "Your statement",
+              "Your account has been deleted",
+            ]);
+            yield* Effect.sleep("500 millis");
+            expect(rules.triageTurns()).toHaveLength(1);
+            expect(rules.runTurns()).toHaveLength(0);
+            expect(yield* client["threads.list"]()).toEqual([]);
+            for (const subject of ["This week in news", "Your statement"])
+              expect(yield* harness.labelOf(subject)).toBeUndefined();
+
+            yield* sql`DROP TRIGGER fail_queue_writes`;
+            yield* harness.runTurn(2);
+            yield* settle;
+            expect(rules.triageTurns()).toHaveLength(1);
+            expect(rules.runTurns().map(runIdsOf).toSorted()).toEqual(
+              [[ids[0]], [ids[2]]].toSorted(),
+            );
+          }),
+        { fake, app: { automationRecheck: "100 millis" } },
+      );
+    },
+    20_000,
+  );
+
+  it.live(
+    "commits the cursor, the handled mail, the runs and the drafts together or not at all",
+    () => {
+      const rules = ruleAgent({
+        "This week in news": { rule: newsletters.id },
+        "Lunch on Friday?": { category: "reply" },
+      });
+      return withRulesOnNewMail(
+        rules,
+        (harness) =>
+          Effect.gen(function* () {
+            const { client } = harness;
+            const sql = yield* SqlClient.SqlClient;
+            yield* client["settings.update"]({ patch: { assistant: { autoDraft: true } } });
+            yield* client["senders.setDestination"]({
+              addresses: [news.address],
+              destination: "feed",
+            });
+            yield* harness.saveRules([newsletters]);
+            const before = (yield* inboxOf(harness)).automationUid;
+            yield* sql`
+              CREATE TEMP TRIGGER fail_drafts BEFORE UPDATE OF draft_status ON reply_later
+              WHEN NEW.draft_status = 'pending'
+              BEGIN SELECT RAISE(ABORT, 'Injected failure'); END
+            `;
+            yield* harness.arrive([
+              ["This week in news", { from: news }],
+              ["Lunch on Friday?", { from: jane }],
+            ]);
+            yield* eventually(
+              Effect.sync(() => (rules.triageTurns().length === 1 ? true : undefined)),
+            );
+            yield* Effect.sleep("400 millis");
+            expect((yield* inboxOf(harness)).automationUid).toBe(before);
+            expect(yield* handledIds(harness)).toEqual([]);
+            expect(yield* client["threads.list"]()).toEqual([]);
+            expect(yield* client["replyLater.list"]()).toEqual([]);
+            expect(rules.runTurns()).toHaveLength(0);
+            expect(rules.draftTurns()).toHaveLength(0);
+
+            yield* sql`DROP TRIGGER fail_drafts`;
+            const run = yield* harness.runTurn(1);
+            const newsId = yield* harness.idOf("This week in news");
+            const lunchId = yield* harness.idOf("Lunch on Friday?");
+            expect(runIdsOf(run)).toEqual([newsId]);
+            const drafted = yield* eventually(
+              client["replyLater.list"]().pipe(
+                Effect.map((list) => (list[0]?.draft?.status === "ready" ? list : undefined)),
+              ),
+            );
+            expect(drafted.map((entry) => entry.subject)).toEqual(["Lunch on Friday?"]);
+            expect((yield* handledIds(harness)).toSorted()).toEqual([newsId, lunchId].toSorted());
+            expect((yield* inboxOf(harness)).automationUid).toBeGreaterThan(before ?? 0);
+            expect(rules.triageTurns()).toHaveLength(1);
+          }),
+        { app: { automationRecheck: "100 millis" } },
+      );
+    },
+    20_000,
+  );
+
+  it.live(
+    "commits nothing when the cursor moved during the turn and plans again without one",
+    () => {
+      const rules = ruleAgent({
+        "News 1": { rule: newsletters.id },
+        "News 2": { rule: newsletters.id },
+      });
+      const release = holdTriage(rules);
+      return withRulesOnNewMail(rules, (harness) =>
+        Effect.gen(function* () {
+          const store = yield* MailStore;
+          yield* harness.saveRules([newsletters]);
+          yield* harness.arrive([
+            ["News 1", { from: news }],
+            ["News 2", { from: news }],
+          ]);
+          yield* eventually(
+            Effect.sync(() => (rules.triageTurns().length === 1 ? true : undefined)),
+          );
+          const inbox = yield* inboxOf(harness);
+          const first = (yield* store.inboxMessagesAbove(inbox.id, 0)).find(
+            (message) => message.summary.subject === "News 1",
+          );
+          const moved = yield* store.setAutomationUid(inbox.id, first!.uid, {
+            uid: inbox.automationUid!,
+            uidValidity: inbox.uidValidity,
+          });
+          expect(moved).toBe(true);
+          yield* release;
+
+          const run = yield* harness.runTurn(1);
+          const second = yield* harness.idOf("News 2");
+          expect(runIdsOf(run)).toEqual([second]);
+          yield* settle;
+          expect(rules.triageTurns()).toHaveLength(1);
+          expect(rules.runTurns()).toHaveLength(1);
+          expect(yield* handledIds(harness)).toEqual([second]);
+        }),
+      );
+    },
+  );
+
+  it.live(
+    "counts mail as handled without a run when its rule was deleted before the commit",
+    () => {
+      const rules = ruleAgent({ "This week in news": { rule: newsletters.id } });
+      const release = holdTriage(rules);
+      return withRulesOnNewMail(
+        rules,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* harness.saveRules([newsletters]);
+            yield* harness.arrive([["This week in news", { from: news }]]);
+            yield* eventually(
+              Effect.sync(() => (rules.triageTurns().length === 1 ? true : undefined)),
+            );
+            yield* harness.saveRules([]);
+            yield* release;
+            const id = yield* harness.idOf("This week in news");
+            const store = yield* MailStore;
+            const inbox = yield* inboxOf(harness);
+            yield* eventually(
+              store
+                .handledInboxIdsAbove(inbox.id, 0)
+                .pipe(Effect.map((ids) => (ids.has(id) ? true : undefined))),
+            );
+            yield* harness.saveRules([newsletters]);
+            yield* Effect.sleep("400 millis");
+            expect(rules.triageTurns()).toHaveLength(1);
+            expect(rules.runTurns()).toHaveLength(0);
+            expect(yield* harness.client["threads.list"]()).toEqual([]);
+          }),
+        { app: { automationRecheck: "100 millis" } },
+      );
+    },
+  );
+
+  it.live(
+    "runs the rule once and asks no new turn after a crash before the commit",
+    () => {
+      const home = makeTempHome();
+      const fake = new FakeMailServer();
+      fake.deliver("INBOX", "Already there", { from: jane });
+      const rules = ruleAgent({ "This week in news": { rule: newsletters.id } });
+      return Effect.gen(function* () {
+        const id = yield* withRulesOnNewMail(
+          rules,
+          (harness) =>
+            Effect.gen(function* () {
+              yield* harness.client["senders.setDestination"]({
+                addresses: [news.address],
+                destination: "feed",
+              });
+              yield* failQueueWrites;
+              yield* harness.saveRules([newsletters]);
+              yield* harness.arrive([["This week in news", { from: news }]]);
+              yield* eventually(
+                Effect.sync(() => (rules.triageTurns().length === 1 ? true : undefined)),
+              );
+              yield* settle;
+              expect(rules.runTurns()).toHaveLength(0);
+              expect(yield* handledIds(harness)).toEqual([]);
+              return yield* harness.idOf("This week in news");
+            }),
+          { fake, home },
+        );
+        yield* withRulesOnNewMail(
+          rules,
+          (harness) =>
+            Effect.gen(function* () {
+              const run = yield* harness.runTurn(1);
+              expect(runIdsOf(run)).toEqual([id]);
+              yield* idleWithQueue(harness, newsletters, 0);
+              yield* settle;
+              expect(rules.triageTurns()).toHaveLength(1);
+              expect(rules.runTurns()).toHaveLength(1);
+            }),
+          { fake, home, setup: false },
+        );
+      });
+    },
+    20_000,
+  );
+
+  it.live(
+    "starts the committed run once and writes the drafts after a crash after the commit",
+    () => {
+      const home = makeTempHome();
+      const fake = new FakeMailServer();
+      fake.deliver("INBOX", "Already there", { from: jane, messageId: "<there@example.com>" });
+      const rules = ruleAgent({
+        "This week in news": { rule: newsletters.id },
+        "Lunch on Friday?": { category: "reply" },
+      });
+      const answer = rules.agent.script;
+      rules.agent.script = (turn, n) => {
+        if (isTriage(turn)) {
+          const answered = answer(turn, n);
+          rules.agent.authenticated = false;
+          return answered;
+        }
+        return isRun(turn) ? answer(turn, n) : Stream.never;
+      };
+      return Effect.gen(function* () {
+        const jobId = yield* withRulesOnNewMail(
+          rules,
+          (harness) =>
+            Effect.gen(function* () {
+              const { client } = harness;
+              yield* client["settings.update"]({ patch: { assistant: { autoDraft: true } } });
+              yield* client["senders.setDestination"]({
+                addresses: [news.address],
+                destination: "feed",
+              });
+              yield* harness.saveRules([newsletters]);
+              const there = yield* harness.idOf("Already there");
+              const [entry] = (yield* client["replyLater.add"]({ messageIds: [there] })).ids;
+              yield* client["replyLater.draft"]({ id: entry!, provider: "claude" });
+              yield* eventually(
+                Effect.sync(() => (rules.draftTurns().length === 1 ? true : undefined)),
+              );
+              yield* harness.arrive([
+                ["This week in news", { from: news }],
+                ["Lunch on Friday?", { from: jane }],
+              ]);
+              const thread = yield* eventually(
+                harness
+                  .ruleThread(newsletters)
+                  .pipe(Effect.map((found) => (found.queued.length === 1 ? found : undefined))),
+              );
+              yield* eventually(
+                client["replyLater.list"]().pipe(
+                  Effect.map((list) =>
+                    list.length === 2 && list.every((item) => item.draft?.status === "pending")
+                      ? true
+                      : undefined,
+                  ),
+                ),
+              );
+              yield* settle;
+              expect(rules.runTurns()).toHaveLength(0);
+              expect(rules.draftTurns()).toHaveLength(1);
+              return thread.queued[0]!.jobId;
+            }),
+          { fake, home },
+        );
+        expect(jobId).toBeDefined();
+        rules.agent.authenticated = true;
+        rules.agent.script = answer;
+        yield* withRulesOnNewMail(
+          rules,
+          (harness) =>
+            Effect.gen(function* () {
+              const run = yield* harness.runTurn(1);
+              expect(runIdsOf(run)).toEqual([yield* harness.idOf("This week in news")]);
+              const drafted = yield* eventually(
+                harness.client["replyLater.list"]().pipe(
+                  Effect.map((list) =>
+                    list.length === 2 && list.every((item) => item.draft?.status === "ready")
+                      ? list
+                      : undefined,
+                  ),
+                ),
+              );
+              expect(drafted.map((item) => item.subject).toSorted()).toEqual([
+                "Already there",
+                "Lunch on Friday?",
+              ]);
+              const detail = yield* idleWithQueue(harness, newsletters, 0);
+              const messages = detail.items.filter((item) => item._tag === "UserMessage");
+              expect(messages).toHaveLength(1);
+              expect(messages[0]).toMatchObject({ jobId, outcome: "succeeded" });
+              yield* settle;
+              expect(rules.triageTurns()).toHaveLength(1);
+              expect(rules.runTurns()).toHaveLength(1);
+              expect(rules.draftTurns()).toHaveLength(3);
+            }),
+          { fake, home, setup: false },
+        );
+      });
     },
     20_000,
   );

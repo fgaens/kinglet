@@ -3,7 +3,6 @@ import {
   ruleCovers,
   type IsoDateTime,
   type MailRuleId,
-  type MessageId,
   type RuleFolderScope,
 } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option, Stream } from "effect";
@@ -11,7 +10,7 @@ import { MailStore } from "../mail/MailStore.ts";
 import { MailSync } from "../mail/MailSync.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 import { AgentThreads } from "./AgentThreads.ts";
-import { ruleNewMailText, ruleRunText, type RunFolder } from "./rulePrompt.ts";
+import { ruleRunText, type RunFolder } from "./rulePrompt.ts";
 
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsStore;
@@ -37,7 +36,18 @@ const make = Effect.gen(function* () {
           ),
         ),
     { discard: true },
-  ).pipe(Effect.forkScoped);
+  ).pipe(
+    Effect.andThen(
+      threads
+        .resumeHeld()
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not start a queued rule run", cause),
+          ),
+        ),
+    ),
+    Effect.forkScoped,
+  );
 
   const folderOf = Effect.fn("MailRules.folderOf")(function* (
     mailboxId: RuleFolderScope["mailboxIds"][number],
@@ -114,24 +124,7 @@ const make = Effect.gen(function* () {
     return { threadId };
   });
 
-  const runOnNewMail = Effect.fn("MailRules.runOnNewMail")(function* (
-    ruleId: MailRuleId,
-    messageIds: ReadonlyArray<MessageId>,
-  ) {
-    const rule = (yield* settings.get).assistant.rules.find((entry) => entry.id === ruleId);
-    if (rule === undefined || !rule.onNewMail || messageIds.length === 0) return;
-    const order = new Map(messageIds.map((id, index) => [id, index] as const));
-    const messages = (yield* store.getMessages(messageIds))
-      .map((message) => message.summary)
-      .toSorted((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
-    if (messages.length === 0) return;
-    yield* threads.startRun({
-      run: { ruleId, scope: { messageIds: messages.map((message) => message.id) } },
-      text: ruleNewMailText(messages),
-    });
-  });
-
-  return { run, runOnNewMail, resumeHeld: threads.resumeHeld() };
+  return { run, resumeHeld: threads.resumeHeld() };
 });
 
 export class MailRules extends Context.Service<MailRules, Effect.Success<typeof make>>()(

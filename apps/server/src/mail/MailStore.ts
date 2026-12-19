@@ -137,6 +137,11 @@ export interface StoredTriage extends MessageTriage {
   readonly ruleId: string | null;
 }
 
+export interface RulePick {
+  readonly messageId: MessageId;
+  readonly ruleId: string;
+}
+
 export type InboxWatermarks = Map<
   MailboxId,
   { readonly uid: number; readonly uidValidity: string | null }
@@ -462,9 +467,10 @@ const make = Effect.gen(function* () {
     uid: number,
     expected: { readonly uid: number; readonly uidValidity: string | null },
   ) =>
-    sql`UPDATE mailboxes SET automation_uid = ${uid}
-        WHERE id = ${id} AND automation_uid = ${expected.uid} AND uid_validity IS ${expected.uidValidity}`.pipe(
-      Effect.asVoid,
+    sql<{ readonly id: string }>`UPDATE mailboxes SET automation_uid = ${uid}
+        WHERE id = ${id} AND automation_uid = ${expected.uid} AND uid_validity IS ${expected.uidValidity}
+        RETURNING id`.pipe(
+      Effect.map((rows) => rows.length > 0),
       orDie,
     );
 
@@ -1075,19 +1081,45 @@ const make = Effect.gen(function* () {
       )
       .pipe(orDie);
 
-  const saveTriageRules = (
-    entries: ReadonlyArray<{ readonly messageId: MessageId; readonly ruleId: string }>,
-  ) =>
+  const saveTriageAnswers = (answers: {
+    readonly labels: ReadonlyArray<StoredTriage>;
+    readonly rules: ReadonlyArray<RulePick>;
+    readonly picks: ReadonlyArray<RulePick>;
+  }) =>
     sql
       .withTransaction(
-        Effect.forEach(
-          entries,
-          (entry) =>
-            sql`UPDATE message_triage SET rule_id = ${entry.ruleId} WHERE message_id = ${entry.messageId}`,
-          { discard: true },
-        ),
+        Effect.gen(function* () {
+          if (answers.labels.length > 0) yield* saveTriage(answers.labels);
+          for (const entry of answers.rules) {
+            yield* sql`UPDATE message_triage SET rule_id = ${entry.ruleId} WHERE message_id = ${entry.messageId}`;
+          }
+          const pickedAt = iso(new Date());
+          for (const entry of answers.picks) {
+            yield* sql`
+              INSERT INTO triage_rule_picks (message_id, rule_id, picked_at)
+              SELECT ${entry.messageId}, ${entry.ruleId}, ${pickedAt}
+              WHERE EXISTS (SELECT 1 FROM messages WHERE id = ${entry.messageId})
+              ON CONFLICT (message_id) DO UPDATE SET
+                rule_id = excluded.rule_id,
+                picked_at = excluded.picked_at
+            `;
+          }
+        }),
       )
       .pipe(orDie);
+
+  const rulePicksAmong = (ids: ReadonlyArray<MessageId>) =>
+    ids.length === 0
+      ? Effect.succeed(new Map<MessageId, string>())
+      : sql<{ readonly message_id: string; readonly rule_id: string }>`
+          SELECT message_id, rule_id FROM triage_rule_picks WHERE ${sql.in("message_id", ids)}
+        `.pipe(
+          Effect.map(
+            (rows) =>
+              new Map(rows.map((row) => [row.message_id as MessageId, row.rule_id] as const)),
+          ),
+          orDie,
+        );
 
   const listTriage = sql<{
     readonly message_id: string;
@@ -1650,7 +1682,8 @@ const make = Effect.gen(function* () {
     listWatchedConversations,
     watchedAmong,
     triageAmong,
-    saveTriageRules,
+    rulePicksAmong,
+    saveTriageAnswers,
     sendersAmong,
     setAutomationUid,
     clearAutomationUids,

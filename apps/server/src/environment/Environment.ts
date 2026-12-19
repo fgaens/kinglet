@@ -74,7 +74,7 @@ const make = (options: EnvironmentOptions) =>
         automation: {
           state: automationState({
             autoTriage,
-            working: report.working,
+            working: report.working > 0,
             holds: report.holds.values(),
           }),
           lastTriageAt: report.lastTriageAt,
