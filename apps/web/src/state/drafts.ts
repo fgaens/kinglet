@@ -12,6 +12,20 @@ import { Cause, Effect, Exit, Schema } from "effect";
 import { Atom, AtomRegistry, type AsyncResult } from "effect/reactivity";
 import { contactTime } from "../lib/connection.ts";
 import {
+  COPY_AFTER_MS,
+  OPEN_DRAFT_KEY,
+  dropCopy,
+  readCopies,
+  readCopy,
+  removeCopy,
+  sameContent,
+  writeCopy,
+  type CopyWrite,
+} from "../lib/drafts.ts";
+import { currentPlatform, devicePlace } from "../lib/homeScreen.ts";
+import { deviceSessionAtom } from "../rpc/client.ts";
+import { environmentAtom } from "./environment.ts";
+import {
   composeAtom,
   deleteDraftAtom,
   noticeAtom,
@@ -29,7 +43,6 @@ declare global {
 export const SAVE_AFTER_QUIET_MS = 1_000;
 export const SAVE_WHILE_TYPING_MS = 5_000;
 export const RETRY_MAX_MS = 30_000;
-export const OPEN_DRAFT_KEY = "kinglet.openDraft";
 export const OPEN_DRAFT_MAX_AGE_MS = 24 * 60 * 60 * 1_000;
 
 export type DraftStatus =
@@ -37,6 +50,8 @@ export type DraftStatus =
   | { readonly _tag: "saving" }
   | { readonly _tag: "saved" }
   | { readonly _tag: "retrying" }
+  | { readonly _tag: "kept"; readonly place: string }
+  | { readonly _tag: "unkept" }
   | { readonly _tag: "failed"; readonly message: string }
   | { readonly _tag: "updated"; readonly on: string; readonly at: string };
 
@@ -62,6 +77,10 @@ export const statusText = (status: DraftStatus) => {
       return "Saved";
     case "retrying":
       return "Not saved yet · retrying";
+    case "kept":
+      return `Saved on ${status.place}`;
+    case "unkept":
+      return "Not saved on this device";
     case "failed":
       return `Not saved: ${status.message}`;
     case "updated":
@@ -125,26 +144,9 @@ export const composeFromSaved = (saved: SavedDraft): ComposeState => ({
   followUpDays: saved.followUpDays,
 });
 
-const sameHeaders = (a: DraftContent["replyHeaders"], b: DraftContent["replyHeaders"]) =>
-  a === b ||
-  (a !== null &&
-    b !== null &&
-    a.messageIdHeader === b.messageIdHeader &&
-    a.references.join(" ") === b.references.join(" "));
-
-export const sameContent = (a: DraftContent | null, b: DraftContent | null) =>
-  a === b ||
-  (a !== null &&
-    b !== null &&
-    a.accountId === b.accountId &&
-    a.to === b.to &&
-    a.cc === b.cc &&
-    a.bcc === b.bcc &&
-    a.subject === b.subject &&
-    a.text === b.text &&
-    a.replyToMessageId === b.replyToMessageId &&
-    a.followUpDays === b.followUpDays &&
-    sameHeaders(a.replyHeaders, b.replyHeaders));
+export const environmentIdAtom = Atom.make(
+  (get) => get(environmentAtom)?.description.id ?? get(deviceSessionAtom)?.environment.id ?? null,
+);
 
 export const rememberOpenDraft = (
   id: DraftId,
@@ -198,6 +200,9 @@ interface Entry {
   quiet: ReturnType<typeof setTimeout> | null;
   typing: ReturnType<typeof setTimeout> | null;
   retry: ReturnType<typeof setTimeout> | null;
+  copy: ReturnType<typeof setTimeout> | null;
+  changedAt: string;
+  kept: CopyWrite;
   attempts: number;
   unanswered: { readonly content: DraftContent; readonly baseVersion: number } | null;
 }
@@ -227,9 +232,13 @@ const run = <A, E, W>(
 
 export type RemoteOutcome = "updated" | "ended" | null;
 
-export const makeDraftStore = (registry: AtomRegistry.AtomRegistry) => {
+export const makeDraftStore = (
+  registry: AtomRegistry.AtomRegistry,
+  place: string = devicePlace(currentPlatform()),
+) => {
   const entries = new Map<DraftId, Entry>();
   const renames = new Set<(from: DraftId, to: DraftId) => void>();
+  let restoring: Promise<void> | null = null;
 
   const publish = (entry: Entry) =>
     registry.set(draftViewAtom(entry.id), {
@@ -261,6 +270,9 @@ export const makeDraftStore = (registry: AtomRegistry.AtomRegistry) => {
       quiet: null,
       typing: null,
       retry: null,
+      copy: null,
+      changedAt: new Date().toISOString(),
+      kept: "skipped",
       attempts: 0,
       unanswered: null,
     };
@@ -269,15 +281,51 @@ export const makeDraftStore = (registry: AtomRegistry.AtomRegistry) => {
   };
 
   const stopTimers = (entry: Entry) => {
-    for (const timer of [entry.quiet, entry.typing, entry.retry])
+    for (const timer of [entry.quiet, entry.typing, entry.retry, entry.copy])
       if (timer !== null) clearTimeout(timer);
     entry.quiet = null;
     entry.typing = null;
     entry.retry = null;
+    entry.copy = null;
   };
 
   const dirty = (entry: Entry) =>
     entry.content !== null && !sameContent(entry.content, entry.acked);
+
+  const unsaved = (entry: Entry): DraftStatus =>
+    entry.kept === "written"
+      ? { _tag: "kept", place }
+      : entry.kept === "failed"
+        ? { _tag: "unkept" }
+        : { _tag: "retrying" };
+
+  const waiting = (entry: Entry) =>
+    entry.status._tag === "retrying" ||
+    entry.status._tag === "kept" ||
+    entry.status._tag === "unkept";
+
+  const keep = (entry: Entry) => {
+    if (entry.copy !== null) clearTimeout(entry.copy);
+    entry.copy = null;
+    const environmentId = registry.get(environmentIdAtom);
+    entry.kept =
+      environmentId === null || entry.content === null || !dirty(entry)
+        ? "skipped"
+        : writeCopy(environmentId, entry.id, {
+            baseVersion: entry.version,
+            content: entry.content,
+            changedAt: entry.changedAt,
+          });
+    if (waiting(entry)) setStatus(entry, unsaved(entry));
+  };
+
+  const keepSoon = (entry: Entry) => {
+    if (entry.copy !== null) clearTimeout(entry.copy);
+    entry.copy = setTimeout(() => {
+      entry.copy = null;
+      keep(entry);
+    }, COPY_AFTER_MS);
+  };
 
   const forget = (entry: Entry) => {
     stopTimers(entry);
@@ -296,12 +344,16 @@ export const makeDraftStore = (registry: AtomRegistry.AtomRegistry) => {
   };
 
   const adoptSaved = (entry: Entry, saved: DraftSaved, content: DraftContent) => {
+    const from = entry.id;
     entry.version = saved.version;
     entry.acked = content;
     if (saved.copy !== null && saved.id !== entry.id) {
       rename(entry, saved.id);
       notify(copyNotice(saved.copy));
     }
+    if (from !== entry.id) dropCopy(from);
+    if (dirty(entry)) keep(entry);
+    else removeCopy(entry.id, content);
   };
 
   const settle = (entry: Entry) => {
@@ -334,11 +386,15 @@ export const makeDraftStore = (registry: AtomRegistry.AtomRegistry) => {
       if (failure?._tag === "DraftError") {
         entry.unanswered = null;
         setStatus(entry, { _tag: "failed", message: failure.message ?? "Something went wrong" });
-        settle(entry);
+        if (!entry.open) {
+          keep(entry);
+          forget(entry);
+        }
         return;
       }
       entry.unanswered = attempt;
       setStatus(entry, { _tag: "retrying" });
+      keep(entry);
       const delay = Math.min(SAVE_AFTER_QUIET_MS * 2 ** entry.attempts, RETRY_MAX_MS);
       entry.attempts += 1;
       entry.retry = setTimeout(() => {
@@ -366,11 +422,14 @@ export const makeDraftStore = (registry: AtomRegistry.AtomRegistry) => {
     entry.open = true;
     if (sameContent(entry.content, content)) return;
     entry.content = content;
+    entry.changedAt = new Date().toISOString();
     if (!dirty(entry)) {
       stopTimers(entry);
+      dropCopy(entry.id);
       return;
     }
     if (entry.busy) return;
+    keepSoon(entry);
     if (entry.quiet !== null) clearTimeout(entry.quiet);
     entry.quiet = setTimeout(() => void save(entry), SAVE_AFTER_QUIET_MS);
     if (entry.typing === null)
@@ -388,7 +447,19 @@ export const makeDraftStore = (registry: AtomRegistry.AtomRegistry) => {
     entry.version = saved.version;
     entry.uncertain = saved.sendUncertain;
     setStatus(entry, { _tag: "idle" });
-    return saved;
+    const environmentId = registry.get(environmentIdAtom);
+    const copy = environmentId === null ? null : readCopy(environmentId, saved.id);
+    if (copy === null) return saved;
+    if (sameContent(copy.content, content)) {
+      dropCopy(saved.id);
+      return saved;
+    }
+    if (copy.baseVersion !== saved.version) entry.acked = null;
+    entry.version = copy.baseVersion;
+    entry.content = copy.content;
+    entry.changedAt = copy.changedAt;
+    void save(entry);
+    return { ...saved, ...copy.content };
   };
 
   const close = async (id: DraftId): Promise<DraftStatus> => {
@@ -405,17 +476,22 @@ export const makeDraftStore = (registry: AtomRegistry.AtomRegistry) => {
     const entry = entryFor(id);
     stopTimers(entry);
     entry.busy = true;
+    if (!sameContent(entry.content, content)) entry.changedAt = new Date().toISOString();
     entry.content = content;
+    if (dirty(entry)) keep(entry);
     if (entry.flight !== null) await entry.flight;
     if (entry.unanswered !== null) await request(entry);
-    const exit = await run(registry, sendDraftAtom(entry.id), {
-      id: entry.id,
+    const sentId = entry.id;
+    const exit = await run(registry, sendDraftAtom(sentId), {
+      id: sentId,
       baseVersion: entry.version,
       content,
     });
     entry.busy = false;
     if (Exit.isSuccess(exit)) {
       forget(entry);
+      dropCopy(sentId);
+      dropCopy(exit.value.id);
       return exit as Exit.Exit<DraftSendResult, Failure>;
     }
     const failure = failureOf(exit.cause);
@@ -439,7 +515,11 @@ export const makeDraftStore = (registry: AtomRegistry.AtomRegistry) => {
     if (entry.flight !== null) await entry.flight;
     const exit = await run(registry, deleteDraftAtom(entry.id), entry.id);
     entry.busy = false;
-    if (Exit.isSuccess(exit)) forget(entry);
+    if (Exit.isSuccess(exit)) {
+      forget(entry);
+      dropCopy(id);
+      dropCopy(entry.id);
+    }
     return exit;
   };
 
@@ -458,7 +538,26 @@ export const makeDraftStore = (registry: AtomRegistry.AtomRegistry) => {
   };
 
   const flush = async () => {
+    for (const entry of entries.values()) if (dirty(entry) && !entry.busy) keep(entry);
     await Promise.all([...entries.values()].map((entry) => save(entry)));
+  };
+
+  const restore = (environmentId: string) => {
+    restoring ??= (async () => {
+      for (const copy of readCopies(environmentId)) {
+        if (entries.has(copy.id)) continue;
+        const entry = entryFor(copy.id);
+        entry.open = false;
+        entry.version = copy.baseVersion;
+        entry.content = copy.content;
+        entry.changedAt = copy.changedAt;
+        await save(entry);
+        settle(entry);
+      }
+    })().finally(() => {
+      restoring = null;
+    });
+    return restoring;
   };
 
   const onRename = (listener: (from: DraftId, to: DraftId) => void) => {
@@ -480,6 +579,7 @@ export const makeDraftStore = (registry: AtomRegistry.AtomRegistry) => {
     adopt,
     remote,
     flush,
+    restore,
     onRename,
   };
 };

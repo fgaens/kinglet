@@ -22,6 +22,7 @@ import { useDraftLifecycle, useDraftStore } from "../../hooks/useDrafts.ts";
 import { useCompact } from "../../hooks/useLayout.ts";
 import { useVisualViewport } from "../../hooks/useVisualViewport.ts";
 import { dictationSupported, useDictation } from "../../lib/dictation.ts";
+import { sameContent } from "../../lib/drafts.ts";
 import { loadChunk } from "../../lib/homeScreen.ts";
 import {
   ENDED_NOTICE,
@@ -31,7 +32,6 @@ import {
   forgetOpenDraft,
   newDraftId,
   rememberOpenDraft,
-  sameContent,
   statusText,
 } from "../../state/drafts.ts";
 import {
@@ -563,7 +563,9 @@ export function ComposeDialog() {
     if (draftId === null) return;
     void store.close(draftId).then((status) => {
       if (status._tag === "failed") notify(`Draft not saved: ${status.message}`);
-      else if (status._tag === "retrying" || status._tag === "saving") notify(NOT_SAVED_YET);
+      else if (status._tag === "kept") notify(`Draft saved on ${status.place}`);
+      else if (status._tag === "retrying" || status._tag === "unkept" || status._tag === "saving")
+        notify(NOT_SAVED_YET);
       else if (changed) notify("Draft saved");
     });
   };

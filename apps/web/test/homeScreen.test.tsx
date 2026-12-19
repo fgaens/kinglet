@@ -7,6 +7,7 @@ import { ThisDeviceBlock } from "../src/components/settings/DevicesBlock.tsx";
 import { RemoteRoot, UPDATE_READY_TEXT } from "../src/components/shell/RemoteRoot.tsx";
 import { RETRY_EVERY_MS, UNREACHABLE_TITLE } from "../src/components/shell/UnreachableScreen.tsx";
 import { LAST_HOST_KEY } from "../src/lib/connection.ts";
+import { DRAFT_COPIES_KEY, OPEN_DRAFT_KEY } from "../src/lib/drafts.ts";
 import {
   CHUNK_RELOAD_KEY,
   launchListener,
@@ -377,6 +378,58 @@ describe("removing the worker", () => {
     expect(container.querySelector("h1")?.textContent).toBe("Link this device");
     expect(text()).not.toContain("Inbox");
     removed();
+  });
+
+  it("loses the draft an iPhone revoked while offline could not save", async () => {
+    const draftId = "6f1c2a3e-1b2c-4d5e-8f90-123456789abc";
+    window.localStorage.setItem(
+      LAST_HOST_KEY,
+      JSON.stringify({
+        hostName: "Home Mac",
+        environmentId: session.environment.id,
+        lastContact: "2026-12-19T13:32:00.000Z",
+      }),
+    );
+    window.localStorage.setItem(
+      DRAFT_COPIES_KEY,
+      JSON.stringify({
+        environmentId: session.environment.id,
+        drafts: {
+          [draftId]: {
+            baseVersion: 0,
+            content: {
+              accountId: "a1",
+              to: "jane@example.com",
+              cc: "",
+              bcc: "",
+              subject: "Re: Plans",
+              text: "Sounds good",
+              replyToMessageId: null,
+              replyHeaders: null,
+              followUpDays: null,
+            },
+            changedAt: "2026-12-19T13:31:00.000Z",
+          },
+        },
+      }),
+    );
+    window.localStorage.setItem(
+      OPEN_DRAFT_KEY,
+      JSON.stringify({ id: draftId, at: "2026-12-19T13:31:00.000Z" }),
+    );
+    let answer: Listener = { _tag: "unavailable", reason: { _tag: "network" } };
+    await show({
+      initial: { _tag: "unavailable", reason: { _tag: "network" }, cached: true },
+      detect: () => Promise.resolve(answer),
+    });
+    expect(window.localStorage.getItem(DRAFT_COPIES_KEY)).not.toBeNull();
+    answer = { _tag: "unlinked", reason: "signedOut" };
+    window.dispatchEvent(new Event("online"));
+    await flush();
+    expect(container.querySelector("h1")?.textContent).toBe("Link this device");
+    expect(window.localStorage.getItem(DRAFT_COPIES_KEY)).toBeNull();
+    expect(window.localStorage.getItem(OPEN_DRAFT_KEY)).toBeNull();
+    expect(window.localStorage.getItem(LAST_HOST_KEY)).toBeNull();
   });
 });
 

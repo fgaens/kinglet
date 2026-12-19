@@ -2,10 +2,12 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { DraftId, SavedDraft } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { useEffect, useEffectEvent, useRef } from "react";
+import { connectionStateAtom } from "../rpc/client.ts";
 import {
   composeFromSaved,
   draftStoreAtom,
   draftToReopen,
+  environmentIdAtom,
   forgetOpenDraft,
 } from "../state/drafts.ts";
 import { composeAtom, getDraftAtom, noticeAtom } from "../state/mail.ts";
@@ -68,6 +70,15 @@ export function useDraftLifecycle() {
       if (window.kinglet?.flushDrafts === flushDrafts) window.kinglet = {};
     };
   }, [store]);
+}
+
+export function useDraftCopies() {
+  const store = useDraftStore();
+  const connection = useAtomValue(connectionStateAtom);
+  const environmentId = useAtomValue(environmentIdAtom);
+  useEffect(() => {
+    if (connection === "connected" && environmentId !== null) void store.restore(environmentId);
+  }, [store, connection, environmentId]);
 }
 
 export function useReopenDraft() {
