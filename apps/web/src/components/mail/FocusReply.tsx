@@ -1,6 +1,7 @@
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
+  replyHeadersOf,
   snoozeOptions,
   type Account,
   type IsoDateTime,
@@ -360,7 +361,7 @@ function ReplyEditor(props: {
       <ComposeForm
         key={`${entry.id}:${version}`}
         initial={initial}
-        replyTo={detail.summary.id}
+        replyTo={{ messageId: detail.summary.id, headers: replyHeadersOf(detail) }}
         onClose={props.onExit}
         onSent={props.onSent}
         onChange={(value) => {

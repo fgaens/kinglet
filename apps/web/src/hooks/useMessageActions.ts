@@ -8,6 +8,7 @@ import {
   normalizeSender,
   emailSpeech,
   replyDraft,
+  replyHeadersOf,
   signatureBlock,
   signedText,
   type AccountId,
@@ -400,7 +401,9 @@ export function useMessageActions(target?: MessageSummary) {
           bcc: "",
           subject: draft.subject,
           text: signedText("", account.signature, draft.text),
-          replyToMessageId: mode === "forward" ? null : detail.summary.id,
+          ...(mode === "forward"
+            ? { replyToMessageId: null }
+            : { replyToMessageId: detail.summary.id, replyHeaders: replyHeadersOf(detail) }),
         });
       },
     );

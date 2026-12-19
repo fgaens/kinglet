@@ -28,6 +28,13 @@ const composeError = (
 const fromProvider = (error: MailProviderError) =>
   composeError(error.reason === "protocol" ? "rejected" : error.reason, error.message);
 
+interface Original {
+  readonly message: Option.Option<StoredMessage>;
+  readonly messageIdHeader: string | null;
+  readonly inReplyTo: string | null;
+  readonly references: ReadonlyArray<string>;
+}
+
 const make = Effect.gen(function* () {
   const store = yield* MailStore;
   const sync = yield* MailSync;
@@ -51,20 +58,43 @@ const make = Effect.gen(function* () {
     return Effect.void;
   };
 
+  const fromStored = (message: StoredMessage, fallback: ReadonlyArray<string>) =>
+    store.getBody(message.summary.id).pipe(
+      Effect.map((body): Original => ({
+        message: Option.some(message),
+        messageIdHeader: message.messageIdHeader,
+        inReplyTo: message.inReplyTo,
+        references: Option.match(body, {
+          onNone: () => fallback,
+          onSome: (value) => value.references,
+        }),
+      })),
+    );
+
   const loadOriginal = (draft: Draft) =>
     Effect.gen(function* () {
-      if (draft.replyToMessageId === null) return Option.none();
+      if (draft.replyToMessageId === null) return Option.none<Original>();
       const message = yield* store.getMessage(draft.replyToMessageId);
-      if (Option.isNone(message)) {
+      if (Option.isSome(message)) {
+        if (message.value.summary.accountId !== draft.accountId) {
+          return yield* composeError("notFound", "Replies must be sent from the original account");
+        }
+        return Option.some(yield* fromStored(message.value, draft.replyHeaders?.references ?? []));
+      }
+      if (draft.replyHeaders === undefined) {
         return yield* composeError("notFound", "The message you are replying to is gone");
       }
-      if (message.value.summary.accountId !== draft.accountId) {
-        return yield* composeError("notFound", "Replies must be sent from the original account");
-      }
-      const body = yield* store.getBody(draft.replyToMessageId);
-      return Option.some({
-        message: message.value,
-        references: Option.match(body, { onNone: () => [], onSome: (value) => value.references }),
+      const { messageIdHeader, references } = draft.replyHeaders;
+      const moved =
+        messageIdHeader === null
+          ? Option.none<StoredMessage>()
+          : yield* store.findReceived(draft.accountId, messageIdHeader);
+      if (Option.isSome(moved)) return Option.some(yield* fromStored(moved.value, references));
+      return Option.some<Original>({
+        message: Option.none(),
+        messageIdHeader,
+        inReplyTo: null,
+        references,
       });
     });
 
@@ -110,8 +140,8 @@ const make = Effect.gen(function* () {
     const original = yield* loadOriginal(draft);
     const threading = Option.match(original, {
       onNone: () => ({ inReplyTo: null, references: [] as ReadonlyArray<string> }),
-      onSome: ({ message, references }) =>
-        threadingHeaders({ messageIdHeader: message.messageIdHeader, references }),
+      onSome: ({ messageIdHeader, references }) =>
+        threadingHeaders({ messageIdHeader, references }),
     });
     const mime = yield* Effect.tryPromise({
       try: () =>
@@ -146,10 +176,12 @@ const make = Effect.gen(function* () {
       yield* storeSentCopy(draft.accountId, mime.raw);
     }
     if (Option.isSome(original)) {
-      yield* markAnswered(original.value.message);
+      if (Option.isSome(original.value.message)) {
+        yield* markAnswered(original.value.message.value);
+      }
       const removed = yield* replyLater.removeForReply(
         draft.accountId,
-        conversationHeaders(original.value.message, original.value.references),
+        conversationHeaders(original.value, original.value.references),
       );
       if (removed > 0) yield* events.publish({ _tag: "ReplyLaterChanged" });
     }

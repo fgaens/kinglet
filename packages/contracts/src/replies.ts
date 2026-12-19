@@ -1,3 +1,4 @@
+import type { ReplyHeaders } from "./compose.ts";
 import type { Address, MessageDetail } from "./mail.ts";
 
 export type ReplyMode = "reply" | "replyAll" | "forward";
@@ -99,6 +100,11 @@ export const replyDraft = (
       : [];
   return { to, cc, subject: prefixed("Re", detail.summary.subject), text: quoteBody(detail) };
 };
+
+export const replyHeadersOf = (detail: MessageDetail): ReplyHeaders => ({
+  messageIdHeader: detail.messageIdHeader,
+  references: [...detail.references],
+});
 
 export const threadingHeaders = (original: {
   readonly messageIdHeader: string | null;

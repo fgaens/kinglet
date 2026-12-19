@@ -991,6 +991,17 @@ const make = Effect.gen(function* () {
       orDie,
     );
 
+  const findReceived = (accountId: AccountId, messageIdHeader: string) =>
+    sql<MessageRow>`
+      SELECT m.* FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id
+      WHERE m.account_id = ${accountId} AND m.message_id = ${messageIdHeader}
+        AND b.role NOT IN ('sent', 'drafts')
+      ORDER BY m.found, m.date DESC, m.uid DESC LIMIT 1
+    `.pipe(
+      Effect.map((rows) => Option.map(Option.fromNullishOr(rows[0]), toMessage)),
+      orDie,
+    );
+
   const getBody = (id: MessageId) =>
     sql<BodyRow>`SELECT text, html, references_json, attachments_json, unsubscribe_json FROM message_bodies WHERE message_id = ${id}`.pipe(
       Effect.map((rows) =>
@@ -1691,6 +1702,7 @@ const make = Effect.gen(function* () {
     searchMessages,
     countMessages,
     getMessage,
+    findReceived,
     getMessages,
     deleteMessages,
     findMailboxByRole,
