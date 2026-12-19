@@ -40,16 +40,17 @@ export const onAppNotification = (listener: Listener) => {
   };
 };
 
+export const emitAppNotification = (notification: AppNotification) => {
+  for (const listener of listeners) listener(notification);
+};
+
 export const notificationEventsAtom = KingletClient.runtime
   .atom(
     Effect.gen(function* () {
       const client = yield* KingletClient;
       yield* subscribe(
         client("notifications.events", undefined),
-        (notification) =>
-          Effect.sync(() => {
-            for (const listener of listeners) listener(notification);
-          }),
+        (notification) => Effect.sync(() => emitAppNotification(notification)),
         () => [],
       );
     }),

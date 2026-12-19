@@ -5,7 +5,9 @@ import {
   type MessageListScope,
 } from "@kinglet/contracts";
 import { Effect, type Scope, Stream } from "effect";
+import { SqlClient } from "effect/sql";
 import { describe, expect } from "vitest";
+import { holdBack, releaseHeld } from "./support/delivery.ts";
 import { FakeAgent, reply } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import {
@@ -41,7 +43,10 @@ const waitFor = (client: Client, scope: MessageListScope, expected: Array<string
 
 const withApp = <A, E>(
   fake: FakeMailServer,
-  body: (client: Client, inbox: MessageListScope) => Effect.Effect<A, E, Scope.Scope>,
+  body: (
+    client: Client,
+    inbox: MessageListScope,
+  ) => Effect.Effect<A, E, Scope.Scope | SqlClient.SqlClient>,
   agents: ReadonlyArray<FakeAgent> = [],
 ) =>
   Effect.gen(function* () {
@@ -187,6 +192,75 @@ describe("sender destinations", () => {
       }),
     );
   });
+
+  it.live(
+    "keeps unreleased mail out of The Feed, senders, bundles, counts and Mark all as read",
+    () => {
+      const fake = new FakeMailServer();
+      fake.deliver("INBOX", "Dinner plans", { from: jane });
+      fake.deliver("INBOX", "Last week", { from: news });
+      fake.deliver("INBOX", "This week", { from: news });
+      fake.deliver("INBOX", "Order 1", { from: orders });
+      fake.deliver("INBOX", "Order 2", { from: orders });
+      return withApp(fake, (client) =>
+        Effect.gen(function* () {
+          yield* client["senders.setDestination"]({
+            addresses: [news.address],
+            destination: "feed",
+          });
+          yield* client["senders.setDestination"]({
+            addresses: [orders.address],
+            destination: "paperTrail",
+          });
+          const all = yield* waitFor(client, feed, ["Last week", "This week"]);
+          expect(all).toHaveLength(2);
+          const listed = (yield* client["messages.list"]({ scope: feed, limit: 50 })).messages;
+          const trail = (yield* client["messages.list"]({ scope: paperTrail, limit: 50 })).messages;
+          const thisWeek = listed.find((message) => message.subject === "This week");
+          const order = trail.find((message) => message.subject === "Order 2");
+          if (thisWeek === undefined || order === undefined) throw new Error("missing mail");
+          yield* holdBack([thisWeek.id, order.id]);
+
+          const shownFeed = yield* client["messages.list"]({ scope: feed, limit: 50 });
+          expect(shownFeed.messages.map((message) => message.subject)).toEqual(["Last week"]);
+          expect(shownFeed.pending?.count).toBe(1);
+          const sender = { _tag: "sender", address: news.address } as const;
+          expect(yield* subjects(client, sender)).toEqual(["Last week"]);
+          const senderList = yield* client["messages.list"]({ scope: sender, limit: 50 });
+          expect(senderList.pending?.count).toBe(1);
+          expect(
+            (yield* client["messages.list"]({ scope: sender, limit: 50, pending: "show" })).messages
+              .length,
+          ).toBe(2);
+
+          const bundles = yield* client["senders.bundles"]({ destination: "paperTrail" });
+          expect(
+            bundles.map((bundle) => [bundle.count, bundle.unread, bundle.latestSubject]),
+          ).toEqual([[1, 1, "Order 1"]]);
+          const shown = yield* client["senders.bundles"]({
+            destination: "paperTrail",
+            pending: "show",
+          });
+          expect(shown.map((bundle) => [bundle.count, bundle.unread])).toEqual([[2, 2]]);
+          const summary = yield* client["senders.summary"]();
+          expect([summary.feed.unread, summary.paperTrail.unread, summary.imbox.unread]).toEqual([
+            1, 1, 1,
+          ]);
+
+          yield* client["messages.markAllRead"]({ scope: feed });
+          yield* client["messages.markAllRead"]({ scope: paperTrail });
+          const seen = (fake.folders.get("INBOX")?.messages ?? [])
+            .filter((message) => message.header.flags.seen)
+            .map((message) => message.header.subject);
+          expect(seen.toSorted()).toEqual(["Last week", "Order 1"]);
+
+          yield* releaseHeld([thisWeek.id, order.id]);
+          expect((yield* client["senders.summary"]()).feed.unread).toBe(1);
+          expect((yield* subjects(client, feed)).toSorted()).toEqual(["Last week", "This week"]);
+        }),
+      );
+    },
+  );
 
   it.live("allows a pending sender straight to a destination", () => {
     const fake = new FakeMailServer();

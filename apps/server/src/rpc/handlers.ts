@@ -1,4 +1,4 @@
-import { KingletRpcs, MailError, type IsoDateTime } from "@kinglet/contracts";
+import { KingletRpcs, type IsoDateTime } from "@kinglet/contracts";
 import { Effect, Option, Stream } from "effect";
 import { AgentUsage } from "../agents/AgentUsage.ts";
 import { AgentEvents } from "../agents/AgentEvents.ts";
@@ -27,6 +27,7 @@ import { MailSync } from "../mail/MailSync.ts";
 import { MailUnsubscribe } from "../mail/MailUnsubscribe.ts";
 import { AccountDiscovery } from "../mail/AccountDiscovery.ts";
 import { ReplyLater } from "../mail/ReplyLater.ts";
+import { MailDelivery } from "../notifications/MailDelivery.ts";
 import { Notifier } from "../notifications/Notifier.ts";
 import { OAuthClients } from "../oauth/OAuthClients.ts";
 import { OAuthLogins } from "../oauth/OAuthLogins.ts";
@@ -55,6 +56,7 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
     const usage = yield* AgentUsage;
     const triage = yield* MailTriage;
     const notifier = yield* Notifier;
+    const delivery = yield* MailDelivery;
     const oauthClients = yield* OAuthClients;
     const oauthLogins = yield* OAuthLogins;
     const settings = yield* ServerSettingsStore;
@@ -117,32 +119,45 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
           );
         }),
       "mailboxes.open": ({ mailboxId }) => sync.openMailbox(mailboxId),
-      "messages.list": ({ scope, limit }) =>
+      "messages.list": ({ scope, limit, pending }) =>
         Effect.gen(function* () {
           if (scope._tag === "search") return yield* search.list(scope, limit);
           const hideScreened = yield* screener.isEnabled;
-          const messages = yield* store.listMessages(scope, limit + 1, { hideScreened });
+          const messages = yield* store.listMessages(scope, limit + 1, {
+            hideScreened,
+            showPending: pending === "show",
+          });
           const localCount = yield* store.countMessages(scope);
+          const mailbox =
+            scope._tag === "mailbox" ? yield* store.getMailbox(scope.mailboxId) : Option.none();
           const remoteTotal =
             scope._tag === "mailbox"
-              ? yield* store
-                  .getMailbox(scope.mailboxId)
-                  .pipe(Effect.map((m) => (m._tag === "Some" ? m.value.total : 0)))
+              ? Option.match(mailbox, { onNone: () => 0, onSome: (m) => m.total })
               : scope._tag !== "snoozed" && scope._tag !== "replyLater"
                 ? (yield* store.listMailboxes())
                     .filter((mailbox) => mailbox.role === "inbox")
                     .reduce((sum, mailbox) => sum + mailbox.total, 0)
                 : localCount;
+          const listed = messages.slice(0, limit).map((message) => message.summary);
+          const sorted =
+            scope._tag === "mailbox"
+              ? Option.exists(mailbox, (m) => m.role === "inbox")
+              : scope._tag !== "snoozed" && scope._tag !== "replyLater";
+          const status = sorted
+            ? yield* delivery.listStatus(
+                scope,
+                { hideScreened },
+                listed.map((message) => message.id),
+              )
+            : {};
           return {
-            messages: messages.slice(0, limit).map((message) => message.summary),
+            messages: listed,
             hasMoreLocal: messages.length > limit,
             hasMoreRemote: remoteTotal > localCount,
+            ...status,
           };
         }),
-      "messages.locate": () =>
-        Effect.fail(
-          new MailError({ reason: "notFound", message: "Locating a message is not available yet" }),
-        ),
+      "messages.locate": ({ messageId }) => delivery.locate(messageId),
       "messages.loadOlder": ({ scope }) =>
         scope._tag === "search" ? Effect.asVoid(search.run(scope)) : sync.loadOlder(scope),
       "messages.get": ({ messageId, markSeen }) =>
@@ -186,7 +201,8 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
       "screener.suggest": ({ provider }) => suggestions.run(provider),
       "senders.summary": () => destinations.summary,
       "senders.list": (input) => destinations.list(input),
-      "senders.bundles": ({ destination }) => destinations.bundles(destination),
+      "senders.bundles": ({ destination, pending }) =>
+        destinations.bundles(destination, pending === "show"),
       "senders.setDestination": ({ addresses, destination }) =>
         Effect.asVoid(destinations.setDestination(addresses, destination)),
       "senders.setNotify": ({ addresses, notify }) =>

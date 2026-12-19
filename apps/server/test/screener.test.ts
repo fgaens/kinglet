@@ -1,9 +1,12 @@
 import { it } from "@effect/vitest";
 import type { AppNotification, MessageListScope } from "@kinglet/contracts";
 import { Effect, type Scope, Stream } from "effect";
+import type { SqlClient } from "effect/sql";
 import { describe, expect } from "vitest";
 import { decideAutomatically } from "../src/mail/MailScreener.ts";
+import { MailStore } from "../src/mail/MailStore.ts";
 import type { UndecidedMessage } from "../src/mail/SenderStore.ts";
+import { holdBack } from "./support/delivery.ts";
 import { FakeAgent, reply } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import {
@@ -63,7 +66,10 @@ const enable = (client: Client, patch: { readonly moveScreenedOut?: boolean } = 
 
 const withScreener = <A, E>(
   fake: FakeMailServer,
-  body: (client: Client, inbox: MessageListScope) => Effect.Effect<A, E, Scope.Scope>,
+  body: (
+    client: Client,
+    inbox: MessageListScope,
+  ) => Effect.Effect<A, E, Scope.Scope | MailStore | SqlClient.SqlClient>,
   options: { readonly agents?: ReadonlyArray<FakeAgent> } = {},
 ) =>
   Effect.gen(function* () {
@@ -168,6 +174,42 @@ describe("screener", () => {
           "Quick question",
         ]);
         expect(yield* client["screener.senders"]({ decision: "pending" })).toEqual([]);
+      }),
+    );
+  });
+
+  it.live("counts unread mail that is both pending and screened out once", () => {
+    const fake = new FakeMailServer();
+    for (const subject of ["Dinner plans", "Lunch on Friday?", "Trip notes", "Book club"])
+      fake.deliver("INBOX", subject, { from: jane });
+    return withScreener(fake, (client, inbox) =>
+      Effect.gen(function* () {
+        yield* enable(client);
+        fake.deliver("INBOX", "Quick question", { from: sales });
+        fake.signal();
+        yield* waitForPending(client, [sales.address]);
+        const unread = () =>
+          client["mailboxes.list"]().pipe(
+            Effect.map(
+              (mailboxes) => mailboxes.find((mailbox) => mailbox.role === "inbox")?.unread,
+            ),
+          );
+        expect(yield* unread()).toBe(4);
+        const scope = inbox._tag === "mailbox" ? inbox.mailboxId : undefined;
+        if (scope === undefined) throw new Error("missing inbox");
+        const messages = yield* (yield* MailStore).inboxMessagesAbove(scope, 0);
+        const held = messages
+          .filter((message) =>
+            ["Lunch on Friday?", "Quick question"].includes(message.summary.subject),
+          )
+          .map((message) => message.summary.id);
+        yield* holdBack(held);
+        expect(yield* unread()).toBe(3);
+        expect((yield* subjects(client, inbox)).toSorted()).toEqual([
+          "Book club",
+          "Dinner plans",
+          "Trip notes",
+        ]);
       }),
     );
   });

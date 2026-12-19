@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { IsoDateTime } from "./baseSchemas.ts";
-import { MessageId } from "./ids.ts";
+import { MailboxId, MessageId } from "./ids.ts";
 
 export const DeliveryHold = Schema.Literals([
   "noAgent",
@@ -18,6 +18,7 @@ export const PendingDelivery = Schema.Struct({
   count: Schema.Int,
   until: Schema.NullOr(IsoDateTime),
   hold: Schema.NullOr(DeliveryHold),
+  detail: Schema.optionalKey(Schema.String),
 });
 export type PendingDelivery = typeof PendingDelivery.Type;
 
@@ -31,6 +32,7 @@ export const MessageLocation = Schema.Union([
   Schema.TaggedStruct("found", { messageId: MessageId }),
   Schema.TaggedStruct("moved", {
     messageId: MessageId,
+    mailboxId: MailboxId,
     mailboxName: Schema.String,
     by: Schema.NullOr(Schema.String),
   }),

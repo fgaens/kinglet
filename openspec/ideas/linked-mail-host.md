@@ -14,8 +14,9 @@ next message uses it, even if the Mac is asleep and the host is a different mach
    remote mail access closed until device authentication is in place.
 3. **Device pairing** *(done; tailnet verification pending)* saves routes and lets a second device connect over a private HTTPS route.
    It detects copied profiles and gives the user a way to revoke a device.
-4. **Processed mail delivery** coordinates visibility and notification decisions with the
-   actual outcome of each automation run.
+4. **Processed mail delivery** *(done; verification on a background host with a paired browser
+   pending)* coordinates visibility and notification decisions with the actual outcome of each
+   automation run.
 5. **Mobile web client** makes that Inbox usable on iPhone and iPad.
 6. **Mobile push** sends alerts when the client is closed. This completes the private pilot.
 7. **Kinglet Connect** adds managed discovery and connectivity for users without a private

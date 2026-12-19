@@ -1,6 +1,6 @@
 ## 1. Prove ordering locally
 
-- [ ] 1.1 Add `test/support/delivery.ts`: a test app with `FakeMailServer`, a `FakeAgent` whose
+- [x] 1.1 Add `test/support/delivery.ts`: a test app with `FakeMailServer`, a `FakeAgent` whose
   triage and rule turns wait on a gate the test opens, a short `DeliveryTimes` deadline on the
   real clock and a collector for `notifications.events`. Write `delivery.test.ts` with the idea document's first
   experiment as pending tests: a newsletter rule waiting behind another run with no flash, badge
@@ -43,35 +43,35 @@
   `contactNotifications.test.ts` passing.
 - [x] 3.6 Publish `DeliveryChanged` on release and late results. Test that it follows every
   release and `processed_at` update once, and that `MailAutomation` does not react to it.
-- [ ] 3.7 Hide unreleased rows in `visibleFilter`, `visibleInbox`, bundles and `markAllRead`,
+- [x] 3.7 Hide unreleased rows in `visibleFilter`, `visibleInbox`, bundles and `markAllRead`,
   subtract the union of unreleased and Screener-hidden unread rows in `mailboxes.list`, and fill
   `pending` and `sorting`. Test in `mail.test.ts`, `destinations.test.ts`, `screener.test.ts` and
   `search.test.ts` the scope table of the design, a message both pending and hidden counted once,
   `pending: "show"`, and in `remoteSocket.test.ts` that a paired device gets the same lists and
   counts.
-- [ ] 3.8 Add `messages.locate`. Test found, moved by a rule with its name, moved by the user with
+- [x] 3.8 Add `messages.locate`. Test found, moved by a rule with its name, moved by the user with
   no name, and gone, and that a device without `assistant` may call it.
 - [x] 3.9 Add startup recovery. Test in `deliveryRestart.test.ts` every row of the recovery table,
   including a deadline passed while stopped with a stale alert, an outcome recorded before the stop,
   a cut-off run, and `unknown`.
-- [ ] 3.10 Add `delivery` to health and update the stream on pending changes. Test in
+- [x] 3.10 Add `delivery` to health and update the stream on pending changes. Test in
   `environment.test.ts` the counts, `waited`, the median, `movedAfterAlert` only for the job's own
   moves, an unchanged overall status, an update within two seconds of a release, and that body
   prefetch and triage leave a pending message unread on `FakeMailServer`.
 
 ## 4. Web
 
-- [ ] 4.1 Add the Sorting line with each hold text and the deadline time, the Show toggle above
+- [x] 4.1 Add the Sorting line with each hold text and the deadline time, the Show toggle above
   Inbox, The Feed, Paper Trail, sender and account inbox lists, and the row badge. Map
   `DeliveryChanged` to the `MessagesChanged` keys plus `mailboxes` and `senders`. Test each line of
   the design's status table and that Show changes only this client in a new `delivery.test.tsx`.
-- [ ] 4.2 Route new-mail notification clicks through `messages.locate` with the "Moved to … by …"
+- [x] 4.2 Route new-mail notification clicks through `messages.locate` with the "Moved to … by …"
   and gone notes. Test in `notifications.test.tsx`, including a paired device without
   `assistant`.
 
 ## 5. Documentation and verification
 
-- [ ] 5.1 Document the wait, the holds, alerts at most once and what other mail apps still show in
+- [x] 5.1 Document the wait, the holds, alerts at most once and what other mail apps still show in
   the README, and mark phase 4 done in `openspec/ideas/linked-mail-host.md`.
 - [ ] 5.2 Run `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`, `pnpm test`, `pnpm test:it` and
   `openspec validate add-processed-mail-delivery --strict`. On a background host with automatic

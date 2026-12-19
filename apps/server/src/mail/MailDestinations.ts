@@ -77,8 +77,10 @@ const make = Effect.gen(function* () {
     } satisfies DestinationSummary;
   });
 
-  const bundles = (destination: SideDestination) =>
-    Effect.flatMap(listOptions, (options) => store.bundles(destination, options));
+  const bundles = (destination: SideDestination, showPending = false) =>
+    Effect.flatMap(listOptions, (options) =>
+      store.bundles(destination, { ...options, showPending }),
+    );
 
   const applySuggestions = Effect.gen(function* () {
     const applied = yield* senders.applyProposals(new Date().toISOString() as IsoDateTime);

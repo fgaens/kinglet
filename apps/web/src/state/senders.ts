@@ -1,4 +1,4 @@
-import type { SenderListInput, SideDestination } from "@kinglet/contracts";
+import type { PendingMode, SenderListInput, SideDestination } from "@kinglet/contracts";
 import { Atom } from "effect/reactivity";
 import { KingletClient } from "../rpc/client.ts";
 
@@ -16,13 +16,17 @@ export const destinationSummaryAtom = KingletClient.query("senders.summary", und
   reactivityKeys: senderKeys,
 });
 
-export const bundlesAtom = Atom.family((destination: SideDestination) =>
-  KingletClient.query(
+export const bundlesKey = (destination: SideDestination, pending: PendingMode = "hide") =>
+  pending === "show" ? `${destination}|show` : destination;
+
+export const bundlesAtom = Atom.family((key: string) => {
+  const [destination, pending] = key.split("|") as [SideDestination, "show" | undefined];
+  return KingletClient.query(
     "senders.bundles",
-    { destination },
+    pending === "show" ? { destination, pending } : { destination },
     { reactivityKeys: ["senders", "messages:senderViews"] },
-  ),
-);
+  );
+});
 
 export const senderListKey = (input: SenderListInput) => JSON.stringify(input);
 

@@ -292,8 +292,7 @@ const make = Effect.gen(function* () {
 
   const hiddenUnreadByInbox = Effect.gen(function* () {
     const current = yield* settings.get;
-    if (!current.screener.enabled) return new Map<MailboxId, number>();
-    return yield* senders.hiddenUnreadByInbox;
+    return yield* senders.hiddenUnreadByInbox(current.screener.enabled);
   });
 
   const listSenders = (decision: "pending" | "denied") =>

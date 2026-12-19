@@ -177,6 +177,51 @@ while a usage limit paused automation, while no agent was signed in or while a t
 triaged afterwards, up to 7 days back, in batches of 40. A run that Kinglet was closed during starts
 again on the messages that are still there; a run you stopped yourself does not.
 
+## New mail is sorted first
+
+While **Triage new mail automatically** is on and a rule runs on new mail for the account, or the
+new-mail notifications are **Smart**, new unread Inbox mail waits until automation is done with it:
+triage answered without picking a rule, or the picked rule's run ended. It waits at most 60 seconds
+after Kinglet stored it. Until then it is not listed or counted in the Inbox, The Feed, Paper Trail,
+a sender's list or an account's inbox, and **Mark all as read** leaves it alone. Search, Snoozed,
+Reply later, other folders and the agent still see it. Mail that automation will not touch (already
+read, muted, screened out, older than 7 days) appears at once, and with triage off nothing waits.
+Every window, the desktop app and linked devices show the same Inbox and counts.
+
+| Example                                              | What you see                                                          |
+| ---------------------------------------------------- | --------------------------------------------------------------------- |
+| "This week in news" arrives; Newsletters archives it | Nothing in the Inbox, no unread count, no notification                |
+| "Lunch on Friday?" arrives in the same sync          | Listed and announced as soon as triage answers                        |
+| Two messages still wait                              | "Sorting 2 messages · They appear by 14:32" above the list, with Show |
+
+The line names what holds the mail. At the deadline the mail is listed anyway and automation goes
+on; the row keeps a badge until its run ends, at most 24 hours.
+
+| Hold                             | Line                                   | Row badge          |
+| -------------------------------- | -------------------------------------- | ------------------ |
+| triage or another run still busy | "They appear by 14:32"                 | Sorting            |
+| no agent signed in               | "No agent is signed in."               | No agent           |
+| usage limit                      | "Paused: Weekly limit is 92% used."    | Paused             |
+| last triage turn failed          | "The agent failed and will try again." | Agent error        |
+| rule conversation waits for you  | "Newsletters waits for your approval." | Waits for approval |
+
+**Show** lists the waiting mail on that window or device only, with its badge. It does not release
+mail or change a notification.
+
+Notifications:
+
+- New mail is announced at most once, when it is released, from where it is then. Mail a rule
+  moved, snoozed or marked read is not announced. A copy of one mailing in two accounts is
+  announced once.
+- Mail that arrived while Kinglet was closed, or that is announced more than 5 minutes after it was
+  stored, is listed but not announced.
+- Opening a notification finds the message where it is now. When a rule moved it afterwards, the
+  message opens in its folder with "Moved to Archive by Newsletters"; when it is gone, Kinglet says
+  "This message is no longer in Kinglet".
+
+Other mail apps and the provider's own notifications are not held: they show new mail as soon as it
+reaches the server, also mail a rule archives a few seconds later.
+
 ## Environments
 
 Each profile is an environment: the server that syncs it and runs its agents. **Settings →

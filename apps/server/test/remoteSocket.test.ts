@@ -10,8 +10,10 @@ import { RpcClient } from "effect/rpc";
 import { describe, expect } from "vitest";
 import { Devices } from "../src/remote/Devices.ts";
 import { RemoteAccess } from "../src/remote/RemoteAccess.ts";
+import { holdBack, jane, news } from "./support/delivery.ts";
 import { FakeAgent, reply } from "./support/FakeAgent.ts";
-import { eventually, makeClient, type Client } from "./support/mailClient.ts";
+import { FakeMailServer } from "./support/FakeMailServer.ts";
+import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
 import { connectDevice, pairDevice, pairingApp, remoteGet, remotePost } from "./support/pairing.ts";
 import { EXTERNAL_URL } from "./support/remote.ts";
 
@@ -98,6 +100,66 @@ describe("remote socket", () => {
         expect(yield* host["threads.list"]()).toEqual([]);
       }),
     ).pipe(Effect.provide(pairingApp())),
+  );
+
+  it.live(
+    "gives a mail-only device the host's processed lists, counts and locations",
+    () => {
+      const fake = new FakeMailServer();
+      fake.deliver("INBOX", "Lunch on Friday?", { from: jane });
+      fake.deliver("INBOX", "This week in news", { from: news });
+      return run((host) =>
+        Effect.gen(function* () {
+          yield* host["accounts.addImap"](input);
+          const inbox = yield* inboxScope(host);
+          const listed = yield* eventually(
+            host["messages.list"]({ scope: inbox, limit: 50 }).pipe(
+              Effect.map((result) =>
+                result.messages.length === 2 &&
+                result.messages.every((message) => message.snippet !== "")
+                  ? result.messages
+                  : undefined,
+              ),
+            ),
+          );
+          const [weekly, lunch] = ["This week in news", "Lunch on Friday?"].map((subject) => {
+            const message = listed.find((entry) => entry.subject === subject);
+            if (message === undefined) throw new Error(`missing ${subject}`);
+            return message.id;
+          });
+          yield* holdBack([weekly!]);
+          const paired = yield* pairDevice(host, "Jane's MacBook Air");
+          const { client } = yield* connected(paired.cookie);
+          for (const scope of [inbox, { _tag: "allInboxes" } as const]) {
+            for (const pending of [undefined, "show"] as const) {
+              const request = { scope, limit: 50, ...(pending === undefined ? {} : { pending }) };
+              const own = yield* host["messages.list"](request);
+              expect(yield* client["messages.list"](request)).toEqual(own);
+            }
+          }
+          const hidden = yield* client["messages.list"]({ scope: inbox, limit: 50 });
+          expect(hidden.messages.map((message) => message.subject)).toEqual(["Lunch on Friday?"]);
+          expect(hidden.pending?.count).toBe(1);
+          expect(yield* client["mailboxes.list"]()).toEqual(yield* host["mailboxes.list"]());
+          expect(
+            (yield* client["mailboxes.list"]()).find((mailbox) => mailbox.role === "inbox")?.unread,
+          ).toBe(1);
+          expect(yield* client["senders.summary"]()).toEqual(yield* host["senders.summary"]());
+          expect(yield* client["messages.locate"]({ messageId: lunch! })).toEqual({
+            _tag: "found",
+            messageId: lunch,
+          });
+          yield* host["messages.move"]({
+            messageIds: [weekly!],
+            target: { _tag: "role", role: "archive" },
+          });
+          const moved = yield* client["messages.locate"]({ messageId: weekly! });
+          expect(moved).toMatchObject({ _tag: "moved", mailboxName: "Archive", by: null });
+          expect(yield* host["messages.locate"]({ messageId: weekly! })).toEqual(moved);
+        }),
+      ).pipe(Effect.provide(pairingApp({ fake })));
+    },
+    20_000,
   );
 
   it.live("starts no agent for a refused assistant call", () => {

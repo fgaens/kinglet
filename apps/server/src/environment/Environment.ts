@@ -21,6 +21,7 @@ import { AgentProviders } from "../agents/AgentProviders.ts";
 import { STATUS_TTL_MS } from "../agents/cli.ts";
 import { MailAutomation } from "../agents/MailAutomation.ts";
 import { ServerConfig } from "../config/ServerConfig.ts";
+import { MailArrivals } from "../mail/MailArrivals.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailStore } from "../mail/MailStore.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
@@ -42,6 +43,7 @@ const make = (options: EnvironmentOptions) =>
     const store = yield* MailStore;
     const events = yield* MailEvents;
     const automation = yield* MailAutomation;
+    const arrivals = yield* MailArrivals;
     const settings = yield* ServerSettingsStore;
     const providers = yield* AgentProviders;
     const agents = yield* SubscriptionRef.make<ReadonlyArray<ProviderStatus>>([]);
@@ -79,12 +81,7 @@ const make = (options: EnvironmentOptions) =>
           }),
           lastTriageAt: report.lastTriageAt,
         },
-        delivery: {
-          pending: 0,
-          sorting: 0,
-          lastProcessedAt: null,
-          week: { arrivals: 0, waited: 0, byDeadline: 0, movedAfterAlert: 0, medianSeconds: null },
-        },
+        delivery: yield* arrivals.health,
       };
       const value: EnvironmentValue = {
         description: describe(name),
@@ -118,7 +115,16 @@ const make = (options: EnvironmentOptions) =>
 
     const changes = Stream.mergeAll(
       [
-        tick(events.stream.pipe(Stream.filter((event) => event._tag === "AccountsChanged"))),
+        tick(
+          events.stream.pipe(
+            Stream.filter(
+              (event) =>
+                event._tag === "AccountsChanged" ||
+                event._tag === "MessagesChanged" ||
+                event._tag === "DeliveryChanged",
+            ),
+          ),
+        ),
         tick(SubscriptionRef.changes(names.current)),
         tick(SubscriptionRef.changes(automation.report)),
         tick(SubscriptionRef.changes(agents)),

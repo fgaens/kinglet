@@ -373,15 +373,21 @@ const make = Effect.gen(function* () {
   const hidden = sql`m.sender <> '' AND NOT EXISTS (
     SELECT 1 FROM senders s WHERE s.address = m.sender AND s.decision = 'allowed')`;
 
-  const hiddenUnreadByInbox = sql<{ readonly mailbox_id: string; readonly n: number }>`
-    SELECT m.mailbox_id, count(*) AS n FROM messages m
-    JOIN mailboxes b ON b.id = m.mailbox_id AND b.role = 'inbox'
-    WHERE m.seen = 0 AND m.found = 0 AND ${hidden}
-    GROUP BY m.mailbox_id
-  `.pipe(
-    Effect.map((rows) => new Map(rows.map((row) => [row.mailbox_id as MailboxId, row.n] as const))),
-    orDie,
-  );
+  const pending = sql`m.id IN (SELECT message_id FROM mail_arrivals
+    WHERE released_at IS NULL AND message_id IS NOT NULL)`;
+
+  const hiddenUnreadByInbox = (screened: boolean) =>
+    sql<{ readonly mailbox_id: string; readonly n: number }>`
+      SELECT m.mailbox_id, count(*) AS n FROM messages m
+      JOIN mailboxes b ON b.id = m.mailbox_id AND b.role = 'inbox'
+      WHERE m.seen = 0 AND m.found = 0 AND (${screened ? sql`(${hidden}) OR ${pending}` : pending})
+      GROUP BY m.mailbox_id
+    `.pipe(
+      Effect.map(
+        (rows) => new Map(rows.map((row) => [row.mailbox_id as MailboxId, row.n] as const)),
+      ),
+      orDie,
+    );
 
   const hiddenAmong = (ids: ReadonlyArray<MessageId>) =>
     ids.length === 0

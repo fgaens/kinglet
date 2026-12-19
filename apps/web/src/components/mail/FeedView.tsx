@@ -1,5 +1,5 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { MessageId, MessageListScope, MessageSummary } from "@kinglet/contracts";
+import type { DeliveryHold, MessageId, MessageListScope, MessageSummary } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { CheckCheck, Menu } from "lucide-react";
@@ -17,11 +17,13 @@ import {
   scopeKey,
   scopeKeys,
   selectedMessageIdAtom,
+  showPendingAtom,
 } from "../../state/mail.ts";
 import { destinationChangeKeys } from "../../state/senders.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { MessageContextMenu } from "./MessageContextMenu.tsx";
 import { MessageBody, Toolbar } from "./Reader.tsx";
+import { SortingBadge, SortingStatus, sortingOf } from "./SortingStatus.tsx";
 
 const feedScope: MessageListScope = { _tag: "destination", destination: "feed" };
 
@@ -46,6 +48,7 @@ export function FeedCard(props: {
   readonly message: MessageSummary;
   readonly open: boolean;
   readonly onToggle: () => void;
+  readonly sorting?: DeliveryHold | null | undefined;
   readonly children?: ReactNode;
 }) {
   const { message } = props;
@@ -86,6 +89,7 @@ export function FeedCard(props: {
           >
             {displayName(message.from[0])}
           </span>
+          {props.sorting === undefined ? null : <SortingBadge hold={props.sorting} />}
           <time className="shrink-0 tabular-nums">{formatListDate(message.date)}</time>
         </div>
         {props.open ? null : (
@@ -112,7 +116,10 @@ export function FeedView(props: {
   readonly onAsk: (() => void) | null;
 }) {
   const [limit, setLimit] = useAtom(listLimitAtom(scopeKey(feedScope)));
-  const result = useAtomValue(messageListAtom(messageListKey(feedScope, limit)));
+  const showPending = useAtomValue(showPendingAtom(scopeKey(feedScope)));
+  const result = useAtomValue(
+    messageListAtom(messageListKey(feedScope, limit, showPending ? "show" : "hide")),
+  );
   const [selectedId, setSelectedId] = useAtom(selectedMessageIdAtom);
   const markAllRead = useAtomSet(markAllReadAtom, { mode: "promiseExit" });
   const loadOlder = useAtomSet(loadOlderAtom, { mode: "promiseExit" });
@@ -172,6 +179,7 @@ export function FeedView(props: {
       <p className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted">
         Newsletters and updates to read when you have time. They never notify you.
       </p>
+      <SortingStatus scope={feedScope} pending={list?.pending} />
       <div className="min-h-0 flex-1 overflow-y-auto bg-surface">
         <div className="mx-auto flex max-w-3xl flex-col gap-3 p-4">
           {list === null ? (
@@ -188,6 +196,7 @@ export function FeedView(props: {
                 key={message.id}
                 message={message}
                 open={message.id === selectedId}
+                sorting={sortingOf(list.sorting, message.id)}
                 onToggle={() => setSelectedId(message.id === selectedId ? null : message.id)}
               >
                 <div className="flex justify-end overflow-x-auto border-t border-border px-2 py-1">

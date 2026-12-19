@@ -228,23 +228,29 @@ WHERE released_at IS NULL AND message_id IS NOT NULL)`.
 
 | RPC or query | Change |
 | --- | --- |
-| `messages.list` for `allInboxes`, `destination`, `sender` and a `mailbox` with role `inbox` | hides unreleased rows unless the input says `pending: "show"`; the result gains `pending` (unreleased count in the scope, the latest `deadline_at` among them and the hold the status line shows) and `sorting` (`{ messageId, hold }` for listed rows whose processing is not `done`); both keys are optional and only present for these scopes |
+| `messages.list` for `allInboxes`, `destination`, `sender` and a `mailbox` with role `inbox` | hides unreleased rows unless the input says `pending: "show"`; the result gains `pending` (unreleased count in the scope, the latest `deadline_at` among them, the most serious hold among them in the order `noAgent`, `usageLimit`, `agentError`, `approval`, `busy`, and its `detail`: the pause text or the rule's name) and `sorting` (`{ messageId, hold }` for listed rows whose processing is not `done`); both keys are optional and only present for these scopes. The filter applies to every `mailbox` scope, because only inbox rows can be unreleased |
 | `messages.list` for search, Snoozed, Reply Later and other folders | unchanged |
 | `mailboxes.list` | an inbox's unread count subtracts its unread rows that are unreleased **or** hidden by the Screener, counted once (one query) |
-| `senders.summary`, `senders.bundles` | `visibleInbox` hides unreleased rows |
-| `messages.markAllRead` | never marks an unreleased row |
-| `mail.events` | new `DeliveryChanged { accountId }`; the web client invalidates the `MessagesChanged` keys plus `mailboxes` and `senders` |
-| new `messages.locate { messageId }`, class `mail` | `{ _tag: "found", messageId }`, `{ _tag: "moved", messageId, mailboxName, by }` with `by` the rule name or null, or `{ _tag: "gone" }` |
-| `environment.get`, `environment.events` | health gains `delivery` |
+| `senders.summary`, `senders.bundles` | `visibleInbox` hides unreleased rows; `senders.bundles` takes an optional `pending: "show"` for Paper Trail's Show, `senders.summary` always hides them |
+| `messages.markAllRead` | never marks an unreleased row, also while Show is on |
+| `mail.events` | new `DeliveryChanged { accountId }`; the web client invalidates the `MessagesChanged` keys, every list it opened (the event names no mailbox) and `mailboxes` |
+| new `messages.locate { messageId }`, class `mail` | `{ _tag: "found", messageId }`, `{ _tag: "moved", messageId, mailboxId, mailboxName, by }` with `by` the rule name or null, or `{ _tag: "gone" }` |
+| `environment.get`, `environment.events` | health gains `delivery`; the stream also recomputes on `MessagesChanged` and `DeliveryChanged` |
 | `notifications.events` | `NewMail` comes from `decideAlert` |
 
 `DeliveryChanged` is a separate event because `MailAutomation`, `MailDelivery` and Reply Later all
 react to `MessagesChanged`. The agent's tools and rule runs read the raw store.
 
 `messages.locate` finds the arrival by its original `message_id`, then the account's current row
-with the same `message_id_header`, preferring the inbox. `by` is the title of the job's rule thread
-when `moved_by_job` is set. It carries a name and a folder, no conversation content, so devices
-without `assistant` may read it.
+with the same `message_id_header`, preferring the inbox. When no row is found and the account's
+Archive, All Mail, Trash or Junk folder was never opened, it syncs those folders first, as opening
+them would, and looks again; a message moved to another folder that was never opened is `gone`. A
+message without an arrival record is `found` while its row exists. `by` is the title of the job's
+rule thread when `moved_by_job` is set. It carries a name and a folder, no conversation content, so
+devices without `assistant` may read it.
+
+`MailActions` deletes a moved row and adjusts both folders' counts in one transaction, so the
+Inbox count never includes a pending row between the two writes.
 
 ### Status in the client
 
@@ -258,7 +264,10 @@ without `assistant` may read it.
 
 The time is the latest pending `deadline_at`, which is always in the future because overdue
 arrivals are released. The badge shows on rows in `sorting`, whether listed through Show or
-released by the deadline, and disappears at most 24 hours after the arrival.
+released by the deadline, and disappears at most 24 hours after the arrival. A row released by the
+deadline shows the hold recorded then; an unreleased row listed through Show and the line show the
+current hold, worked out as the deadline worker does. The Show toggle is kept per list on each
+client and lasts for the page session.
 
 Health gains, in JSON only:
 
@@ -283,8 +292,9 @@ not change the overall status.
 ### Notification clicks
 
 The web client's `NewMail` click calls `messages.locate`. `found` opens the message, `moved` opens
-it in its folder with a note "Moved to Archive by Newsletters", and `gone` shows "This message is no
-longer in Kinglet".
+it in its folder with a note "Moved to Archive by Newsletters" ("Moved to Archive" when the user
+moved it), and `gone` shows "This message is no longer in Kinglet". Notes use the existing notice
+toast. When the host cannot be asked, the click opens the announced message as before.
 
 ### Recovery at startup
 
