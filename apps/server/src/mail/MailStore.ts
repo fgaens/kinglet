@@ -142,10 +142,13 @@ export interface RulePick {
   readonly ruleId: string;
 }
 
-export type InboxWatermarks = Map<
-  MailboxId,
-  { readonly uid: number; readonly uidValidity: string | null }
->;
+export interface ArrivalRecord {
+  readonly uidValidity: string;
+  readonly uidNext: number;
+  readonly waits: boolean;
+  readonly deadlineMillis: number;
+  readonly catchUp: boolean;
+}
 
 export interface StoredMessage {
   readonly summary: MessageSummary;
@@ -564,40 +567,76 @@ const make = Effect.gen(function* () {
       orDie,
     );
 
+  const recordArrival = (
+    accountId: AccountId,
+    mailboxId: MailboxId,
+    messageId: string,
+    header: RemoteHeader,
+    arrival: ArrivalRecord,
+  ) => {
+    const stored = new Date();
+    const waiting = arrival.waits && !header.flags.seen;
+    return sql`INSERT INTO mail_arrivals ${sql.insert({
+      id: NodeCrypto.randomUUID(),
+      account_id: accountId,
+      mailbox_id: mailboxId,
+      uid_validity: arrival.uidValidity,
+      uid: header.uid,
+      message_id: messageId,
+      message_id_header: header.messageId,
+      stored_at: iso(stored),
+      deadline_at: iso(new Date(stored.getTime() + arrival.deadlineMillis)),
+      processing: waiting ? "waiting" : "done",
+      released_at: waiting ? null : iso(stored),
+      release_reason: waiting ? null : "immediate",
+      alert: "pending",
+      catch_up: arrival.catchUp ? 1 : 0,
+    })}
+    ON CONFLICT (mailbox_id, uid_validity, uid) DO NOTHING`;
+  };
+
   const upsertHeaders = (
     accountId: AccountId,
     mailboxId: MailboxId,
     headers: ReadonlyArray<RemoteHeader>,
+    arrival?: ArrivalRecord,
   ) =>
     sql
       .withTransaction(
         Effect.forEach(
           headers,
           (header) =>
-            sql`INSERT INTO messages ${sql.insert({
-              id: NodeCrypto.randomUUID(),
-              account_id: accountId,
-              mailbox_id: mailboxId,
-              uid: header.uid,
-              sender: normalizeSender(header.from[0]?.address ?? ""),
-              message_id: header.messageId,
-              in_reply_to: header.inReplyTo,
-              subject: header.subject,
-              from_json: JSON.stringify(header.from),
-              to_json: JSON.stringify(header.to),
-              cc_json: JSON.stringify(header.cc),
-              reply_to_json: JSON.stringify(header.replyTo),
-              date: header.date.toISOString(),
-              seen: header.flags.seen ? 1 : 0,
-              flagged: header.flags.flagged ? 1 : 0,
-              answered: header.flags.answered ? 1 : 0,
-              draft: header.flags.draft ? 1 : 0,
-              size: header.size,
-              has_attachments: header.hasAttachments ? 1 : 0,
-            })}
-            ON CONFLICT (mailbox_id, uid) DO UPDATE SET
-              seen = excluded.seen, flagged = excluded.flagged,
-              answered = excluded.answered, draft = excluded.draft, found = 0`,
+            Effect.gen(function* () {
+              const rows = yield* sql<{ readonly id: string }>`INSERT INTO messages ${sql.insert({
+                id: NodeCrypto.randomUUID(),
+                account_id: accountId,
+                mailbox_id: mailboxId,
+                uid: header.uid,
+                sender: normalizeSender(header.from[0]?.address ?? ""),
+                message_id: header.messageId,
+                in_reply_to: header.inReplyTo,
+                subject: header.subject,
+                from_json: JSON.stringify(header.from),
+                to_json: JSON.stringify(header.to),
+                cc_json: JSON.stringify(header.cc),
+                reply_to_json: JSON.stringify(header.replyTo),
+                date: header.date.toISOString(),
+                seen: header.flags.seen ? 1 : 0,
+                flagged: header.flags.flagged ? 1 : 0,
+                answered: header.flags.answered ? 1 : 0,
+                draft: header.flags.draft ? 1 : 0,
+                size: header.size,
+                has_attachments: header.hasAttachments ? 1 : 0,
+              })}
+              ON CONFLICT (mailbox_id, uid) DO UPDATE SET
+                seen = excluded.seen, flagged = excluded.flagged,
+                answered = excluded.answered, draft = excluded.draft, found = 0
+              RETURNING id`;
+              const stored = rows[0];
+              if (arrival === undefined || stored === undefined || header.uid < arrival.uidNext)
+                return;
+              yield* recordArrival(accountId, mailboxId, stored.id, header, arrival);
+            }),
           { discard: true },
         ),
       )
@@ -986,30 +1025,6 @@ const make = Effect.gen(function* () {
       ? Effect.void
       : sql`DELETE FROM messages WHERE ${sql.in("id", ids)}`.pipe(Effect.asVoid, orDie);
 
-  const inboxWatermarks = sql<{
-    readonly id: string;
-    readonly uid_validity: string | null;
-    readonly max_uid: number | null;
-  }>`
-    SELECT b.id, b.uid_validity, max(m.uid) AS max_uid FROM mailboxes b
-    LEFT JOIN messages m ON m.mailbox_id = b.id AND m.found = 0
-    WHERE b.role = 'inbox' GROUP BY b.id
-  `.pipe(
-    Effect.map(
-      (rows): InboxWatermarks =>
-        new Map(
-          rows.map(
-            (row) =>
-              [
-                row.id as MailboxId,
-                { uid: row.max_uid ?? 0, uidValidity: row.uid_validity },
-              ] as const,
-          ),
-        ),
-    ),
-    orDie,
-  );
-
   const inboxMessagesAbove = (mailboxId: MailboxId, uid: number) =>
     sql<MessageRow>`
       SELECT * FROM messages WHERE mailbox_id = ${mailboxId} AND found = 0 AND uid > ${uid} ORDER BY uid
@@ -1017,22 +1032,6 @@ const make = Effect.gen(function* () {
       Effect.map((rows) => rows.map(toMessage)),
       orDie,
     );
-
-  const inboxArrivals = (marks: InboxWatermarks, accountId: AccountId) =>
-    Effect.gen(function* () {
-      const inbox = yield* findMailboxByRole(accountId, "inbox");
-      if (Option.isNone(inbox)) return [];
-      const { id, uidValidity } = inbox.value;
-      const mark = marks.get(id);
-      if (mark === undefined || mark.uidValidity !== uidValidity) {
-        marks.set(id, { uid: (yield* uidBounds(id)).max ?? 0, uidValidity });
-        return [];
-      }
-      const arrived = yield* inboxMessagesAbove(id, mark.uid);
-      const last = arrived.at(-1);
-      if (last !== undefined) marks.set(id, { uid: last.uid, uidValidity });
-      return arrived;
-    });
 
   const untriagedFilter = (options: ListOptions) =>
     options.hideScreened === true
@@ -1701,8 +1700,6 @@ const make = Effect.gen(function* () {
     unsnooze,
     listSnoozes,
     takeDueSnoozes,
-    inboxWatermarks,
-    inboxArrivals,
     inboxMessagesAbove,
     untriagedInbox,
     countUntriagedInbox,

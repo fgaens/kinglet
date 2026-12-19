@@ -34,6 +34,7 @@ export const RPC_ACCESS = {
   "mailboxes.list": "mail",
   "mailboxes.open": "mail",
   "messages.list": "mail",
+  "messages.locate": "mail",
   "messages.loadOlder": "mail",
   "messages.get": "mail",
   "messages.unsubscribe": "mail",

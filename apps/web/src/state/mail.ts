@@ -143,6 +143,8 @@ const keysFor = (event: MailEvent): ReadonlyArray<string> => {
         "screener",
         "senders",
       ];
+    case "DeliveryChanged":
+      return ["messages:allInboxes", senderViewsKey, "mailboxes", "senders"];
     case "SearchChanged":
       return [searchKey];
     case "TriageChanged":

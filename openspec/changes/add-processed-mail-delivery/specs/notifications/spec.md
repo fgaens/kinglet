@@ -5,9 +5,10 @@ The system SHALL decide once per arrival whether to notify, and SHALL record tha
 it streams the notification, so that no arrival is announced more than once, also across restarts.
 Notifications are at most once: a decision lost in a crash SHALL NOT be repeated. It SHALL decide
 when the arrival is released, from the message's state at that moment. An arrival stored more than
-5 minutes before the decision SHALL NOT be notified. Mail that is no longer in its inbox, snoozed or
-read at that moment SHALL NOT be notified. When arrivals of one decision share a Message-ID, only
-the first SHALL be notified. For other messages it SHALL decide in this order: messages of a muted
+5 minutes before the decision SHALL NOT be notified, nor an arrival recorded by the first sync of
+its inbox after the host started, so mail that came in while the host was stopped is not replayed. Mail that is no longer in its inbox, snoozed or
+read at that moment SHALL NOT be notified. When arrivals share a Message-ID, only the first SHALL
+be notified, also when they are decided separately within 5 minutes. For other messages it SHALL decide in this order: messages of a muted
 conversation SHALL NOT be notified; while the Screener is on, messages from pending or denied
 senders SHALL NOT be notified; messages of a watched conversation SHALL be notified; messages from a
 sender whose preference is `never` SHALL NOT be notified; messages from a sender whose preference is
@@ -67,13 +68,18 @@ together SHALL be notified together.
 
 #### Scenario: Same mail to two accounts
 - **WHEN** a mailing list message with one Message-ID arrives in the iCloud and the Gmail inbox and
-  both are released together
+  both are released, together or within 5 minutes of each other
 - **THEN** one notification is streamed
 
 #### Scenario: Stale after a restart
 - **WHEN** a message was stored, the host stopped before its alert was decided and starts 10
   minutes later
 - **THEN** the message is listed and no notification is streamed
+
+#### Scenario: Mail while stopped
+- **WHEN** the host stopped at 18:00, ten unread messages arrived overnight and it starts at 08:00
+- **THEN** the messages are listed and no notification is streamed, and a message that arrives
+  after the first sync is notified
 
 #### Scenario: Restart after the decision
 - **WHEN** a message was notified and the server restarts

@@ -16,10 +16,17 @@ import { Environment, ENVIRONMENT_DEBOUNCE } from "../../src/environment/Environ
 import { EnvironmentName } from "../../src/environment/EnvironmentName.ts";
 import { DiscoveryTransport } from "../../src/mail/DiscoveryTransport.ts";
 import { MailAccounts } from "../../src/mail/MailAccounts.ts";
+import {
+  DeliveryTimes,
+  DELIVERY_DEADLINE,
+  RETRY_AFTER,
+  STALE_AFTER,
+} from "../../src/mail/MailArrivals.ts";
 import { MailCore, MailFeatures } from "../../src/mail/MailLayer.ts";
 import { MailProviders } from "../../src/mail/MailProviders.ts";
 import { MailSearch, SEARCH_TIMEOUT } from "../../src/mail/MailSearch.ts";
 import { UnsubscribeTransport } from "../../src/mail/UnsubscribeTransport.ts";
+import { MailDelivery } from "../../src/notifications/MailDelivery.ts";
 import { Notifier } from "../../src/notifications/Notifier.ts";
 import { OAuthClients } from "../../src/oauth/OAuthClients.ts";
 import { OAuthLogins } from "../../src/oauth/OAuthLogins.ts";
@@ -69,6 +76,9 @@ export interface TestAppOptions {
   readonly webDistDir?: string;
   readonly agents?: ReadonlyArray<AgentProviderAdapter>;
   readonly smartTimeout?: Duration.Input;
+  readonly deliveryDeadline?: Duration.Input;
+  readonly staleAfter?: Duration.Input;
+  readonly retryAfter?: Duration.Input;
   readonly automationRecheck?: Duration.Input;
   readonly shutdownSignal?: Layer.Layer<never>;
   readonly searchTimeout?: Duration.Input;
@@ -124,11 +134,8 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
         timeout: "2 seconds",
       }),
     ),
-    Layer.provideMerge(
-      options.smartTimeout === undefined
-        ? Notifier.layer
-        : Notifier.layerWith({ smartTimeout: options.smartTimeout }),
-    ),
+    Layer.provideMerge(Notifier.layer),
+    Layer.provideMerge(MailDelivery.layer),
     Layer.provideMerge(
       agentLayer(
         AgentProviders.fromAdapters(options.agents ?? []),
@@ -148,6 +155,12 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
       Layer.mergeAll(
         SecretStore.layer,
         ServerSettingsStore.layer,
+        Layer.succeed(DeliveryTimes, {
+          deadline: options.deliveryDeadline ?? DELIVERY_DEADLINE,
+          staleAfter: options.staleAfter ?? STALE_AFTER,
+          smartTimeout: options.smartTimeout ?? options.deliveryDeadline ?? DELIVERY_DEADLINE,
+          retryAfter: options.retryAfter ?? RETRY_AFTER,
+        }),
         providers,
         options.unsubscribe ?? UnsubscribeTransport.layer,
         options.discovery ?? DiscoveryTransport.none,

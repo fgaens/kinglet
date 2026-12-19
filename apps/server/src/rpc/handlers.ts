@@ -1,4 +1,4 @@
-import { KingletRpcs, type IsoDateTime } from "@kinglet/contracts";
+import { KingletRpcs, MailError, type IsoDateTime } from "@kinglet/contracts";
 import { Effect, Option, Stream } from "effect";
 import { AgentUsage } from "../agents/AgentUsage.ts";
 import { AgentEvents } from "../agents/AgentEvents.ts";
@@ -139,6 +139,10 @@ export const RpcHandlersLive = KingletRpcs.toLayer(
             hasMoreRemote: remoteTotal > localCount,
           };
         }),
+      "messages.locate": () =>
+        Effect.fail(
+          new MailError({ reason: "notFound", message: "Locating a message is not available yet" }),
+        ),
       "messages.loadOlder": ({ scope }) =>
         scope._tag === "search" ? Effect.asVoid(search.run(scope)) : sync.loadOlder(scope),
       "messages.get": ({ messageId, markSeen }) =>

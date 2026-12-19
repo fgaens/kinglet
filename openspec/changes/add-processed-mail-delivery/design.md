@@ -62,6 +62,11 @@ gets `INSERT INTO mail_arrivals ... ON CONFLICT (mailbox_id, uid_validity, uid) 
 | `storeFound` from a search | no; the row becomes an arrival only when sync later makes it visible with a UID at or above `uid_next` |
 | a message moved back into the Inbox (new UID) | yes; automation skips it by Message-ID as today |
 
+The first sync pass of each mailbox after the process starts is catch-up: `MailSync` keeps the
+mailboxes it synced in memory and sets `catch_up = 1` on the arrivals of that first pass. They are
+recorded, wait and release like any other arrival, but `decideAlert` makes them `stale`, so mail
+that came in while Kinglet was closed is not replayed as alerts.
+
 `message_id` holds the `messages.id` at arrival without a foreign key, because a move deletes that
 row and the record must stay.
 
@@ -88,6 +93,7 @@ CREATE TABLE mail_arrivals (
   alert TEXT NOT NULL,
   quiet_reason TEXT,
   moved_by_job INTEGER NOT NULL DEFAULT 0,
+  catch_up INTEGER NOT NULL DEFAULT 0,
   UNIQUE (mailbox_id, uid_validity, uid)
 );
 CREATE INDEX mail_arrivals_open ON mail_arrivals (deadline_at)
@@ -95,8 +101,10 @@ CREATE INDEX mail_arrivals_open ON mail_arrivals (deadline_at)
 CREATE INDEX mail_arrivals_message ON mail_arrivals (message_id);
 ```
 
-`deadline_at` is `stored_at + 60 s` (`DELIVERY_DEADLINE`, the value of `SMART_TIMEOUT`;
-`MailDelivery.layerWith({ deadline })` in tests).
+`deadline_at` is `stored_at + 60 s` (`DELIVERY_DEADLINE`, the value of `SMART_TIMEOUT`). The
+deadline, the 5-minute stale limit and the Smart timeout come from a `DeliveryTimes` context
+reference with these defaults; tests set shorter ones through the test app's options and run on the
+real clock instead of `TestClock`, because the sync, agent and MCP fibers of one test run on it.
 
 ### Who waits
 
@@ -108,7 +116,9 @@ At insert, inside the header transaction, with the settings passed in:
 | otherwise | `done`, released `immediate`, alert `pending` |
 
 `MailDelivery.admit(accountId, { hidden, denied })` then runs on `MessagesChanged`, after the caller
-ran `screener.screen` and read `screener.hiddenAmong` and `screener.deniedAmong`. `admit` reads only
+ran `screener.screen` and read `screener.hiddenAmong` and `screener.deniedAmong`. The caller,
+`MailDelivery.check`, runs only while the account has an arrival that is `waiting` or whose alert is
+`pending`. `admit` reads only
 the database and makes no Screener pass or agent call. It does not take the automation lock. It
 sets `done` and releases `processed` for each `waiting` arrival that automation will not move or
 label: read, muted, denied, hidden by the Screener or from a sender whose destination is not the
@@ -132,7 +142,8 @@ below the automation cursor, or only waiting for a Smart label it will not need.
 | insert `waiting` or `done` + `immediate` | `upsertHeaders` transaction | `ON CONFLICT DO NOTHING` |
 | `waiting` → `done`, release `processed` | `admit` | `WHERE processing = 'waiting'` |
 | `waiting` → `job` (`job_id`, `thread_id`) | 4a's `commitBatch`, same transaction | `WHERE processing = 'waiting'` |
-| `waiting` → `done`, release `processed` (triage answered with no rule, or 3 failed turns) | `commitBatch` | `WHERE processing = 'waiting'` |
+| `waiting` → `done`, release `processed` (triage answered with no rule, or 3 failed turns) | `commitBatch`, for every `waiting` arrival of the mailbox at or below the new cursor | `WHERE processing = 'waiting'` |
+| `waiting` → `done`, release `processed` when the cursor moves without a batch (triage off, no candidates) | `MailAutomation.step`, in the transaction that moves the cursor | `WHERE processing = 'waiting'` |
 | `job` → `done` with `job_outcome` | `runEnded`, recovery, 24-hour expiry | `WHERE processing = 'job' AND job_id = :job` |
 | unreleased → released `processed` when it becomes `done` | the same transaction | `WHERE released_at IS NULL` |
 | unreleased → released `deadline` with `hold` | deadline worker | `WHERE released_at IS NULL AND deadline_at <= :now` |
@@ -145,24 +156,34 @@ already released is a late result. A reply arrival is `done` at `commitBatch` ev
 was queued; the draft fills in after release.
 
 A `job` arrival older than 24 hours becomes `done` with `job_outcome = expired`, so its row stops
-showing a hold. The run itself stays queued: the usage guard promises that held runs start once
+showing a hold. `processed_at` stays null, because nothing processed it. The run itself stays queued: the usage guard promises that held runs start once
 usage allows, and weekly or monthly windows can hold them longer than 24 hours.
 
 ### `decideAlert`, the only writer of `alert`
 
-`decideAlert(tx, arrivals, now)` runs inside the transaction that releases or late-labels the
+`decideAlert` and every other write to `mail_arrivals` live in `MailArrivals`, a store-level service
+in `MailCore` next to `MailStore`. `MailDelivery` cannot own them: it depends on `MailAutomation`
+for the account holds, and `commitBatch` must release and decide inside its own transaction, so the
+writer sits below both. `MailArrivals` publishes `NewMail` on its own stream, which `Notifier`
+merges into `notifications.events`, and `DeliveryChanged` on `MailEvents`.
+
+`decideAlert(arrivals, options)` runs inside the transaction that releases or late-labels the
 arrivals, and returns the items to announce. It is the single place that writes `alert`, and phase
 6 adds its push-outbox insert there. Per arrival, in order:
 
 | Check | Result |
 | --- | --- |
-| `now - stored_at` > 5 minutes | `quiet`, `stale` |
+| released `reset` (UIDVALIDITY change) | `quiet`, `reset` |
+| `catch_up`, or `now - stored_at` > 5 minutes | `quiet`, `stale` |
 | no row with this `message_id_header` (or `message_id`) in this inbox | `quiet`, `moved` |
 | snoozed | `quiet`, `snoozed` |
 | read | `quiet`, `read` |
-| an earlier arrival in this call has the same `message_id_header` | `quiet`, `duplicate` |
+| an earlier arrival in this call, or one announced in the last 5 minutes, has the same `message_id_header` | `quiet`, `duplicate` |
 | `newMailVerdict` with current mute, Screener, watch, sender preference, destination; under Smart the stored label, no label = notify | `announce`, or `quiet`, `policy` |
 | Smart, no label yet, deadline ahead, released `immediate` (triage off) | stays `pending` |
+
+`MailDelivery.check` and the deadline worker decide per account, so copies of one message in two
+accounts are usually decided in separate calls; the 5-minute look-back keeps them to one alert.
 
 Alerts are **at most once**. The decision commits before `NewMail` is published, so a crash after
 the commit loses that alert and never repeats it. The items of one call form one `NewMail`, which
@@ -185,15 +206,19 @@ triage semaphore, no `queueLock` and no agent call. `hold` is chosen in this ord
 | `busy` | otherwise: a triage turn, another run of the rule or the check is still going |
 
 The worker also expires 24-hour-old `job` arrivals and prunes rows older than 30 days whose
-processing and alert are final, hourly.
+processing and alert are final, hourly. A failed round, including reading the next wake-up, is
+logged and retried after 5 seconds (`DeliveryTimes.retryAfter`), so the loop never ends.
 
 ### Ends of runs
 
 `MailDelivery` consumes 4a's `AgentThreads.runEnded`. In one transaction it moves the job's
 arrivals to `done` with the outcome, releases those still unreleased (`processed`) and calls
 `decideAlert` for them. For arrivals already released it sets `processed_at` and publishes
-`DeliveryChanged`. `MailActions.move`, `delete` and `snooze`, called through the MCP endpoint of a
-turn that carries a `jobId`, set `moved_by_job` on that job's arrivals. Health counts
+`DeliveryChanged`. The MCP tools `move_messages` and `delete_messages`, called by a rule run whose
+grant carries the turn's `jobId`, set `moved_by_job` on that job's arrivals for the messages they
+moved. The MCP endpoint has no snooze tool, so a run cannot snooze. `DeliveryChanged` follows every
+release and `processed_at` update except an `immediate` release, which the `MessagesChanged` of the
+same sync already covers. Health counts
 `movedAfterAlert` as `alert = 'announce' AND moved_by_job = 1`.
 
 ### The processed Inbox
@@ -203,7 +228,7 @@ WHERE released_at IS NULL AND message_id IS NOT NULL)`.
 
 | RPC or query | Change |
 | --- | --- |
-| `messages.list` for `allInboxes`, `destination`, `sender` and a `mailbox` with role `inbox` | hides unreleased rows unless the input says `pending: "show"`; the result gains `pending` (unreleased count in the scope, the latest `deadline_at` among them) and `sorting` (`{ messageId, hold }` for listed rows whose processing is not `done`) |
+| `messages.list` for `allInboxes`, `destination`, `sender` and a `mailbox` with role `inbox` | hides unreleased rows unless the input says `pending: "show"`; the result gains `pending` (unreleased count in the scope, the latest `deadline_at` among them and the hold the status line shows) and `sorting` (`{ messageId, hold }` for listed rows whose processing is not `done`); both keys are optional and only present for these scopes |
 | `messages.list` for search, Snoozed, Reply Later and other folders | unchanged |
 | `mailboxes.list` | an inbox's unread count subtracts its unread rows that are unreleased **or** hidden by the Screener, counted once (one query) |
 | `senders.summary`, `senders.bundles` | `visibleInbox` hides unreleased rows |

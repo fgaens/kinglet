@@ -67,8 +67,9 @@ durable and identifiable by job id.
 
 ## Impact
 
-- `apps/server`: migration `0027_mail_delivery` adds `mail_arrivals`. A new `MailDelivery`
-  service owns admission, release, the deadline worker and `decideAlert`. `Notifier` loses
+- `apps/server`: migration `0027_mail_delivery` adds `mail_arrivals`. A new `MailArrivals`
+  store service records arrivals and owns `decideAlert`; a new `MailDelivery` service owns
+  admission, the deadline worker and recovery. `Notifier` loses
   `checkInbox`, its watermarks and `notifySmart`. `MailStore.upsertHeaders`, the inbox filters,
   `MailAutomation.commitBatch` (from 4a), `MailActions` and `Environment` change.
 - `packages/contracts`: `messages.list` gains `pending` in its input and `pending` and `sorting` in

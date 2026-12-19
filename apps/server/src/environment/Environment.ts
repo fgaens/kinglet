@@ -79,6 +79,12 @@ const make = (options: EnvironmentOptions) =>
           }),
           lastTriageAt: report.lastTriageAt,
         },
+        delivery: {
+          pending: 0,
+          sorting: 0,
+          lastProcessedAt: null,
+          week: { arrivals: 0, waited: 0, byDeadline: 0, movedAfterAlert: 0, medianSeconds: null },
+        },
       };
       const value: EnvironmentValue = {
         description: describe(name),

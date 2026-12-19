@@ -672,6 +672,7 @@ const make = Effect.gen(function* () {
                 scope: run.run.scope,
                 accountIds: run.rule.accountIds,
                 senders: new Set(yield* runSenders(run.run.scope)),
+                jobId: turn.jobId,
               },
         );
         const { instructions, writingStyle } = (yield* settings.get).assistant;
