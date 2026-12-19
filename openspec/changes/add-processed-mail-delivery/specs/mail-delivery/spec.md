@@ -207,10 +207,13 @@ alert.
 
 ### Requirement: Opening an alert
 
-Opening a new-mail alert SHALL find the message where it is now, by its Message-ID in its account.
-When a rule moved it, the client SHALL open it in its new folder and say where and by which rule,
-for example "Moved to Archive by Newsletters". When it no longer exists, the client SHALL say so.
-This SHALL work for a device without the `assistant` permission.
+Opening a new-mail alert SHALL find the message where it is now, by its Message-ID in its account,
+among the folders Kinglet syncs, first syncing the account's Archive, All Mail, Trash and Junk
+folders when they were never opened. When a rule moved it, the client SHALL open it in its new
+folder and say where and by which rule, for example "Moved to Archive by Newsletters"; when the
+user moved it, the client SHALL say where without a rule. When it is in none of those folders, the
+client SHALL say that it is no longer in Kinglet. This SHALL work for a device without the
+`assistant` permission.
 
 #### Scenario: Still in the Inbox
 - **WHEN** the user clicks the alert for "Lunch on Friday?"
@@ -224,6 +227,14 @@ This SHALL work for a device without the `assistant` permission.
 #### Scenario: Mail-only device
 - **WHEN** a paired browser without `assistant` clicks that alert
 - **THEN** it shows the same message and note
+
+#### Scenario: Moved by the user
+- **WHEN** the user archived "Lunch on Friday?" in another mail app and clicks its alert
+- **THEN** the reader shows it in the Archive with "Moved to Archive"
+
+#### Scenario: Gone
+- **WHEN** the message was deleted for good before the user clicks its alert
+- **THEN** the client says "This message is no longer in Kinglet"
 
 ### Requirement: Same result on every client
 

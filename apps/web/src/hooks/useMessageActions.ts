@@ -43,6 +43,7 @@ import {
   selectedMessageIdAtom,
   selectedScopeAtom,
   setFlagsAtom,
+  showPendingAtom,
   snoozeAtom,
   snoozeMenuOpenAtom,
   snoozesAtom,
@@ -84,8 +85,9 @@ export function useMessageActions(target?: MessageSummary) {
   const registry = useContext(RegistryContext);
   const scope = useAtomValue(selectedScopeAtom);
   const limit = useAtomValue(listLimitAtom(scopeKey(scope)));
+  const showPending = useAtomValue(showPendingAtom(scopeKey(scope)));
   const list = AsyncResult.getOrElse(
-    useAtomValue(messageListAtom(messageListKey(scope, limit))),
+    useAtomValue(messageListAtom(messageListKey(scope, limit, showPending ? "show" : "hide"))),
     () => null,
   );
   const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);

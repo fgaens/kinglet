@@ -22,6 +22,7 @@ const roundTrip = <S extends Schema.Codec<unknown, unknown>>(schema: S, value: u
 
 const at = "2026-12-19T14:32:00.000Z" as IsoDateTime;
 const lunch = "m-lunch" as MessageId;
+const archive = "archive-1" as MailboxId;
 
 describe("delivery contracts", () => {
   it("knows exactly the five holds", () => {
@@ -60,6 +61,8 @@ describe("delivery contracts", () => {
       until: null,
       hold: null,
     });
+    const paused = { count: 1, until: at, hold: "usageLimit", detail: "Weekly limit is 92% used" };
+    expect(roundTrip(PendingDelivery, paused)).toEqual(paused);
   });
 
   it("round-trips DeliveryChanged as a mail event", () => {
@@ -70,8 +73,14 @@ describe("delivery contracts", () => {
   it("round-trips every message location", () => {
     for (const value of [
       { _tag: "found", messageId: lunch },
-      { _tag: "moved", messageId: lunch, mailboxName: "Archive", by: "Newsletters" },
-      { _tag: "moved", messageId: lunch, mailboxName: "Archive", by: null },
+      {
+        _tag: "moved",
+        messageId: lunch,
+        mailboxId: archive,
+        mailboxName: "Archive",
+        by: "Newsletters",
+      },
+      { _tag: "moved", messageId: lunch, mailboxId: archive, mailboxName: "Archive", by: null },
       { _tag: "gone" },
     ])
       expect(roundTrip(MessageLocation, value)).toEqual(value);
@@ -98,6 +107,16 @@ describe("delivery contracts", () => {
       },
     };
     expect(roundTrip(EnvironmentHealth, health)).toEqual(health);
+  });
+
+  it("round-trips the Paper Trail bundles request with and without pending mail", () => {
+    const bundles = KingletRpcs.requests.get("senders.bundles");
+    if (bundles === undefined) throw new Error("missing senders.bundles");
+    for (const value of [
+      { destination: "paperTrail" },
+      { destination: "paperTrail", pending: "show" },
+    ])
+      expect(roundTrip(bundles.payloadSchema, value)).toEqual(value);
   });
 
   it("offers messages.locate to every device with the mail permission", () => {

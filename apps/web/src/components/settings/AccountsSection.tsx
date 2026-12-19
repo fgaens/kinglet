@@ -35,6 +35,7 @@ import {
   selectedScopeAtom,
   setColorAtom,
   setSignatureAtom,
+  showPendingAtom,
   syncNowAtom,
 } from "../../state/mail.ts";
 import { AddAccountDialog } from "../mail/AddAccountDialog.tsx";
@@ -357,8 +358,9 @@ function useRemoveAccount() {
   const [selectedId, setSelectedId] = useAtom(selectedMessageIdAtom);
   const mailboxes = AsyncResult.getOrElse(useAtomValue(mailboxesAtom), () => []);
   const limit = useAtomValue(listLimitAtom(scopeKey(scope)));
+  const showPending = useAtomValue(showPendingAtom(scopeKey(scope)));
   const list = AsyncResult.getOrElse(
-    useAtomValue(messageListAtom(messageListKey(scope, limit))),
+    useAtomValue(messageListAtom(messageListKey(scope, limit, showPending ? "show" : "hide"))),
     () => null,
   );
 

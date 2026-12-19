@@ -4,6 +4,7 @@ import {
   searchWords,
   type Account,
   type AccountColor,
+  type DeliveryHold,
   type MessageListScope,
   type SearchScope,
   type MessageSummary,
@@ -40,6 +41,7 @@ import {
   searchResetAtom,
   selectedMessageIdAtom,
   selectedScopeAtom,
+  showPendingAtom,
   snoozesAtom,
   triageAtom,
   triageFilterAtom,
@@ -51,6 +53,7 @@ import { Button, IconButton } from "../ui/Button.tsx";
 import { MessageContextMenu, type MessageMenuProps } from "./MessageContextMenu.tsx";
 import { ReplyLaterBar } from "./ReplyLaterBar.tsx";
 import { SearchBar, SearchHint, ServerSearchStatus } from "./SearchBar.tsx";
+import { SortingBadge, SortingStatus, sortingOf } from "./SortingStatus.tsx";
 import { TriageBadge, TriageBar } from "./TriageBar.tsx";
 
 export function ReplyLaterToggle(props: {
@@ -120,6 +123,7 @@ export function MessageRow(props: {
   readonly snoozedUntil: string | undefined;
   readonly replyLater?: RowReplyLater | undefined;
   readonly draft?: ReplyLaterDraft | null | undefined;
+  readonly sorting?: DeliveryHold | null | undefined;
   readonly onToggleReplyLater?: (() => void) | undefined;
   readonly folder?: string | undefined;
   readonly inSearch?: boolean | undefined;
@@ -190,6 +194,7 @@ export function MessageRow(props: {
               {props.folder}
             </span>
           )}
+          {props.sorting === undefined ? null : <SortingBadge hold={props.sorting} />}
           {props.draft === undefined ? null : <DraftBadge draft={props.draft} />}
           {props.triage === undefined ? null : <TriageBadge triage={props.triage} />}
         </div>
@@ -250,7 +255,10 @@ export function MessageList(props: {
 }) {
   const [scope, setScope] = useAtom(selectedScopeAtom);
   const [limit, setLimit] = useAtom(listLimitAtom(scopeKey(scope)));
-  const result = useAtomValue(messageListAtom(messageListKey(scope, limit)));
+  const showPending = useAtomValue(showPendingAtom(scopeKey(scope)));
+  const result = useAtomValue(
+    messageListAtom(messageListKey(scope, limit, showPending ? "show" : "hide")),
+  );
   const [selectedId, setSelectedId] = useAtom(selectedMessageIdAtom);
   const mailboxes = AsyncResult.getOrElse(useAtomValue(mailboxesAtom), () => []);
   const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);
@@ -359,6 +367,7 @@ export function MessageList(props: {
           </IconButton>
         </header>
       )}
+      {searching === null ? <SortingStatus scope={scope} pending={list?.pending} /> : null}
       {inboxView ? (
         <ReplyLaterStrip
           count={waitingEntries(replyLater.entries).length}
@@ -398,6 +407,7 @@ export function MessageList(props: {
                 snoozedUntil={snoozeTimes.get(message.id)}
                 replyLater={rowReplyLater(message.id, replyLater.inPile, triage.get(message.id))}
                 draft={pileView ? (drafts.get(message.id) ?? null) : undefined}
+                sorting={sortingOf(list.sorting, message.id)}
                 folder={searching === null ? undefined : folders.get(message.mailboxId)}
                 inSearch={searching !== null}
                 onShowMessage={props.onOpenMessage}

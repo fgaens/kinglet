@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { it } from "@effect/vitest";
 import type { AccountId, DeliveryHold, IsoDateTime, MailRule } from "@kinglet/contracts";
-import { Effect, Option } from "effect";
+import { Effect, Option, Schedule } from "effect";
 import { SqlClient } from "effect/sql";
 import { describe, expect } from "vitest";
 import { AgentStore } from "../src/agents/AgentStore.ts";
@@ -75,12 +75,99 @@ describe("the first experiment", () => {
     20_000,
   );
 
-  it.todo(
-    "never lists the waiting newsletter in the Inbox or counts it as unread (no flash): list hiding comes with task 3.7",
+  it.live(
+    "never lists the waiting newsletter in the Inbox or counts it as unread",
+    () => {
+      const agent = deliveryAgent({
+        "News 1": { rule: newsletters.id },
+        "This week in news": { rule: newsletters.id },
+      });
+      agent.gateRuns = true;
+      return withDelivery(agent, (harness) =>
+        Effect.gen(function* () {
+          yield* harness.saveRules([newsletters]);
+          const seen = new Set<string>();
+          const counts = new Set<number>();
+          const all = { _tag: "allInboxes" } as const;
+          yield* Effect.gen(function* () {
+            for (const message of (yield* harness.client["messages.list"]({
+              scope: all,
+              limit: 50,
+            })).messages)
+              seen.add(message.subject);
+            const inbox = (yield* harness.client["mailboxes.list"]()).find(
+              (mailbox) => mailbox.role === "inbox",
+            );
+            if (inbox !== undefined) counts.add(inbox.unread);
+          }).pipe(Effect.orDie, Effect.repeat(Schedule.spaced("20 millis")), Effect.forkScoped);
+          yield* harness.arrive([["News 1", { from: news }]]);
+          const run = yield* harness.runTurn(1);
+          const [weekly] = yield* harness.arrive([["This week in news", { from: news }]]);
+          yield* harness.arrivalWhen(weekly!, (entry) => entry.processing === "job");
+          const waiting = yield* harness.client["messages.list"]({ scope: all, limit: 50 });
+          expect(waiting.pending?.count).toBe(2);
+          yield* harness.archiveInRun(run);
+          yield* agent.finishRun(1);
+          const second = yield* harness.runTurn(2);
+          yield* harness.archiveInRun(second);
+          yield* agent.finishRun(2);
+          yield* harness.arrivalWhen(weekly!, (entry) => entry.processing === "done");
+          yield* settle;
+          expect([...seen]).toEqual(["Already there"]);
+          expect([...counts]).toEqual([1]);
+          const after = yield* harness.client["messages.list"]({ scope: all, limit: 50 });
+          expect(after.pending).toEqual({ count: 0, until: null, hold: null });
+        }),
+      );
+    },
+    20_000,
   );
 
-  it.todo(
-    "shows no Sorting badge on the waiting newsletter: the badge comes with tasks 3.7 and 4.1",
+  it.live(
+    "shows no Sorting badge on the waiting newsletter and badges it only through Show",
+    () => {
+      const agent = deliveryAgent({
+        "News 1": { rule: newsletters.id },
+        "This week in news": { rule: newsletters.id },
+      });
+      agent.gateRuns = true;
+      return withDelivery(agent, (harness) =>
+        Effect.gen(function* () {
+          yield* harness.saveRules([newsletters]);
+          const all = { _tag: "allInboxes" } as const;
+          yield* harness.arrive([["News 1", { from: news }]]);
+          const run = yield* harness.runTurn(1);
+          const [weekly] = yield* harness.arrive([["This week in news", { from: news }]]);
+          yield* harness.arrivalWhen(weekly!, (entry) => entry.processing === "job");
+          const hidden = yield* harness.client["messages.list"]({ scope: all, limit: 50 });
+          expect(hidden.sorting).toEqual([]);
+          expect(hidden.pending?.hold).toBe("busy");
+          const shown = yield* harness.client["messages.list"]({
+            scope: all,
+            limit: 50,
+            pending: "show",
+          });
+          expect(shown.sorting?.find((entry) => entry.messageId === weekly)).toEqual({
+            messageId: weekly,
+            hold: "busy",
+          });
+          yield* harness.archiveInRun(run);
+          yield* agent.finishRun(1);
+          const second = yield* harness.runTurn(2);
+          yield* harness.archiveInRun(second);
+          yield* agent.finishRun(2);
+          yield* harness.arrivalWhen(weekly!, (entry) => entry.processing === "done");
+          const after = yield* harness.client["messages.list"]({
+            scope: all,
+            limit: 50,
+            pending: "show",
+          });
+          expect(after.sorting).toEqual([]);
+          expect(after.messages.map((message) => message.subject)).toEqual(["Already there"]);
+        }),
+      );
+    },
+    20_000,
   );
 
   it.live(
@@ -732,6 +819,7 @@ describe("deadline", () => {
     prepare: (agent: DeliveryAgent) => void,
     act: (harness: DeliveryHarness) => Effect.Effect<void, unknown, DeliveryServices> = () =>
       Effect.void,
+    detail?: string,
   ) =>
     it.live(
       `releases with the ${expected} hold`,
@@ -748,14 +836,30 @@ describe("deadline", () => {
               yield* harness.saveRules([newsletters]);
               yield* act(harness);
               const [weekly] = yield* harness.arrive([["This week in news", { from: news }]]);
+              const status = yield* eventually(
+                harness.client["messages.list"]({ scope: { _tag: "allInboxes" }, limit: 50 }).pipe(
+                  Effect.map((list) =>
+                    list.pending?.hold === expected ? list.pending : undefined,
+                  ),
+                ),
+              );
+              expect(status).toMatchObject({ count: 1, hold: expected });
+              if (detail !== undefined) expect(status.detail).toBe(detail);
               const released = yield* harness.arrivalWhen(
                 weekly!,
                 (entry) => entry.releasedAt !== null,
               );
               expect(released).toMatchObject({ releaseReason: "deadline", hold: expected });
               yield* harness.announcedNow(["This week in news"]);
+              const after = yield* harness.client["messages.list"]({
+                scope: { _tag: "allInboxes" },
+                limit: 50,
+              });
+              expect(after.pending?.count).toBe(0);
+              if (released.processing !== "done")
+                expect(after.sorting).toEqual([{ messageId: weekly, hold: expected }]);
             }),
-          { app: { deliveryDeadline: "3 seconds" } },
+          { app: { deliveryDeadline: "4 seconds" } },
         );
       },
       20_000,
@@ -784,6 +888,7 @@ describe("deadline", () => {
       });
     },
     (harness) => harness.client["usage.refresh"]().pipe(Effect.asVoid),
+    "Weekly limit is 95% used",
   );
 
   heldBy("agentError", (agent) => {
@@ -811,6 +916,7 @@ describe("deadline", () => {
             ),
         );
       }).pipe(Effect.orDie),
+    "Newsletters",
   );
 
   heldBy("busy", (agent) => {
@@ -1124,7 +1230,13 @@ describe("DeliveryChanged", () => {
         Effect.gen(function* () {
           const events = yield* MailEvents;
           yield* harness.saveRules([newsletters]);
-          yield* harness.arrive([["Lunch on Friday?", { from: jane }]]);
+          const [lunch] = yield* harness.arrive([["Lunch on Friday?", { from: jane }]]);
+          const store = yield* MailStore;
+          yield* eventually(
+            store
+              .getBody(lunch!)
+              .pipe(Effect.map((body) => (Option.isSome(body) ? true : undefined))),
+          );
           yield* eventually(
             harness.client["environment.get"]().pipe(
               Effect.map((environment) =>
@@ -1132,6 +1244,7 @@ describe("DeliveryChanged", () => {
               ),
             ),
           );
+          yield* settle;
           agent.agent.installed = true;
           yield* events.publish({ _tag: "DeliveryChanged", accountId: harness.accountId });
           yield* Effect.sleep("1 second");
@@ -1145,6 +1258,90 @@ describe("DeliveryChanged", () => {
             Effect.sync(() => (agent.triageTurns().length === 1 ? true : undefined)),
           );
         }),
+      );
+    },
+    20_000,
+  );
+});
+
+describe("messages.locate", () => {
+  it.live(
+    "finds a message still in the Inbox and says when it is gone",
+    () =>
+      withDelivery(deliveryAgent(), (harness) =>
+        Effect.gen(function* () {
+          const [lunch] = yield* harness.arrive([["Lunch on Friday?", { from: jane }]]);
+          expect(yield* harness.client["messages.locate"]({ messageId: lunch! })).toEqual({
+            _tag: "found",
+            messageId: lunch,
+          });
+          const inbox = harness.fake.folders.get("INBOX")!;
+          inbox.messages = inbox.messages.filter(
+            (message) => message.header.subject !== "Lunch on Friday?",
+          );
+          yield* harness.client["accounts.syncNow"]({ accountId: harness.accountId });
+          const store = yield* MailStore;
+          yield* eventually(
+            store
+              .getMessage(lunch!)
+              .pipe(Effect.map((message) => (Option.isNone(message) ? true : undefined))),
+          );
+          expect(yield* harness.client["messages.locate"]({ messageId: lunch! })).toEqual({
+            _tag: "gone",
+          });
+        }),
+      ),
+    20_000,
+  );
+
+  it.live(
+    "finds a message the user moved, with no rule name",
+    () =>
+      withDelivery(deliveryAgent(), (harness) =>
+        Effect.gen(function* () {
+          const [lunch] = yield* harness.arrive([["Lunch on Friday?", { from: jane }]]);
+          yield* harness.client["messages.move"]({
+            messageIds: [lunch!],
+            target: { _tag: "role", role: "archive" },
+          });
+          const location = yield* harness.client["messages.locate"]({ messageId: lunch! });
+          expect(location).toMatchObject({ _tag: "moved", mailboxName: "Archive", by: null });
+          if (location._tag !== "moved") return;
+          expect(location.messageId).not.toBe(lunch);
+          const moved = yield* (yield* MailStore).getMessage(location.messageId);
+          expect(Option.getOrThrow(moved).summary.subject).toBe("Lunch on Friday?");
+        }),
+      ),
+    20_000,
+  );
+
+  it.live(
+    "names the rule that moved a message after it was announced",
+    () => {
+      const agent = deliveryAgent({ "This week in news": { rule: newsletters.id } });
+      agent.gateTriage = true;
+      agent.gateRuns = true;
+      return withDelivery(
+        agent,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* harness.saveRules([newsletters]);
+            const [weekly] = yield* harness.arrive([["This week in news", { from: news }]]);
+            yield* harness.announcedNow(["This week in news"]);
+            yield* agent.openTriage(1);
+            const run = yield* harness.runTurn(1);
+            yield* harness.archiveInRun(run);
+            yield* agent.finishRun(1);
+            yield* harness.arrivalWhen(weekly!, (entry) => entry.processing === "done");
+            const location = yield* harness.client["messages.locate"]({ messageId: weekly! });
+            expect(location).toMatchObject({
+              _tag: "moved",
+              mailboxName: "Archive",
+              by: "Newsletters",
+            });
+            expect(harness.announced()).toEqual(["This week in news"]);
+          }),
+        { app: { deliveryDeadline: "1500 millis" } },
       );
     },
     20_000,

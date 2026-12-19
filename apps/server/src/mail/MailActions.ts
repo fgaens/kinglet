@@ -8,6 +8,7 @@ import {
   type MoveTarget,
 } from "@kinglet/contracts";
 import { Context, Effect, Layer, Option } from "effect";
+import { SqlClient } from "effect/sql";
 import { MailEvents } from "./MailEvents.ts";
 import { MailStore, type StoredMailbox, type StoredMessage } from "./MailStore.ts";
 import { MailSync, toMailError } from "./MailSync.ts";
@@ -18,6 +19,7 @@ interface Group {
 }
 
 const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
   const store = yield* MailStore;
   const sync = yield* MailSync;
   const events = yield* MailEvents;
@@ -107,11 +109,17 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const unread = group.messages.filter((message) => !message.summary.flags.seen).length;
       const count = group.messages.length;
-      yield* store.deleteMessages(group.messages.map((message) => message.summary.id));
-      yield* store.adjustCounts(group.mailbox.id, { total: -count, unread: -unread });
-      if (destination !== null) {
-        yield* store.adjustCounts(destination.id, { total: count, unread });
-      }
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* store.deleteMessages(group.messages.map((message) => message.summary.id));
+            yield* store.adjustCounts(group.mailbox.id, { total: -count, unread: -unread });
+            if (destination !== null) {
+              yield* store.adjustCounts(destination.id, { total: count, unread });
+            }
+          }),
+        )
+        .pipe(Effect.orDie);
       yield* notify(
         group.mailbox.accountId,
         destination === null ? [group.mailbox.id] : [group.mailbox.id, destination.id],

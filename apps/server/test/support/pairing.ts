@@ -17,6 +17,7 @@ import { PAIRING_COOKIE } from "../../src/remote/Pairing.ts";
 import { HostGuard, RpcRoute, SessionRoute } from "../../src/http/HttpApp.ts";
 import { RemoteAccess } from "../../src/remote/RemoteAccess.ts";
 import { RemoteServe } from "../../src/remote/RemoteRoutes.ts";
+import type { FakeMailServer } from "./FakeMailServer.ts";
 import type { Client } from "./mailClient.ts";
 import { EXTERNAL_HOST, EXTERNAL_URL, freePort, rawRequest, type RawResponse } from "./remote.ts";
 import { makeTempHome, makeTestApp } from "./testApp.ts";
@@ -40,6 +41,7 @@ export interface PairingAppOptions {
   readonly environment?: ServerEnvironment;
   readonly remote?: boolean;
   readonly agents?: ReadonlyArray<AgentProviderAdapter>;
+  readonly fake?: FakeMailServer;
 }
 
 export const pairingApp = (options: PairingAppOptions = {}) =>
@@ -57,6 +59,7 @@ export const pairingApp = (options: PairingAppOptions = {}) =>
         webDistDir: webRoot,
         ...(options.agents === undefined ? {} : { agents: options.agents }),
         ...(options.environment === undefined ? {} : { environment: options.environment }),
+        ...(options.fake === undefined ? {} : { fake: options.fake }),
       }),
     ),
     Layer.provideMerge(NodeHttpServer.layerTest),

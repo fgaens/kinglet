@@ -4,6 +4,7 @@ import type {
   MessageId,
   MessageListScope,
   MessageSummary,
+  PendingMode,
   SearchScope,
   TriageCategory,
 } from "@kinglet/contracts";
@@ -82,30 +83,35 @@ export const emptySearch = (): SearchScope => ({
 
 export const listLimitAtom = Atom.family((_key: string) => Atom.make(100));
 
+export const showPendingAtom = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));
+
 const openedKeys = new Set<string>();
 
+const SHOW_SUFFIX = "|show";
+
 export const parseMessageListKey = (key: string) => {
-  const at = key.lastIndexOf("|");
+  const show = key.endsWith(SHOW_SUFFIX);
+  const rest = show ? key.slice(0, -SHOW_SUFFIX.length) : key;
+  const at = rest.lastIndexOf("|");
   return {
-    scope: JSON.parse(key.slice(0, at)) as MessageListScope,
-    limit: Number(key.slice(at + 1)),
+    scope: JSON.parse(rest.slice(0, at)) as MessageListScope,
+    limit: Number(rest.slice(at + 1)),
+    ...(show ? { pending: "show" as const } : {}),
   };
 };
 
 export const messageListAtom = Atom.family((key: string) => {
-  const { scope, limit } = parseMessageListKey(key);
-  for (const opened of scopeKeys(scope)) openedKeys.add(opened);
-  return KingletClient.query(
-    "messages.list",
-    { scope, limit },
-    { reactivityKeys: scopeKeys(scope) },
-  );
+  const input = parseMessageListKey(key);
+  for (const opened of scopeKeys(input.scope)) openedKeys.add(opened);
+  return KingletClient.query("messages.list", input, { reactivityKeys: scopeKeys(input.scope) });
 });
 
 export const unsubscribeAtom = KingletClient.mutation("messages.unsubscribe");
 
-export const messageListKey = (scope: MessageListScope, limit: number) =>
-  `${JSON.stringify(scope)}|${limit}`;
+export const messageListKey = (scope: MessageListScope, limit: number, pending?: PendingMode) =>
+  `${JSON.stringify(scope)}|${limit}${pending === "show" ? SHOW_SUFFIX : ""}`;
+
+export const locateMessageAtom = KingletClient.mutation("messages.locate");
 
 export const messageDetailAtom = Atom.family((messageId: MessageId) => {
   openedKeys.add(`message:${messageId}`);
@@ -121,30 +127,35 @@ export const selectedDetailAtom = Atom.make((get) => {
   return messageId === null ? null : get(messageDetailAtom(messageId));
 });
 
-const keysFor = (event: MailEvent): ReadonlyArray<string> => {
+const messageKeys = [
+  "messages:allInboxes",
+  "messages:snoozed",
+  "messages:replyLater",
+  searchKey,
+  "replyLater",
+  senderViewsKey,
+  "snoozes",
+  "muted",
+  "watched",
+  "triage",
+  "screener",
+  "senders",
+];
+
+export const keysFor = (event: MailEvent): ReadonlyArray<string> => {
   switch (event._tag) {
     case "AccountsChanged":
       return ["accounts"];
     case "MailboxesChanged":
       return ["mailboxes"];
     case "MessagesChanged":
-      return [
-        ...event.mailboxIds.map((id) => `messages:${id}`),
-        "messages:allInboxes",
-        "messages:snoozed",
-        "messages:replyLater",
-        searchKey,
-        "replyLater",
-        senderViewsKey,
-        "snoozes",
-        "muted",
-        "watched",
-        "triage",
-        "screener",
-        "senders",
-      ];
+      return [...event.mailboxIds.map((id) => `messages:${id}`), ...messageKeys];
     case "DeliveryChanged":
-      return ["messages:allInboxes", senderViewsKey, "mailboxes", "senders"];
+      return [
+        ...[...openedKeys].filter((key) => key.startsWith("messages:")),
+        ...messageKeys,
+        "mailboxes",
+      ];
     case "SearchChanged":
       return [searchKey];
     case "TriageChanged":

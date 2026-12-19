@@ -1,7 +1,10 @@
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Option } from "effect";
 import { describe, expect } from "vitest";
+import type { IsoDateTime } from "@kinglet/contracts";
+import { MailArrivals } from "../src/mail/MailArrivals.ts";
 import { SecretStore } from "../src/secrets/SecretStore.ts";
+import { holdBack, jane, news, releaseHeld } from "./support/delivery.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, subjects, withApp } from "./support/mailClient.ts";
 
@@ -325,4 +328,88 @@ describe("mail accounts", () => {
       }),
     );
   });
+});
+
+describe("processed inbox", () => {
+  it.live(
+    "hides unreleased mail from inbox scopes and reports it there only",
+    () => {
+      const fake = new FakeMailServer();
+      fake.deliver("INBOX", "Lunch on Friday?", { from: jane });
+      fake.deliver("INBOX", "This week in news", { from: news });
+      fake.deliver("Archive", "Old receipt", { from: jane });
+      return withApp(fake, (client) =>
+        Effect.gen(function* () {
+          yield* client["accounts.addImap"](input);
+          const inbox = yield* inboxScope(client);
+          const listed = yield* eventually(
+            client["messages.list"]({ scope: inbox, limit: 50 }).pipe(
+              Effect.map((result) => (result.messages.length === 2 ? result : undefined)),
+            ),
+          );
+          const weekly = listed.messages.find((message) => message.subject === "This week in news");
+          if (weekly === undefined) throw new Error("missing newsletter");
+          yield* holdBack([weekly.id]);
+          const [arrival] = yield* (yield* MailArrivals).list();
+
+          for (const scope of [inbox, { _tag: "allInboxes" } as const]) {
+            const hidden = yield* client["messages.list"]({ scope, limit: 50 });
+            expect(hidden.messages.map((message) => message.subject)).toEqual(["Lunch on Friday?"]);
+            expect(hidden.pending).toEqual({ count: 1, until: arrival?.deadlineAt, hold: "busy" });
+            expect(hidden.sorting).toEqual([]);
+            const shown = yield* client["messages.list"]({ scope, limit: 50, pending: "show" });
+            expect(shown.messages.map((message) => message.subject).toSorted()).toEqual([
+              "Lunch on Friday?",
+              "This week in news",
+            ]);
+            expect(shown.pending?.count).toBe(1);
+            expect(shown.sorting).toEqual([{ messageId: weekly.id, hold: "busy" }]);
+          }
+          const inboxCount = (yield* client["mailboxes.list"]()).find(
+            (mailbox) => mailbox.role === "inbox",
+          );
+          expect(inboxCount?.unread).toBe(1);
+
+          const archive = (yield* client["mailboxes.list"]()).find(
+            (mailbox) => mailbox.role === "archive",
+          );
+          if (archive === undefined) throw new Error("missing archive");
+          yield* client["mailboxes.open"]({ mailboxId: archive.id });
+          const folder = yield* eventually(
+            client["messages.list"]({
+              scope: { _tag: "mailbox", mailboxId: archive.id },
+              limit: 50,
+            }).pipe(Effect.map((result) => (result.messages.length === 1 ? result : undefined))),
+          );
+          expect(folder.pending).toBeUndefined();
+          expect(folder.sorting).toBeUndefined();
+
+          yield* client["messages.snooze"]({
+            messageIds: [weekly.id],
+            until: new Date(Date.now() + 86_400_000).toISOString() as IsoDateTime,
+          });
+          const snoozed = yield* client["messages.list"]({ scope: { _tag: "snoozed" }, limit: 50 });
+          expect(snoozed.messages.map((message) => message.subject)).toEqual(["This week in news"]);
+          expect(snoozed.pending).toBeUndefined();
+          expect((yield* client["messages.list"]({ scope: inbox, limit: 50 })).pending?.count).toBe(
+            0,
+          );
+          yield* client["messages.unsnooze"]({ messageIds: [weekly.id] });
+
+          yield* releaseHeld([weekly.id]);
+          const released = yield* client["messages.list"]({ scope: inbox, limit: 50 });
+          expect(released.messages.map((message) => message.subject).toSorted()).toEqual([
+            "Lunch on Friday?",
+            "This week in news",
+          ]);
+          expect(released.pending).toEqual({ count: 0, until: null, hold: null });
+          expect(released.sorting).toEqual([{ messageId: weekly.id, hold: "usageLimit" }]);
+          expect(
+            (yield* client["mailboxes.list"]()).find((mailbox) => mailbox.role === "inbox")?.unread,
+          ).toBe(2);
+        }),
+      );
+    },
+    20_000,
+  );
 });

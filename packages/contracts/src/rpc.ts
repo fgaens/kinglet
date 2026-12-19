@@ -41,7 +41,7 @@ import {
 } from "./mail.ts";
 import { FollowUp, FollowUpError, FollowUpId } from "./followUps.ts";
 import { ConversationId, MutedConversation, WatchedConversation } from "./conversations.ts";
-import { MessageLocation } from "./delivery.ts";
+import { MessageLocation, PendingMode } from "./delivery.ts";
 import {
   ScreenedSender,
   ScreenerDecideInput,
@@ -236,7 +236,7 @@ export class KingletRpcs extends RpcGroup.make(
   Rpc.make("senders.summary", { success: DestinationSummary }),
   Rpc.make("senders.list", { payload: SenderListInput, success: SenderListResult }),
   Rpc.make("senders.bundles", {
-    payload: { destination: SideDestination },
+    payload: { destination: SideDestination, pending: Schema.optionalKey(PendingMode) },
     success: Schema.Array(SenderBundle),
   }),
   Rpc.make("senders.setDestination", { payload: SetDestinationInput, error: SenderError }),

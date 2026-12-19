@@ -1,6 +1,6 @@
 import { it } from "@effect/vitest";
 import type { Environment, RunMode } from "@kinglet/contracts";
-import { Deferred, Duration, Effect, Fiber, type Scope, Stream } from "effect";
+import { Deferred, Duration, Effect, Fiber, Option, type Scope, Stream } from "effect";
 import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, vi } from "vitest";
@@ -8,11 +8,13 @@ import { lockProfile, profileAt } from "../../host/profile.ts";
 import { runCommand } from "../src/agents/cli.ts";
 import { takeRunMode } from "../src/config/runMode.ts";
 import { MailProviderError } from "../src/mail/MailProvider.ts";
+import { MailStore } from "../src/mail/MailStore.ts";
 import {
   COMPUTER_NAME_TIMEOUT,
   defaultEnvironmentName,
   ENVIRONMENT_FILE,
 } from "../src/environment/EnvironmentName.ts";
+import { deliveryAgent, jane, news, newsletters, withDelivery } from "./support/delivery.ts";
 import { FakeAgent, reply } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, input, makeClient, type Client } from "./support/mailClient.ts";
@@ -397,4 +399,101 @@ describe("environment events", () => {
       }),
     );
   });
+});
+
+describe("delivery health", () => {
+  it.live(
+    "counts pending, sorting and the week's waits and keeps the overall status",
+    () => {
+      const agent = deliveryAgent({
+        "News 1": { rule: newsletters.id },
+        "This week in news": { rule: newsletters.id },
+      });
+      agent.gateRuns = true;
+      return withDelivery(
+        agent,
+        (harness) =>
+          Effect.gen(function* () {
+            const seen: Array<Environment> = [];
+            yield* harness.client["environment.events"]().pipe(
+              Stream.runForEach((value) => Effect.sync(() => seen.push(value))),
+              Effect.forkScoped,
+            );
+            yield* harness.saveRules([newsletters]);
+            const before = (yield* harness.client["environment.get"]()).health;
+            expect(before.delivery).toEqual({
+              pending: 0,
+              sorting: 0,
+              lastProcessedAt: null,
+              week: {
+                arrivals: 0,
+                waited: 0,
+                byDeadline: 0,
+                movedAfterAlert: 0,
+                medianSeconds: null,
+              },
+            });
+            const [first] = yield* harness.arrive([["News 1", { from: news }]]);
+            yield* harness.runTurn(1);
+            const [weekly, lunch] = yield* harness.arrive([
+              ["This week in news", { from: news }],
+              ["Lunch on Friday?", { from: jane, flags: { seen: true } }],
+            ]);
+            yield* harness.arrivalWhen(weekly!, (entry) => entry.processing === "job");
+            yield* harness.arrivalWhen(lunch!, (entry) => entry.releaseReason === "immediate");
+            const waiting = (yield* harness.client["environment.get"]()).health;
+            expect(waiting.delivery).toMatchObject({ pending: 2, sorting: 0 });
+            expect(waiting.status).toBe(before.status);
+            const mark = seen.length;
+            const store = yield* MailStore;
+            expect(Option.isSome(yield* store.getBody(weekly!))).toBe(true);
+            const unread = (harness.fake.folders.get("INBOX")?.messages ?? [])
+              .filter((message) => ["News 1", "This week in news"].includes(message.header.subject))
+              .map((message) => message.header.flags.seen);
+            expect(unread).toEqual([false, false]);
+
+            const released = yield* harness.arrivalWhen(
+              weekly!,
+              (entry) => entry.releasedAt !== null,
+            );
+            const lower = yield* eventually(
+              Effect.sync(() =>
+                seen.slice(mark).find((value) => value.health.delivery.pending === 0),
+              ),
+            );
+            expect(Date.now() - Date.parse(released.releasedAt!)).toBeLessThan(2_000);
+            expect(lower.health.delivery.sorting).toBe(2);
+            expect(lower.health.status).toBe(before.status);
+
+            yield* harness.client["messages.move"]({
+              messageIds: [first!],
+              target: { _tag: "role", role: "archive" },
+            });
+            yield* agent.finishRun(1);
+            const second = yield* harness.runTurn(2);
+            yield* harness.archiveInRun(second);
+            yield* agent.finishRun(2);
+            yield* harness.arrivalWhen(weekly!, (entry) => entry.processing === "done");
+            const after = yield* eventually(
+              harness.client["environment.get"]().pipe(
+                Effect.map((environment) =>
+                  environment.health.delivery.sorting === 0 ? environment.health : undefined,
+                ),
+              ),
+            );
+            expect(after.delivery).toMatchObject({
+              pending: 0,
+              sorting: 0,
+              week: { arrivals: 3, waited: 2, byDeadline: 2, movedAfterAlert: 1 },
+            });
+            expect(after.delivery.lastProcessedAt).not.toBeNull();
+            expect(after.delivery.week.medianSeconds).toBeGreaterThanOrEqual(1.5);
+            expect(after.delivery.week.medianSeconds).toBeLessThan(10);
+            expect(after.status).toBe(before.status);
+          }),
+        { app: { deliveryDeadline: "1500 millis" } },
+      );
+    },
+    20_000,
+  );
 });

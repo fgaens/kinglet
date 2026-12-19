@@ -12,7 +12,7 @@ import type {
 } from "@kinglet/contracts";
 import { Deferred, Effect, Layer, type Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
-import type { SqlClient } from "effect/sql";
+import { SqlClient } from "effect/sql";
 import { AgentMcp } from "../../src/agents/AgentMcp.ts";
 import {
   AgentProviderError,
@@ -206,6 +206,39 @@ export interface DeliveryHarness {
   readonly runTurn: (count: number) => Effect.Effect<TurnInput>;
   readonly archiveInRun: (turn: TurnInput) => Effect.Effect<void>;
 }
+
+export const holdBack = (
+  messageIds: ReadonlyArray<MessageId>,
+  options: { readonly processing?: "waiting" | "job"; readonly threadId?: string } = {},
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = Date.now();
+    for (const messageId of messageIds) {
+      yield* sql`
+        INSERT INTO mail_arrivals (id, account_id, mailbox_id, uid_validity, uid, message_id,
+          message_id_header, stored_at, deadline_at, processing, job_id, thread_id, alert)
+        SELECT ${`held-${messageId}`}, m.account_id, m.mailbox_id, b.uid_validity, m.uid, m.id,
+          m.message_id, ${new Date(now).toISOString()}, ${new Date(now + 3_600_000).toISOString()},
+          ${options.processing ?? "job"}, 'job-held', ${options.threadId ?? null}, 'quiet'
+        FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id WHERE m.id = ${messageId}
+        ON CONFLICT (mailbox_id, uid_validity, uid) DO UPDATE SET
+          released_at = NULL, release_reason = NULL, hold = NULL, processing = excluded.processing,
+          job_id = excluded.job_id, thread_id = excluded.thread_id,
+          deadline_at = excluded.deadline_at
+      `;
+    }
+  }).pipe(Effect.orDie);
+
+export const releaseHeld = (messageIds: ReadonlyArray<MessageId>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      UPDATE mail_arrivals SET released_at = ${new Date().toISOString()},
+        release_reason = 'deadline', hold = 'usageLimit'
+      WHERE ${sql.in("message_id", messageIds)}
+    `;
+  }).pipe(Effect.orDie);
 
 export const announcedSubjects = (received: ReadonlyArray<AppNotification>) =>
   received.flatMap((notification) =>

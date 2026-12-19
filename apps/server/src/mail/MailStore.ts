@@ -185,6 +185,7 @@ export interface MessageSearch {
 
 export interface ListOptions {
   readonly hideScreened?: boolean;
+  readonly showPending?: boolean;
 }
 
 export interface StoredBody {
@@ -799,13 +800,36 @@ const make = Effect.gen(function* () {
   const screenedFilter = sql`(m.sender = '' OR m.mailbox_id NOT IN (SELECT id FROM mailboxes WHERE role = 'inbox')
     OR EXISTS (SELECT 1 FROM senders s WHERE s.address = m.sender AND s.decision = 'allowed'))`;
 
-  const visibleFilter = (scope: ListScope, options: ListOptions) => {
+  const pendingFilter = sql`m.id NOT IN (SELECT message_id FROM mail_arrivals
+    WHERE released_at IS NULL AND message_id IS NOT NULL)`;
+
+  const holdsPending = (scope: ListScope) =>
+    scope._tag !== "snoozed" && scope._tag !== "replyLater";
+
+  const shownFilter = (scope: ListScope, options: ListOptions) => {
     const base =
       scope._tag === "snoozed"
         ? scopeFilter(scope)
         : sql`${scopeFilter(scope)} AND m.id NOT IN (SELECT message_id FROM message_snoozes)`;
     return options.hideScreened === true ? sql`${base} AND ${screenedFilter}` : base;
   };
+
+  const visibleFilter = (scope: ListScope, options: ListOptions) =>
+    holdsPending(scope) && options.showPending !== true
+      ? sql`${shownFilter(scope, options)} AND ${pendingFilter}`
+      : shownFilter(scope, options);
+
+  const pendingIn = (scope: ListScope, options: ListOptions = {}) =>
+    holdsPending(scope)
+      ? sql<{ readonly id: string }>`
+          SELECT a.id FROM mail_arrivals a JOIN messages m ON m.id = a.message_id
+          WHERE a.released_at IS NULL AND ${shownFilter(scope, options)}
+          ORDER BY a.stored_at, a.uid, a.id
+        `.pipe(
+          Effect.map((rows) => rows.map((row) => row.id)),
+          orDie,
+        )
+      : Effect.succeed<ReadonlyArray<string>>([]);
 
   const listMessages = (scope: ListScope, limit: number, options: ListOptions = {}) =>
     (scope._tag === "replyLater"
@@ -823,21 +847,22 @@ const make = Effect.gen(function* () {
 
   const unreadIds = (scope: ListScope, options: ListOptions = {}) =>
     sql<{ readonly id: string }>`
-      SELECT m.id FROM messages m WHERE ${visibleFilter(scope, options)} AND m.seen = 0
+      SELECT m.id FROM messages m WHERE ${visibleFilter(scope, { ...options, showPending: false })} AND m.seen = 0
     `.pipe(
       Effect.map((rows) => rows.map((row) => row.id as MessageId)),
       orDie,
     );
 
-  const visibleInbox = (options: ListOptions) =>
-    options.hideScreened === true
-      ? sql`${inboxFilter} AND m.id NOT IN (SELECT message_id FROM message_snoozes) AND ${screenedFilter}`
-      : sql`${inboxFilter} AND m.id NOT IN (SELECT message_id FROM message_snoozes)`;
+  const visibleInbox = (options: ListOptions) => {
+    const base = sql`${inboxFilter} AND m.id NOT IN (SELECT message_id FROM message_snoozes)`;
+    const screened = options.hideScreened === true ? sql`${base} AND ${screenedFilter}` : base;
+    return options.showPending === true ? screened : sql`${screened} AND ${pendingFilter}`;
+  };
 
   const unreadByDestination = (options: ListOptions = {}) =>
     sql<{ readonly destination: string; readonly n: number }>`
       SELECT ${destinationOf} AS destination, count(*) AS n FROM messages m
-      WHERE ${visibleInbox(options)} AND m.seen = 0
+      WHERE ${visibleInbox({ ...options, showPending: false })} AND m.seen = 0
       GROUP BY destination
     `.pipe(
       Effect.map(
@@ -1659,6 +1684,7 @@ const make = Effect.gen(function* () {
     reconcileFlags,
     setLocalFlags,
     listMessages,
+    pendingIn,
     unreadIds,
     unreadByDestination,
     bundles,

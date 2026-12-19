@@ -1,6 +1,7 @@
 import {
   type AccountId,
   type AppNotification,
+  type DeliveryHealth,
   type DeliveryHold,
   type IsoDateTime,
   type MailboxId,
@@ -151,6 +152,18 @@ export const mergeSettled = (...all: ReadonlyArray<Settled>): Settled => ({
 });
 
 const iso = (date: Date) => date.toISOString() as IsoDateTime;
+
+const WEEK_MILLIS = 7 * 24 * 60 * 60 * 1000;
+
+const median = (sorted: ReadonlyArray<number>) => {
+  const middle = sorted.slice(
+    Math.floor((sorted.length - 1) / 2),
+    Math.floor(sorted.length / 2) + 1,
+  );
+  if (middle.length === 0) return null;
+  const value = middle.reduce((sum, seconds) => sum + seconds, 0) / middle.length;
+  return Math.round(value * 10) / 10;
+};
 
 const senderOf = (message: StoredMessage) => {
   const sender = message.summary.from[0];
@@ -616,6 +629,92 @@ const make = Effect.gen(function* () {
       Effect.orDie,
     );
 
+  const sortingAmong = (messageIds: ReadonlyArray<MessageId>) =>
+    messageIds.length === 0
+      ? Effect.succeed<ReadonlyArray<Arrival>>([])
+      : sql<ArrivalRow>`SELECT * FROM mail_arrivals
+          WHERE processing != 'done' AND ${sql.in("message_id", messageIds)}
+          ORDER BY stored_at, uid, id`.pipe(
+          Effect.map((rows) => rows.map(toArrival)),
+          Effect.orDie,
+        );
+
+  const whereIs = Effect.fn("MailArrivals.whereIs")(function* (messageId: MessageId) {
+    const [row] = yield* sql<ArrivalRow>`SELECT * FROM mail_arrivals WHERE message_id = ${messageId}
+      ORDER BY stored_at DESC LIMIT 1`;
+    const arrival = row === undefined ? null : toArrival(row);
+    const header = arrival?.messageIdHeader ?? null;
+    const [copy] = yield* sql<{
+      readonly id: string;
+      readonly mailbox_id: string;
+      readonly name: string;
+      readonly role: string | null;
+    }>`
+      SELECT m.id, m.mailbox_id, b.name, b.role FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id
+      WHERE m.id = ${messageId} OR (${header !== null && arrival !== null ? sql`m.account_id = ${arrival.accountId} AND m.message_id = ${header}` : sql`0`})
+      ORDER BY m.id = ${messageId} DESC, b.role = 'inbox' DESC, m.found, m.date DESC LIMIT 1
+    `;
+    if (copy === undefined)
+      return {
+        _tag: "gone",
+        accountId: header === null || arrival === null ? null : arrival.accountId,
+      } as const;
+    if (copy.id === messageId || copy.role === "inbox")
+      return { _tag: "found", messageId: copy.id as MessageId } as const;
+    return {
+      _tag: "moved",
+      messageId: copy.id as MessageId,
+      mailboxId: copy.mailbox_id as MailboxId,
+      mailboxName: copy.name,
+      threadId: arrival?.movedByJob === true ? arrival.threadId : null,
+    } as const;
+  }, Effect.orDie);
+
+  const health = Effect.gen(function* () {
+    const since = iso(new Date(Date.now() - WEEK_MILLIS));
+    const [now] = yield* sql<{
+      readonly pending: number;
+      readonly sorting: number;
+      readonly last_processed: string | null;
+    }>`
+      SELECT
+        (SELECT count(*) FROM mail_arrivals WHERE released_at IS NULL) AS pending,
+        (SELECT count(*) FROM mail_arrivals
+          WHERE released_at IS NOT NULL AND processing != 'done') AS sorting,
+        (SELECT max(processed_at) FROM mail_arrivals) AS last_processed
+    `;
+    const [week] = yield* sql<{
+      readonly arrivals: number;
+      readonly waited: number | null;
+      readonly by_deadline: number | null;
+      readonly moved: number | null;
+    }>`
+      SELECT count(*) AS arrivals,
+        sum(release_reason IS NULL OR release_reason != 'immediate') AS waited,
+        sum(release_reason = 'deadline') AS by_deadline,
+        sum(alert = 'announce' AND moved_by_job = 1) AS moved
+      FROM mail_arrivals WHERE stored_at >= ${since}
+    `;
+    const waits = yield* sql<{ readonly seconds: number }>`
+      SELECT (julianday(released_at) - julianday(stored_at)) * 86400.0 AS seconds
+      FROM mail_arrivals
+      WHERE stored_at >= ${since} AND released_at IS NOT NULL AND release_reason != 'immediate'
+      ORDER BY seconds
+    `;
+    return {
+      pending: now?.pending ?? 0,
+      sorting: now?.sorting ?? 0,
+      lastProcessedAt: (now?.last_processed ?? null) as IsoDateTime | null,
+      week: {
+        arrivals: week?.arrivals ?? 0,
+        waited: week?.waited ?? 0,
+        byDeadline: week?.by_deadline ?? 0,
+        movedAfterAlert: week?.moved ?? 0,
+        medianSeconds: median(waits.map((row) => row.seconds)),
+      },
+    } satisfies DeliveryHealth;
+  }).pipe(Effect.orDie);
+
   const publish = (settled: Settled) =>
     Effect.gen(function* () {
       if (settled.items.length > 0)
@@ -626,6 +725,10 @@ const make = Effect.gen(function* () {
 
   return {
     deadlineMillis,
+    get: (ids: ReadonlyArray<string>) => byIds(ids).pipe(Effect.orDie),
+    sortingAmong,
+    whereIs,
+    health,
     toJob,
     finishThrough,
     admit,

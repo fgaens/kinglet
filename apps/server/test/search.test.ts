@@ -8,12 +8,14 @@ import type {
   SearchScope,
 } from "@kinglet/contracts";
 import { Effect, Option, type Scope, Stream } from "effect";
+import type { SqlClient } from "effect/sql";
 import { describe, expect } from "vitest";
 import { MailArrivals } from "../src/mail/MailArrivals.ts";
 import { MailProviderError } from "../src/mail/MailProvider.ts";
 import { MailStore } from "../src/mail/MailStore.ts";
 import { MailSync } from "../src/mail/MailSync.ts";
 import { SenderStore } from "../src/mail/SenderStore.ts";
+import { holdBack } from "./support/delivery.ts";
 import { FakeAgent, reply } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
@@ -99,7 +101,11 @@ const withSearch = <A, E>(
   body: (
     client: Client,
     inbox: MessageListScope,
-  ) => Effect.Effect<A, E, Scope.Scope | MailStore | MailSync | SenderStore | MailArrivals>,
+  ) => Effect.Effect<
+    A,
+    E,
+    Scope.Scope | MailStore | MailSync | SenderStore | MailArrivals | SqlClient.SqlClient
+  >,
   options: Omit<TestAppOptions, "fake"> = {},
 ) =>
   Effect.gen(function* () {
@@ -244,6 +250,23 @@ describe("search in Kinglet", () => {
         expect(yield* titles(client, search("dinner"))).toEqual(["Dinner plans"]);
         const pending = yield* client["screener.senders"]({ decision: "pending" });
         expect(pending.map((sender) => sender.address)).toEqual([codes.address]);
+      }),
+    );
+  });
+
+  it.live("finds mail that is still being sorted", () => {
+    const fake = new FakeMailServer();
+    fake.deliver("INBOX", "Lunch on Friday?", { from: jane });
+    fake.deliver("INBOX", "Dinner plans", { from: sam });
+    return withSearch(fake, (client, inbox) =>
+      Effect.gen(function* () {
+        const lunch = byTitle((yield* listed(client, inbox)).messages, "Lunch on Friday?");
+        yield* holdBack([lunch.id]);
+        expect(yield* titles(client, inbox)).toEqual(["Dinner plans"]);
+        const found = yield* listed(client, search("lunch"));
+        expect(found.messages.map((message) => message.subject)).toEqual(["Lunch on Friday?"]);
+        expect(found.pending).toBeUndefined();
+        expect(found.sorting).toBeUndefined();
       }),
     );
   });

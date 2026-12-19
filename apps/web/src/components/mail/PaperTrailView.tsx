@@ -2,7 +2,9 @@ import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   DESTINATION_LABELS,
   type MessageId,
+  type MessageListScope,
   type MessageSummary,
+  type PendingMode,
   type SenderBundle,
   type SideDestination,
 } from "@kinglet/contracts";
@@ -10,10 +12,17 @@ import { AsyncResult } from "effect/reactivity";
 import { ChevronDown, ChevronRight, Menu } from "lucide-react";
 import { useState } from "react";
 import { formatListDate } from "../../lib/format.ts";
-import { messageListAtom, messageListKey, selectedMessageIdAtom } from "../../state/mail.ts";
-import { bundlesAtom } from "../../state/senders.ts";
+import {
+  messageListAtom,
+  messageListKey,
+  scopeKey,
+  selectedMessageIdAtom,
+  showPendingAtom,
+} from "../../state/mail.ts";
+import { bundlesAtom, bundlesKey } from "../../state/senders.ts";
 import { IconButton } from "../ui/Button.tsx";
 import { MessageRow } from "./MessageList.tsx";
+import { SortingStatus, sortingOf } from "./SortingStatus.tsx";
 
 const count = (n: number) => (n === 1 ? "1 message" : `${n} messages`);
 
@@ -69,11 +78,12 @@ export function BundleRow(props: {
 
 function BundleMessages(props: {
   readonly address: string;
+  readonly pending: PendingMode;
   readonly selectedId: MessageId | null;
   readonly onOpen: (message: MessageSummary) => void;
 }) {
   const result = useAtomValue(
-    messageListAtom(messageListKey({ _tag: "sender", address: props.address }, 50)),
+    messageListAtom(messageListKey({ _tag: "sender", address: props.address }, 50, props.pending)),
   );
   const list = AsyncResult.getOrElse(result, () => null);
   if (list === null) return <p className="px-4 py-2 text-xs text-muted">Loading…</p>;
@@ -87,6 +97,7 @@ function BundleMessages(props: {
           accountColor={null}
           triage={undefined}
           snoozedUntil={undefined}
+          sorting={sortingOf(list.sorting, message.id)}
           onOpen={() => props.onOpen(message)}
         />
       ))}
@@ -96,6 +107,7 @@ function BundleMessages(props: {
 
 export function BundleList(props: {
   readonly bundles: ReadonlyArray<SenderBundle> | null;
+  readonly pending?: PendingMode;
   readonly empty: string;
   readonly selectedId: MessageId | null;
   readonly onOpen: (message: MessageSummary) => void;
@@ -116,6 +128,7 @@ export function BundleList(props: {
           {open === bundle.address ? (
             <BundleMessages
               address={bundle.address}
+              pending={props.pending ?? "hide"}
               selectedId={props.selectedId}
               onOpen={props.onOpen}
             />
@@ -131,7 +144,14 @@ export function PaperTrailView(props: {
   readonly onShowFolders: () => void;
   readonly onOpenMessage: () => void;
 }) {
-  const result = useAtomValue(bundlesAtom(props.destination));
+  const scope: MessageListScope = { _tag: "destination", destination: props.destination };
+  const showPending = useAtomValue(showPendingAtom(scopeKey(scope)));
+  const pending = showPending ? "show" : "hide";
+  const result = useAtomValue(bundlesAtom(bundlesKey(props.destination, pending)));
+  const status = AsyncResult.getOrElse(
+    useAtomValue(messageListAtom(messageListKey(scope, 1, pending))),
+    () => null,
+  );
   const [selectedId, setSelectedId] = useAtom(selectedMessageIdAtom);
   const bundles = AsyncResult.getOrElse(result, () => null);
   return (
@@ -152,9 +172,11 @@ export function PaperTrailView(props: {
       <p className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted">
         Receipts and notifications, bundled per sender. They never notify you.
       </p>
+      <SortingStatus scope={scope} pending={status?.pending} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <BundleList
           bundles={bundles}
+          pending={pending}
           empty='Nothing in Paper Trail. Move a sender of receipts here with "Move sender to" (d).'
           selectedId={selectedId}
           onOpen={(message) => {

@@ -6,7 +6,10 @@ import {
   type DeliveryHold,
   type IsoDateTime,
   type MessageId,
+  type MessageLocation,
   type MessageTriage,
+  type PendingDelivery,
+  type SortingMessage,
 } from "@kinglet/contracts";
 import {
   Cause,
@@ -35,7 +38,8 @@ import {
 } from "../mail/MailArrivals.ts";
 import { MailEvents } from "../mail/MailEvents.ts";
 import { MailScreener } from "../mail/MailScreener.ts";
-import { MailStore } from "../mail/MailStore.ts";
+import { MailStore, type ListOptions, type ListScope } from "../mail/MailStore.ts";
+import { MailSync } from "../mail/MailSync.ts";
 import { MailWatch } from "../mail/MailWatch.ts";
 import { SenderStore } from "../mail/SenderStore.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
@@ -53,9 +57,28 @@ export interface Screened {
 
 const iso = (millis: number) => new Date(millis).toISOString() as IsoDateTime;
 
+interface Explained {
+  readonly hold: DeliveryHold;
+  readonly detail?: string;
+}
+
+const holdRank: Record<DeliveryHold, number> = {
+  busy: 0,
+  approval: 1,
+  agentError: 2,
+  usageLimit: 3,
+  noAgent: 4,
+};
+
+export interface ListStatus {
+  readonly pending: PendingDelivery;
+  readonly sorting: ReadonlyArray<SortingMessage>;
+}
+
 const make = Effect.gen(function* () {
   const arrivals = yield* MailArrivals;
   const store = yield* MailStore;
+  const sync = yield* MailSync;
   const events = yield* MailEvents;
   const screener = yield* MailScreener;
   const watch = yield* MailWatch;
@@ -205,12 +228,12 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const holdOf = (arrival: Arrival, holds: ReadonlyMap<AccountId, AutomationHold>) =>
+  const explainHold = (arrival: Arrival, holds: ReadonlyMap<AccountId, AutomationHold>) =>
     Effect.gen(function* () {
-      const account = holds.get(arrival.accountId)?._tag;
+      const account = holds.get(arrival.accountId);
       let noProvider = false;
-      let paused = false;
-      let awaiting = false;
+      let pause: string | null = null;
+      let awaiting: string | null = null;
       if (arrival.processing === "job" && arrival.threadId !== null) {
         const thread = yield* agents.getThread(arrival.threadId);
         const usable = (yield* threads.providerStatuses)
@@ -224,27 +247,33 @@ const make = Effect.gen(function* () {
           if (provider !== undefined) {
             const windows =
               (yield* usage.snapshot).find((entry) => entry.provider === provider)?.windows ?? [];
-            paused = automationPause(windows, new Date()) !== null;
+            pause = automationPause(windows, new Date());
           }
           const status = thread.value.thread.status._tag;
-          awaiting = status === "awaitingApproval" || status === "awaitingAnswer";
+          if (status === "awaitingApproval" || status === "awaitingAnswer")
+            awaiting = thread.value.thread.title;
         }
       }
-      const hold: DeliveryHold =
-        account === "noAgent" || noProvider
-          ? "noAgent"
-          : account === "usageLimit" || paused
-            ? "usageLimit"
-            : account === "agentError"
-              ? "agentError"
-              : awaiting
-                ? "approval"
-                : "busy";
-      return hold;
+      const explained: Explained =
+        account?._tag === "noAgent" || noProvider
+          ? { hold: "noAgent" }
+          : account?._tag === "usageLimit"
+            ? { hold: "usageLimit", detail: account.pause }
+            : pause !== null
+              ? { hold: "usageLimit", detail: pause }
+              : account?._tag === "agentError"
+                ? { hold: "agentError" }
+                : awaiting !== null
+                  ? { hold: "approval", detail: awaiting }
+                  : { hold: "busy" };
+      return explained;
     }).pipe(
       Effect.timeoutOption(HOLD_TIMEOUT),
-      Effect.map(Option.getOrElse((): DeliveryHold => "busy")),
+      Effect.map(Option.getOrElse((): Explained => ({ hold: "busy" }))),
     );
+
+  const holdOf = (arrival: Arrival, holds: ReadonlyMap<AccountId, AutomationHold>) =>
+    explainHold(arrival, holds).pipe(Effect.map((explained) => explained.hold));
 
   const tick = Effect.gen(function* () {
     const now = Date.now();
@@ -347,7 +376,87 @@ const make = Effect.gen(function* () {
 
   yield* recover.pipe(Effect.andThen(worker), Effect.forkScoped);
 
-  return { admit, check, holdOf };
+  const listStatus = Effect.fn("MailDelivery.listStatus")(function* (
+    scope: ListScope,
+    options: ListOptions,
+    listed: ReadonlyArray<MessageId>,
+  ) {
+    const pending = yield* arrivals.get(yield* store.pendingIn(scope, options));
+    const sorting = yield* arrivals.sortingAmong(listed);
+    const report = yield* SubscriptionRef.get(automation.report);
+    const explained = new Map<string, Explained>();
+    const current = new Map<string, Explained>();
+    for (const arrival of [...pending, ...sorting]) {
+      if (explained.has(arrival.id)) continue;
+      if (arrival.releasedAt !== null && arrival.hold !== null) {
+        explained.set(arrival.id, { hold: arrival.hold });
+        continue;
+      }
+      const key = `${arrival.accountId}|${arrival.processing}|${arrival.threadId ?? ""}`;
+      const known = current.get(key) ?? (yield* explainHold(arrival, report.holds));
+      current.set(key, known);
+      explained.set(arrival.id, known);
+    }
+    const strongest = pending
+      .flatMap((arrival) => {
+        const entry = explained.get(arrival.id);
+        return entry === undefined ? [] : [entry];
+      })
+      .reduce<Explained | null>(
+        (best, entry) =>
+          best === null || holdRank[entry.hold] > holdRank[best.hold] ? entry : best,
+        null,
+      );
+    const until = pending.reduce<IsoDateTime | null>(
+      (latest, arrival) =>
+        latest === null || arrival.deadlineAt > latest ? arrival.deadlineAt : latest,
+      null,
+    );
+    return {
+      pending: {
+        count: pending.length,
+        until,
+        hold: strongest?.hold ?? null,
+        ...(strongest?.detail === undefined ? {} : { detail: strongest.detail }),
+      },
+      sorting: sorting.flatMap((arrival) =>
+        arrival.messageId === null
+          ? []
+          : [{ messageId: arrival.messageId, hold: explained.get(arrival.id)?.hold ?? null }],
+      ),
+    } satisfies ListStatus;
+  });
+
+  const locate = Effect.fn("MailDelivery.locate")(function* (messageId: MessageId) {
+    const first = yield* arrivals.whereIs(messageId);
+    const accountId = first._tag === "gone" ? first.accountId : null;
+    const unsynced =
+      accountId === null
+        ? []
+        : (yield* store.listMailboxes(accountId)).filter(
+            (mailbox) =>
+              !mailbox.synced &&
+              (mailbox.role === "archive" ||
+                mailbox.role === "all" ||
+                mailbox.role === "trash" ||
+                mailbox.role === "junk"),
+          );
+    for (const mailbox of unsynced) yield* sync.syncFolder(mailbox.id).pipe(Effect.ignore);
+    const place = unsynced.length === 0 ? first : yield* arrivals.whereIs(messageId);
+    if (place._tag === "found") return place satisfies MessageLocation;
+    if (place._tag === "gone") return { _tag: "gone" } satisfies MessageLocation;
+    const thread =
+      place.threadId === null ? Option.none() : yield* agents.getThread(place.threadId);
+    return {
+      _tag: "moved",
+      messageId: place.messageId,
+      mailboxId: place.mailboxId,
+      mailboxName: place.mailboxName,
+      by: Option.isSome(thread) ? thread.value.thread.title : null,
+    } satisfies MessageLocation;
+  });
+
+  return { admit, check, holdOf, listStatus, locate };
 });
 
 export class MailDelivery extends Context.Service<MailDelivery, Effect.Success<typeof make>>()(
