@@ -13,6 +13,7 @@ export class MailProviderError extends Data.TaggedError("MailProviderError")<{
   readonly cause?: unknown;
   readonly signInRequired?: boolean;
   readonly folderChanged?: boolean;
+  readonly afterData?: boolean;
 }> {}
 
 export const folderChangedError = () =>
@@ -137,6 +138,10 @@ export interface MailConnection {
     raw: Uint8Array,
     flags: ReadonlyArray<keyof MessageFlags>,
   ) => Effect.Effect<void, MailProviderError>;
+  readonly hasMessageId: (
+    path: string,
+    messageIdHeader: string,
+  ) => Effect.Effect<boolean, MailProviderError>;
 }
 
 export type AccountCredentials =

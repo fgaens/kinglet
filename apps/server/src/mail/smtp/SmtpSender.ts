@@ -26,34 +26,58 @@ interface SmtpErrorShape {
   readonly rejected?: ReadonlyArray<string>;
 }
 
-export const classifySmtpError = (cause: unknown): MailProviderError => {
+const describeSmtpError = (cause: unknown) => {
   const error = (typeof cause === "object" && cause !== null ? cause : {}) as SmtpErrorShape;
   if (error.code === "EAUTH") {
-    return new MailProviderError({
+    return {
       reason: "auth",
       message: "The outgoing mail server rejected the username or password",
-      cause,
-    });
+    } as const;
   }
   if (error.code !== undefined && unreachableCodes.has(error.code)) {
-    return new MailProviderError({
+    return {
       reason: "unreachable",
       message: `Could not reach the outgoing mail server (${error.code})`,
-      cause,
-    });
+    } as const;
   }
   if (error.code === "EENVELOPE" && error.rejected !== undefined && error.rejected.length > 0) {
-    return new MailProviderError({
+    return {
       reason: "protocol",
       message: `The server refused these recipients: ${error.rejected.join(", ")}`,
-      cause,
-    });
+    } as const;
   }
-  return new MailProviderError({
+  return {
     reason: "protocol",
     message: error.response ?? error.message ?? "The outgoing mail server returned an error",
+  } as const;
+};
+
+const envelopeRefused = (cause: unknown) => {
+  const code = typeof cause === "object" && cause !== null ? (cause as SmtpErrorShape).code : null;
+  return code === "EAUTH" || code === "EENVELOPE";
+};
+
+export const classifySmtpError = (cause: unknown, dataSent = false): MailProviderError =>
+  new MailProviderError({
+    ...describeSmtpError(cause),
     cause,
+    ...(dataSent && !envelopeRefused(cause) ? { afterData: true } : {}),
   });
+
+const watchData = () => {
+  const watch = { sent: false };
+  const logger = {
+    debug: (entry: { readonly tnx?: unknown } | undefined, message: unknown) => {
+      if (
+        entry?.tnx === "client" &&
+        typeof message === "string" &&
+        /^DATA$/i.test(message.trim())
+      ) {
+        watch.sent = true;
+      }
+    },
+  };
+  return { watch, logger };
 };
 
 export const transportOptions = (target: ConnectTarget): SMTPTransport.Options => {
@@ -81,17 +105,25 @@ export const transportOptions = (target: ConnectTarget): SMTPTransport.Options =
 
 export const sendSmtp = (target: ConnectTarget, envelope: SmtpEnvelope, raw: Uint8Array) =>
   Effect.acquireUseRelease(
-    Effect.sync(() => createTransport(transportOptions(target))),
-    (transport) =>
+    Effect.sync(() => {
+      const { watch, logger } = watchData();
+      const transport = createTransport({
+        ...transportOptions(target),
+        logger,
+        transactionLog: true,
+      });
+      return { transport, watch };
+    }),
+    ({ transport, watch }) =>
       Effect.tryPromise({
         try: () =>
           transport.sendMail({
             envelope: { from: envelope.from, to: [...envelope.to] },
             raw: Buffer.from(raw),
           }),
-        catch: classifySmtpError,
+        catch: (cause) => classifySmtpError(cause, watch.sent),
       }),
-    (transport) => Effect.sync(() => transport.close()),
+    ({ transport }) => Effect.sync(() => transport.close()),
   ).pipe(
     Effect.map((info): SendReceipt => ({
       rejected: (info.rejected ?? []).map(String),

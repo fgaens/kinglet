@@ -15,7 +15,16 @@ import {
 import { AccountColor } from "./accountColors.ts";
 import { Environment, EnvironmentDescription, EnvironmentError } from "./environment.ts";
 import { ComposeError, Draft, FlagUpdate, MessageIds, MoveTarget, SendResult } from "./compose.ts";
-import { AccountId, MailboxId, MessageId, ThreadId, ThreadItemId } from "./ids.ts";
+import {
+  DraftError,
+  DraftSaveInput,
+  DraftSaved,
+  DraftSendError,
+  DraftSendResult,
+  DraftSummary,
+  SavedDraft,
+} from "./drafts.ts";
+import { AccountId, DraftId, MailboxId, MessageId, ThreadId, ThreadItemId } from "./ids.ts";
 import { AppNotification } from "./notifications.ts";
 import {
   GoogleClientInput,
@@ -216,6 +225,15 @@ export class KingletRpcs extends RpcGroup.make(
   Rpc.make("followUps.dismiss", { payload: { id: FollowUpId }, error: FollowUpError }),
   Rpc.make("mail.send", { payload: { draft: Draft }, success: SendResult, error: ComposeError }),
   Rpc.make("mail.events", { success: MailEvent, stream: true }),
+  Rpc.make("drafts.list", { success: Schema.Array(DraftSummary) }),
+  Rpc.make("drafts.get", { payload: { id: DraftId }, success: Schema.NullOr(SavedDraft) }),
+  Rpc.make("drafts.save", { payload: DraftSaveInput, success: DraftSaved, error: DraftError }),
+  Rpc.make("drafts.send", {
+    payload: DraftSaveInput,
+    success: DraftSendResult,
+    error: Schema.Union([DraftError, DraftSendError]),
+  }),
+  Rpc.make("drafts.discard", { payload: { id: DraftId } }),
   Rpc.make("triage.list", { success: Schema.Array(MessageTriage) }),
   Rpc.make("triage.run", {
     payload: TriageRunInput,

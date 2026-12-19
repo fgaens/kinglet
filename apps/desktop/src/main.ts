@@ -10,7 +10,7 @@ import {
   portFile as hostPortFile,
 } from "../../host/profile.ts";
 import { attachHost, permittedRequest, stopHost } from "./hostClient.ts";
-import { lifecycle } from "./lifecycle.ts";
+import { flushDrafts, lifecycle } from "./lifecycle.ts";
 import {
   supportsHost,
   registration,
@@ -296,6 +296,12 @@ const manager = lifecycle({
   remoteHost: () => readRemoteHost(remoteHostFile()),
   saveRemoteHost: (file) => writeRemoteHost(remoteHostFile(), file),
   device: readDevice,
+  flushDrafts: () =>
+    flushDrafts(
+      BrowserWindow.getAllWindows()
+        .filter((window) => !window.isDestroyed())
+        .map((window) => window.webContents),
+    ),
   showRemote: (url) => {
     mainWindow?.destroy();
     restrictPermissions(url, remoteSession());

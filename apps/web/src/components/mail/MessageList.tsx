@@ -284,6 +284,8 @@ export const listTitleFor = (
       return "Screener";
     case "screenedOut":
       return "Screened out";
+    case "drafts":
+      return "Drafts";
     case "messages":
       break;
   }

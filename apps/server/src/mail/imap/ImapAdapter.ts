@@ -369,6 +369,16 @@ const makeConnection = (client: ImapFlow): MailConnection => ({
       const result = await client.append(path, Buffer.from(raw), flags.map(imapFlag));
       if (result === false) throw new Error(`Could not save the message to ${path}`);
     }),
+
+  hasMessageId: (path, messageIdHeader) =>
+    withLock(client, path, async () => {
+      const uids = await client.search(
+        { header: { "message-id": messageIdHeader } },
+        { uid: true },
+      );
+      if (!Array.isArray(uids)) throw new Error(`The mail server refused to search ${path}`);
+      return uids.length > 0;
+    }),
 });
 
 export const ImapAdapter: MailProviderAdapter = {

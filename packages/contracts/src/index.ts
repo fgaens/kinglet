@@ -8,6 +8,7 @@ export * from "./conversations.ts";
 export * from "./delivery.ts";
 export * from "./destinations.ts";
 export * from "./devices.ts";
+export * from "./drafts.ts";
 export * from "./environment.ts";
 export * from "./followUps.ts";
 export * from "./ids.ts";

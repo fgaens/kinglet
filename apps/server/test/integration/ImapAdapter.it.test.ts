@@ -213,6 +213,8 @@ describe.skipIf(!integrationEnabled)("ImapAdapter against GreenMail", () => {
           const connection = yield* ImapAdapter.connect(target());
           yield* connection.append("Sent", mime.raw, ["seen"]);
           const sent = yield* connection.fetchNewest("Sent", 10);
+          const inSent = yield* connection.hasMessageId("Sent", mime.messageIdHeader);
+          const notInSent = yield* connection.hasMessageId("Sent", "<missing@example.com>");
           const inbox = yield* connection.fetchNewest("INBOX", 10);
           const first = inbox[0];
           if (first === undefined) throw new Error("empty inbox");
@@ -224,12 +226,23 @@ describe.skipIf(!integrationEnabled)("ImapAdapter against GreenMail", () => {
             archived.map((header) => header.uid),
           );
           const archiveAfter = yield* connection.fetchNewest("Archive", 10);
-          return { sent, inbox, archived, inboxAfter, archiveAfter, moved: first.subject };
+          return {
+            sent,
+            inSent,
+            notInSent,
+            inbox,
+            archived,
+            inboxAfter,
+            archiveAfter,
+            moved: first.subject,
+          };
         }),
       ),
     );
     expect(result.sent[0]?.messageId).toBe(mime.messageIdHeader);
     expect(result.sent[0]?.flags.seen).toBe(true);
+    expect(result.inSent).toBe(true);
+    expect(result.notInSent).toBe(false);
     expect(result.archived.map((header) => header.subject)).toEqual([result.moved]);
     expect(result.inboxAfter).toHaveLength(result.inbox.length - 1);
     expect(result.archiveAfter).toHaveLength(0);

@@ -14,6 +14,7 @@ export interface MimeInput {
   readonly inReplyTo: string | null;
   readonly references: ReadonlyArray<string>;
   readonly date?: Date;
+  readonly messageIdHeader?: string;
 }
 
 export interface BuiltMime {
@@ -30,7 +31,7 @@ export const newMessageId = (from: string) => {
 };
 
 export const buildMime = (input: MimeInput): Promise<BuiltMime> => {
-  const messageIdHeader = newMessageId(input.from.address);
+  const messageIdHeader = input.messageIdHeader ?? newMessageId(input.from.address);
   const node = new MailComposer({
     from: toMailAddress(input.from),
     to: input.to.map(toMailAddress),

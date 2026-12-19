@@ -3,6 +3,7 @@ import {
   DeviceAccessError,
   DeviceRpcs,
   rpcAccess,
+  type DeviceId,
   type DevicePermission,
   type DeviceRefusal,
   type DeviceRefusalReason,
@@ -21,7 +22,11 @@ export const linkFirst = (reason: DeviceRefusalReason = "signedOut") =>
 
 export class RemoteCaller extends Context.Service<
   RemoteCaller,
-  { readonly permissions: ReadonlyArray<DevicePermission> }
+  {
+    readonly deviceId: DeviceId;
+    readonly name: string;
+    readonly permissions: ReadonlyArray<DevicePermission>;
+  }
 >()("kinglet/remote/RemoteCaller") {}
 
 class BoundSocket extends Context.Service<BoundSocket, DeviceSocket>()(
@@ -66,6 +71,8 @@ export const RemoteRpcRoute = Layer.effectDiscard(
         const refusal = yield* devices.checkSocket(socket, rpcAccess(rpc._tag));
         if (refusal !== null) return yield* refusals[refusal];
         return yield* Effect.provideService(effect, RemoteCaller, {
+          deviceId: socket.deviceId,
+          name: socket.name,
           permissions: socket.permissions,
         });
       }),

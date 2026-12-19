@@ -25,6 +25,7 @@ import {
   remotePost,
 } from "./support/pairing.ts";
 import { EXTERNAL_URL } from "./support/remote.ts";
+import { addAccount, content, draftRow, newDraftId } from "./support/drafts.ts";
 
 const upgrade = {
   connection: "Upgrade",
@@ -454,4 +455,28 @@ describe("remote socket", () => {
       }),
     ).pipe(Effect.provide(pairingApp())),
   );
+
+  it.live("lets a mail-only device save, list and send drafts under its own name", () => {
+    const fake = new FakeMailServer();
+    return run((host) =>
+      Effect.gen(function* () {
+        const accountId = yield* addAccount(host);
+        const phone = yield* pairDevice(host, "Jane's iPhone");
+        const { client } = yield* connected(phone.cookie);
+        const id = newDraftId();
+        const typed = content(accountId, { subject: "Re: Lunch on Friday?" });
+        const saved = yield* client["drafts.save"]({ id, baseVersion: 0, content: typed });
+        expect(saved).toMatchObject({ id, version: 1, copy: null });
+        const [listed] = yield* host["drafts.list"]();
+        expect(listed).toMatchObject({ id, updatedOn: "Jane's iPhone", preview: "Friday works" });
+        expect(yield* client["drafts.list"]()).toEqual(yield* host["drafts.list"]());
+        expect(yield* draftRow(id)).toMatchObject({ updated_by: phone.device.id });
+        const sent = yield* client["drafts.send"]({ id, baseVersion: 1, content: typed });
+        expect(sent.id).toBe(id);
+        expect(fake.sent).toHaveLength(1);
+        expect(yield* host["drafts.get"]({ id })).toBeNull();
+        expect(yield* draftRow(id)).toMatchObject({ state: "sent", updated_on: "Jane's iPhone" });
+      }),
+    ).pipe(Effect.provide(pairingApp({ fake })));
+  });
 });

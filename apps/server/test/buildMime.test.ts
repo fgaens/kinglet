@@ -69,4 +69,22 @@ describe("buildMime", () => {
     expect(parsed.text?.trim()).toBe("- **budget**");
     expect(parsed.html).toBe("<ul><li><strong>budget</strong></li></ul>");
   });
+
+  it("uses the Message-ID it is given, so it can be stored before SMTP", async () => {
+    const messageIdHeader = "<6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b@example.com>";
+    const mime = await buildMime({
+      from: { name: "Jane", address: "jane@example.com" },
+      to: [{ name: "", address: "bob@example.com" }],
+      cc: [],
+      bcc: [],
+      subject: "Lunch?",
+      text: "Noon?",
+      html: "<p>Noon?</p>",
+      inReplyTo: null,
+      references: [],
+      messageIdHeader,
+    });
+    expect(mime.messageIdHeader).toBe(messageIdHeader);
+    expect(decode(mime.raw)).toContain(`Message-ID: ${messageIdHeader}`);
+  });
 });
