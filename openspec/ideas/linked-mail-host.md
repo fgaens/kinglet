@@ -114,6 +114,9 @@ Keep the [unread-only catch-up rule](../specs/assistant-automation/spec.md) for 
 already read elsewhere before processing. Recheck eligibility before delayed changes so a queued
 cleanup cannot undo a user's intervening action. This needs explicit tests for in-flight runs.
 
+*Later:* phase 4 does not recheck queued runs on new mail against the user's later actions; that
+rule-behaviour change gets its own proposal.
+
 ### Make the decision survive a restart
 
 1. Record each new arrival with account, mailbox, UIDVALIDITY and UID in the same commit that
