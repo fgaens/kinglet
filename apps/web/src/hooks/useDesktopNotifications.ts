@@ -7,7 +7,7 @@ import {
   type NotificationTarget,
 } from "@kinglet/contracts";
 import { Exit } from "effect";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { assistantOpenAtom, selectedThreadIdAtom } from "../state/agents.ts";
 import {
   listViewAtom,
@@ -74,6 +74,7 @@ export function useDesktopNotifications() {
   const setAssistantOpen = useAtomSet(assistantOpenAtom);
   const setThread = useAtomSet(selectedThreadIdAtom);
   const assistantAllowed = useAssistantAllowed();
+  const shownRef = useRef(new Map<string, Notification>());
 
   useEffect(() => {
     if (!enabled) return;
@@ -101,7 +102,21 @@ export function useDesktopNotifications() {
           return;
       }
     };
+    const held = shownRef.current;
+    const forget = (tag: string, shown: Notification) => {
+      if (held.get(tag) === shown) held.delete(tag);
+    };
     return onAppNotification((notification) => {
+      if (notification._tag === "AlertWithdrawn") {
+        for (const messageId of notification.messageIds) {
+          const tag = `message:${messageId}`;
+          const shown = held.get(tag);
+          if (shown === undefined) continue;
+          held.delete(tag);
+          shown.close();
+        }
+        return;
+      }
       if (windowInFront() || Notification.permission !== "granted") return;
       for (const content of notificationContent(notification)) {
         if (!assistantAllowed && content.target._tag === "thread") continue;
@@ -110,7 +125,10 @@ export function useDesktopNotifications() {
           tag: content.tag,
           icon: "/icon.svg",
         });
+        held.set(content.tag, shown);
+        shown.addEventListener("close", () => forget(content.tag, shown));
         shown.addEventListener("click", () => {
+          forget(content.tag, shown);
           window.focus();
           void open(content.target);
           shown.close();

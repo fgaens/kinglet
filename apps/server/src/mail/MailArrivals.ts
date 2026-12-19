@@ -11,7 +11,7 @@ import {
   type RunOutcome,
   type ThreadId,
 } from "@kinglet/contracts";
-import { Context, Duration, Effect, Layer, PubSub, Stream } from "effect";
+import { Context, Duration, Effect, Layer, PubSub, Semaphore, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { newMailVerdict, smartVerdict } from "../notifications/newMailPolicy.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
@@ -132,8 +132,19 @@ export interface WaitingArrival {
   readonly mailboxUidValidity: string | null;
 }
 
+export interface Announcement {
+  readonly arrivalId: string;
+  readonly item: NewMailItem;
+}
+
+export interface MovedMessage {
+  readonly id: MessageId;
+  readonly mailboxId: MailboxId;
+  readonly messageIdHeader: string | null;
+}
+
 export interface Settled {
-  readonly items: ReadonlyArray<NewMailItem>;
+  readonly items: ReadonlyArray<Announcement>;
   readonly accounts: ReadonlySet<AccountId>;
   readonly undecided: ReadonlyArray<Arrival>;
 }
@@ -197,6 +208,7 @@ const make = Effect.gen(function* () {
   const events = yield* MailEvents;
   const times = yield* DeliveryTimes;
   const pubsub = yield* PubSub.sliding<AppNotification>(256);
+  const announcing = Semaphore.makeUnsafe(1);
   const staleMillis = Duration.toMillis(times.staleAfter);
   const deadlineMillis = Duration.toMillis(times.deadline);
 
@@ -346,13 +358,14 @@ const make = Effect.gen(function* () {
       }
       decisions.push({ arrival, alert: "announce", reason: null, item: toNewMailItem(message) });
     }
-    const items: Array<NewMailItem> = [];
+    const items: Array<Announcement> = [];
     for (const decision of decisions) {
       const written = yield* sql<{ readonly id: string }>`
         UPDATE mail_arrivals SET alert = ${decision.alert}, quiet_reason = ${decision.reason}
         WHERE id = ${decision.arrival.id} AND alert = 'pending' RETURNING id
       `;
-      if (written.length > 0 && decision.item !== null) items.push(decision.item);
+      if (written.length > 0 && decision.item !== null)
+        items.push({ arrivalId: decision.arrival.id, item: decision.item });
     }
     return { items, undecided: undecided as ReadonlyArray<Arrival> };
   });
@@ -610,14 +623,49 @@ const make = Effect.gen(function* () {
     Effect.orDie,
   );
 
-  const markMovedByJob = (jobId: string, messageIds: ReadonlyArray<MessageId>) =>
-    messageIds.length === 0
-      ? Effect.void
-      : sql`UPDATE mail_arrivals SET moved_by_job = 1
-          WHERE job_id = ${jobId} AND ${sql.in("message_id", messageIds)}`.pipe(
-          Effect.asVoid,
-          Effect.orDie,
-        );
+  const movedFor = (arrival: Arrival, moved: ReadonlyArray<MovedMessage>) =>
+    moved.find((message) => message.id === arrival.messageId) ??
+    moved.find(
+      (message) =>
+        arrival.messageIdHeader !== null &&
+        message.mailboxId === arrival.mailboxId &&
+        message.messageIdHeader === arrival.messageIdHeader,
+    );
+
+  const markMovedByJob = (jobId: string, moved: ReadonlyArray<MovedMessage>) =>
+    moved.length === 0
+      ? Effect.succeed<ReadonlyArray<Arrival>>([])
+      : announcing
+          .withPermits(1)(
+            Effect.gen(function* () {
+              const job = (yield* sql<ArrivalRow>`SELECT * FROM mail_arrivals
+                WHERE job_id = ${jobId} AND moved_by_job = 0`).map(toArrival);
+              const matched = new Map(
+                job.flatMap((arrival) => {
+                  const message = movedFor(arrival, moved);
+                  return message === undefined ? [] : [[arrival.id, message.id] as const];
+                }),
+              );
+              if (matched.size === 0) return [] as ReadonlyArray<Arrival>;
+              const marked = (yield* sql<ArrivalRow>`UPDATE mail_arrivals SET moved_by_job = 1
+                WHERE ${sql.in("id", [...matched.keys()])} AND moved_by_job = 0
+                RETURNING *`).map(toArrival);
+              const announced = marked.filter((arrival) => arrival.alert === "announce");
+              const messageIds = new Set(
+                announced.flatMap((arrival) => {
+                  const messageId = matched.get(arrival.id);
+                  return messageId === undefined ? [] : [messageId];
+                }),
+              );
+              if (messageIds.size > 0)
+                yield* PubSub.publish(pubsub, {
+                  _tag: "AlertWithdrawn",
+                  messageIds: [...messageIds],
+                });
+              return announced as ReadonlyArray<Arrival>;
+            }),
+          )
+          .pipe(Effect.orDie);
 
   const list = (accountId?: AccountId) =>
     (accountId === undefined
@@ -715,10 +763,26 @@ const make = Effect.gen(function* () {
     } satisfies DeliveryHealth;
   }).pipe(Effect.orDie);
 
+  const movedAmong = (ids: ReadonlyArray<string>) =>
+    ids.length === 0
+      ? Effect.succeed(new Set<string>())
+      : sql<{ readonly id: string }>`
+          SELECT id FROM mail_arrivals WHERE moved_by_job = 1 AND ${sql.in("id", ids)}
+        `.pipe(Effect.map((rows) => new Set(rows.map((row) => row.id))));
+
   const publish = (settled: Settled) =>
     Effect.gen(function* () {
-      if (settled.items.length > 0)
-        yield* PubSub.publish(pubsub, { _tag: "NewMail", messages: [...settled.items] });
+      yield* announcing
+        .withPermits(1)(
+          Effect.gen(function* () {
+            const moved = yield* movedAmong(settled.items.map((entry) => entry.arrivalId));
+            const messages = settled.items.flatMap((entry) =>
+              moved.has(entry.arrivalId) ? [] : [entry.item],
+            );
+            if (messages.length > 0) yield* PubSub.publish(pubsub, { _tag: "NewMail", messages });
+          }),
+        )
+        .pipe(Effect.orDie);
       for (const accountId of settled.accounts)
         yield* events.publish({ _tag: "DeliveryChanged", accountId });
     });

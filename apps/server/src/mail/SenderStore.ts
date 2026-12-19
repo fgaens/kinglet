@@ -61,6 +61,7 @@ export interface MessageRef {
   readonly id: MessageId;
   readonly accountId: AccountId;
   readonly mailboxId: MailboxId;
+  readonly messageIdHeader: string | null;
 }
 
 interface SenderRow {
@@ -415,20 +416,23 @@ const make = Effect.gen(function* () {
       readonly id: string;
       readonly account_id: string;
       readonly mailbox_id: string;
+      readonly message_id: string | null;
     }>,
   ) =>
     rows.map((row): MessageRef => ({
       id: row.id as MessageId,
       accountId: row.account_id as AccountId,
       mailboxId: row.mailbox_id as MailboxId,
+      messageIdHeader: row.message_id,
     }));
 
   const deniedInboxMessages = sql<{
     readonly id: string;
     readonly account_id: string;
     readonly mailbox_id: string;
+    readonly message_id: string | null;
   }>`
-    SELECT m.id, m.account_id, m.mailbox_id FROM messages m
+    SELECT m.id, m.account_id, m.mailbox_id, m.message_id FROM messages m
     JOIN mailboxes b ON b.id = m.mailbox_id AND b.role = 'inbox'
     JOIN senders s ON s.address = m.sender AND s.decision = 'denied'
     WHERE m.found = 0
@@ -437,8 +441,13 @@ const make = Effect.gen(function* () {
   const screenedOutMessagesOf = (addresses: ReadonlyArray<string>) =>
     addresses.length === 0
       ? Effect.succeed([] as ReadonlyArray<MessageRef>)
-      : sql<{ readonly id: string; readonly account_id: string; readonly mailbox_id: string }>`
-          SELECT m.id, m.account_id, m.mailbox_id FROM messages m
+      : sql<{
+          readonly id: string;
+          readonly account_id: string;
+          readonly mailbox_id: string;
+          readonly message_id: string | null;
+        }>`
+          SELECT m.id, m.account_id, m.mailbox_id, m.message_id FROM messages m
           JOIN mailboxes b ON b.id = m.mailbox_id AND b.path = ${SCREENED_OUT_FOLDER}
           WHERE m.found = 0 AND ${sql.in("m.sender", addresses)}
         `.pipe(Effect.map(toRefs), orDie);

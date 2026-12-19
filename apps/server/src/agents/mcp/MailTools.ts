@@ -40,7 +40,7 @@ import {
   type StoredMailbox,
   type StoredMessage,
 } from "../../mail/MailStore.ts";
-import { MailArrivals } from "../../mail/MailArrivals.ts";
+import { MailArrivals, type MovedMessage } from "../../mail/MailArrivals.ts";
 import { MailSync } from "../../mail/MailSync.ts";
 import { MailUnsubscribe } from "../../mail/MailUnsubscribe.ts";
 import { ReplyLater } from "../../mail/ReplyLater.ts";
@@ -664,15 +664,19 @@ export const MailToolHandlers = MailToolkit.toLayer(
     const unsubscriber = yield* MailUnsubscribe;
     const arrivals = yield* MailArrivals;
 
-    const movedByRun = (messages: ReadonlyArray<StoredMessage>) =>
+    const movedByRun = (moved: ReadonlyArray<MovedMessage>) =>
       Effect.gen(function* () {
         const caller = yield* McpCaller;
         if (caller._tag !== "rule" || caller.jobId === null) return;
-        yield* arrivals.markMovedByJob(
-          caller.jobId,
-          messages.map((message) => message.summary.id),
-        );
+        yield* arrivals.markMovedByJob(caller.jobId, moved);
       });
+
+    const movedOf = (messages: ReadonlyArray<StoredMessage>) =>
+      messages.map((message): MovedMessage => ({
+        id: message.summary.id,
+        mailboxId: message.summary.mailboxId,
+        messageIdHeader: message.messageIdHeader,
+      }));
 
     const permitted = (needs: AccessNeed) =>
       Effect.gen(function* () {
@@ -911,7 +915,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
               target,
             )
             .pipe(Effect.mapError(failure));
-          yield* movedByRun(messages);
+          yield* movedByRun(movedOf(messages));
           return { moved: messages.length };
         }),
       delete_messages: ({ messageIds }) =>
@@ -928,7 +932,7 @@ export const MailToolHandlers = MailToolkit.toLayer(
           yield* actions
             .delete(messages.map((message) => message.summary.id))
             .pipe(Effect.mapError(failure));
-          yield* movedByRun(messages);
+          yield* movedByRun(movedOf(messages));
           return { deleted: messages.length };
         }),
       send_email: (input) =>
@@ -1042,9 +1046,10 @@ export const MailToolHandlers = MailToolkit.toLayer(
             { toolName: "screen_sender", detail: `${verb} ${label}\n${effect}` },
             "triage",
           );
-          yield* screener
+          const moved = yield* screener
             .decide([normalized], decision === "allow" ? "allowed" : "denied")
             .pipe(Effect.mapError(failure));
+          yield* movedByRun(moved);
           return { address: normalized, decision: decision === "allow" ? "allowed" : "denied" };
         }),
       list_senders: ({ destination, query, limit }) =>
