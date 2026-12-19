@@ -7,6 +7,7 @@ import {
 } from "@kinglet/contracts";
 import { Deferred, Effect, Exit, Queue, Stream } from "effect";
 import { RpcClient } from "effect/rpc";
+import { SqlClient } from "effect/sql";
 import { describe, expect } from "vitest";
 import { Devices } from "../src/remote/Devices.ts";
 import { RemoteAccess } from "../src/remote/RemoteAccess.ts";
@@ -335,6 +336,20 @@ describe("remote socket", () => {
         yield* host["devices.setPermissions"]({ deviceId: jane.device.id, assistant: false });
         const again = yield* connected(jane.cookie);
         expect(yield* refusal(again.client["threads.list"]())).toBe("permission");
+      }),
+    ).pipe(Effect.provide(pairingApp())),
+  );
+
+  it.live("refuses every call from a device whose stored permissions cannot be read", () =>
+    run((host) =>
+      Effect.gen(function* () {
+        const jane = yield* pairDevice(host, "Jane's MacBook Air");
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE devices SET permissions = 'not json' WHERE id = ${jane.device.id}`;
+        yield* pairDevice(host, "John's Mac mini");
+        const { client } = yield* connected(jane.cookie);
+        expect(yield* refusal(client["accounts.list"]())).toBe("permission");
+        expect(yield* refusal(client["threads.list"]())).toBe("permission");
       }),
     ).pipe(Effect.provide(pairingApp())),
   );
