@@ -13,7 +13,7 @@ export function Notice() {
   return (
     <div
       role="status"
-      className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-foreground px-4 py-2 text-sm text-background shadow-lg"
+      className="fixed bottom-4 compact:bottom-[calc(env(safe-area-inset-bottom)_+_4.5rem)] left-1/2 z-50 -translate-x-1/2 rounded-lg bg-foreground px-4 py-2 text-sm text-background shadow-lg"
     >
       {notice.text}
     </div>

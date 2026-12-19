@@ -1,8 +1,9 @@
 import { Toggle } from "@base-ui/react/toggle";
 import { canSearchServer, type SearchScope, type ServerSearchState } from "@kinglet/contracts";
-import { LoaderCircle, Menu, Search, X } from "lucide-react";
+import { LoaderCircle, Search, X } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { placeValue, SEARCH_DEBOUNCE_MS, type SearchPlace } from "../../lib/search.ts";
+import { FoldersButton } from "../shell/CompactNav.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { Select } from "../ui/Field.tsx";
 
@@ -14,7 +15,7 @@ export function SearchField(props: { readonly active: boolean; readonly onOpen: 
       aria-label="Search mail (/)"
       title="Search mail (/)"
       aria-current={props.active ? "true" : undefined}
-      className={`mb-2 flex h-8 w-full items-center gap-2 rounded-md border px-2 text-sm text-muted hover:text-foreground ${
+      className={`mb-2 flex h-8 w-full items-center gap-2 rounded-md border px-2 text-sm text-muted compact:h-11 hover:text-foreground ${
         props.active
           ? "border-accent bg-accent-soft text-foreground"
           : "border-border bg-surface-raised"
@@ -101,13 +102,7 @@ export function SearchBar(props: {
   return (
     <header className="flex shrink-0 flex-col gap-2 border-b border-border px-4 pt-2 pb-2.5">
       <div className="flex items-center gap-2">
-        <IconButton
-          aria-label="Show folders"
-          className="-ml-2 md:hidden"
-          onClick={props.onShowFolders}
-        >
-          <Menu className="size-5" />
-        </IconButton>
+        <FoldersButton onClick={props.onShowFolders} />
         <span className="relative flex min-w-0 flex-1 items-center">
           <Search className="pointer-events-none absolute left-2.5 size-4 text-muted" />
           <input

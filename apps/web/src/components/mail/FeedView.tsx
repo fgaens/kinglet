@@ -8,7 +8,7 @@ import type {
 } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { CheckCheck, Menu } from "lucide-react";
+import { CheckCheck } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { displayName, formatListDate } from "../../lib/format.ts";
@@ -26,7 +26,8 @@ import {
   showPendingAtom,
 } from "../../state/mail.ts";
 import { destinationChangeKeys } from "../../state/senders.ts";
-import { Button, IconButton } from "../ui/Button.tsx";
+import { FoldersButton } from "../shell/CompactNav.tsx";
+import { Button } from "../ui/Button.tsx";
 import { MessageContextMenu } from "./MessageContextMenu.tsx";
 import { MessageBody, Toolbar } from "./Reader.tsx";
 import { SortingBadge, SortingStatus, sortingOf } from "./SortingStatus.tsx";
@@ -170,13 +171,7 @@ export function FeedView(props: {
   return (
     <>
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
-        <IconButton
-          aria-label="Show folders"
-          className="-ml-2 md:hidden"
-          onClick={props.onShowFolders}
-        >
-          <Menu className="size-5" />
-        </IconButton>
+        <FoldersButton onClick={props.onShowFolders} />
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">The Feed</h1>
         {result.waiting ? <span className="text-xs text-muted">Updating…</span> : null}
         <Button

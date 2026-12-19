@@ -13,6 +13,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { ComponentType } from "react";
+import { useCompact } from "../../hooks/useLayout.ts";
 import {
   closeSettings,
   openSettings,
@@ -57,6 +58,7 @@ export function SettingsPanel(props: {
   const shown = props.section ?? undefined;
   const entry = shown === undefined ? undefined : props.sections[shown];
   const Content = entry?.component;
+  const compact = useCompact();
   return (
     <BaseDialog.Root
       open={props.section !== null}
@@ -66,7 +68,11 @@ export function SettingsPanel(props: {
     >
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className="fixed inset-0 z-40 bg-black/40" />
-        <BaseDialog.Popup className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-background shadow-2xl outline-none md:flex-row lg:inset-6 lg:rounded-xl lg:border lg:border-border">
+        <BaseDialog.Popup
+          className={`fixed inset-0 z-50 flex flex-col overflow-hidden bg-background shadow-2xl outline-none md:flex-row lg:inset-6 lg:rounded-xl lg:border lg:border-border${
+            compact ? " pt-safe px-safe pb-safe" : ""
+          }`}
+        >
           <nav
             aria-label="Settings sections"
             className="flex shrink-0 flex-col border-border bg-surface md:w-56 md:border-r"

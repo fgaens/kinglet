@@ -100,7 +100,7 @@ function NavItem(props: {
     <button
       type="button"
       onClick={props.onClick}
-      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
+      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm compact:min-h-11 ${
         props.active ? "bg-accent-soft font-medium" : "hover:bg-surface-raised"
       }`}
     >

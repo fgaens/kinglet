@@ -18,7 +18,12 @@ import {
 } from "react";
 import { useMessageActions, type MessageActions } from "../../hooks/useMessageActions.ts";
 import { useNow } from "../../hooks/useNow.ts";
-import { isContextMenuKey, messageMenu, type MenuItem } from "../../lib/messageMenu.ts";
+import {
+  isContextMenuKey,
+  messageMenu,
+  type MenuItem,
+  type MenuItemId,
+} from "../../lib/messageMenu.ts";
 import { pendingDeleteAtom } from "../../state/mail.ts";
 import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
 import { destinationIcons } from "./MoveSenderMenu.tsx";
@@ -60,6 +65,57 @@ function Submenu(props: { readonly item: MenuItem; readonly children: ReactNode 
   );
 }
 
+export const menuGroupsFor = (actions: MessageActions, inSearch: boolean) =>
+  actions.current === null
+    ? []
+    : messageMenu({
+        message: actions.current,
+        folderRole: actions.folderRole,
+        archiveRole: actions.archiveRole,
+        hasFolders: actions.folders.length > 0,
+        snoozed: actions.snoozedUntil !== null,
+        inReplyLater: actions.inReplyLater,
+        draft: actions.replyLaterDraft,
+        agentAvailable: actions.agentAvailable,
+        assistantAllowed: actions.ask !== null,
+        muted: actions.muted,
+        watched: actions.watched,
+        inSearch,
+      });
+
+export const menuRunners = (
+  actions: MessageActions,
+  message: MessageSummary,
+  onOpenMessage: (() => void) | undefined,
+  onDeletePermanently: (message: MessageSummary) => void,
+): Record<MenuItemId, (() => unknown) | null> => ({
+  reply: () => actions.reply("reply"),
+  replyAll: () => actions.reply("replyAll"),
+  forward: () => actions.reply("forward"),
+  draftAi: actions.draftWithAgent,
+  discardDraft: actions.discardAiDraft,
+  toggleRead: actions.toggleRead,
+  toggleFlag: actions.toggleFlag,
+  archive: actions.archive,
+  snooze: null,
+  unsnooze: actions.unsnooze,
+  replyLater: actions.toggleReplyLater,
+  mute: actions.toggleMute,
+  watch: actions.toggleWatch,
+  showInFolder: () => {
+    actions.showInFolder();
+    onOpenMessage?.();
+  },
+  moveToFolder: null,
+  junk: actions.markJunk,
+  notJunk: actions.notJunk,
+  moveSender: null,
+  senderNotify: null,
+  searchSender: actions.searchSender,
+  copySender: actions.copySender,
+  delete: actions.folderRole === "trash" ? () => onDeletePermanently(message) : actions.trash,
+});
+
 export function MessageMenuContent(props: {
   readonly actions: MessageActions;
   readonly inSearch: boolean;
@@ -70,49 +126,8 @@ export function MessageMenuContent(props: {
   const { actions } = props;
   const message = actions.current;
   if (message === null) return null;
-  const groups = messageMenu({
-    message,
-    folderRole: actions.folderRole,
-    archiveRole: actions.archiveRole,
-    hasFolders: actions.folders.length > 0,
-    snoozed: actions.snoozedUntil !== null,
-    inReplyLater: actions.inReplyLater,
-    draft: actions.replyLaterDraft,
-    agentAvailable: actions.agentAvailable,
-    assistantAllowed: actions.ask !== null,
-    muted: actions.muted,
-    watched: actions.watched,
-    inSearch: props.inSearch,
-  });
-
-  const run: Record<MenuItem["id"], (() => unknown) | null> = {
-    reply: () => actions.reply("reply"),
-    replyAll: () => actions.reply("replyAll"),
-    forward: () => actions.reply("forward"),
-    draftAi: actions.draftWithAgent,
-    discardDraft: actions.discardAiDraft,
-    toggleRead: actions.toggleRead,
-    toggleFlag: actions.toggleFlag,
-    archive: actions.archive,
-    snooze: null,
-    unsnooze: actions.unsnooze,
-    replyLater: actions.toggleReplyLater,
-    mute: actions.toggleMute,
-    watch: actions.toggleWatch,
-    showInFolder: () => {
-      actions.showInFolder();
-      props.onOpenMessage?.();
-    },
-    moveToFolder: null,
-    junk: actions.markJunk,
-    notJunk: actions.notJunk,
-    moveSender: null,
-    senderNotify: null,
-    searchSender: actions.searchSender,
-    copySender: actions.copySender,
-    delete:
-      actions.folderRole === "trash" ? () => props.onDeletePermanently(message) : actions.trash,
-  };
+  const groups = menuGroupsFor(actions, props.inSearch);
+  const run = menuRunners(actions, message, props.onOpenMessage, props.onDeletePermanently);
 
   const submenu = (item: MenuItem) => {
     switch (item.id) {

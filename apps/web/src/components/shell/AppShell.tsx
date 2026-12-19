@@ -1,26 +1,95 @@
 import { useState, type ReactNode } from "react";
+import { useCompactScreens, type Pane, type Screen } from "../../hooks/useCompactScreens.ts";
+import { useCompact } from "../../hooks/useLayout.ts";
 import { usePaneWidths } from "../../hooks/usePaneWidths.ts";
 import { MIN_READER_WIDTH, paneLimits } from "../../lib/paneWidths.ts";
 import { EnvironmentStatus } from "./EnvironmentStatus.tsx";
 import { NotificationToggle } from "./NotificationToggle.tsx";
 import { PaneResizer } from "./PaneResizer.tsx";
+import { BackButton } from "./CompactNav.tsx";
 import { SettingsButton } from "./SettingsButton.tsx";
 
-export type Pane = "sidebar" | "list" | "reader" | "assistant";
+export type { Pane };
 
 const paneVisibility = (pane: Pane, active: Pane) => (pane === active ? "flex" : "hidden md:flex");
 
-export function AppShell(props: {
+interface ShellProps {
   readonly sidebar: (navigate: (pane: Pane) => void) => ReactNode;
   readonly list: (navigate: (pane: Pane) => void) => ReactNode;
   readonly reader: (navigate: (pane: Pane) => void) => ReactNode;
   readonly assistant: (navigate: (pane: Pane) => void) => ReactNode;
   readonly assistantOpen: boolean;
   readonly wideList?: boolean;
-}) {
+}
+
+function CompactShell(
+  props: ShellProps & { readonly screen: Screen; readonly navigate: (pane: Pane) => void },
+) {
+  const { screen, navigate } = props;
+  const covered = screen !== "list";
+  return (
+    <div
+      data-layout="compact"
+      className="relative h-full overflow-hidden bg-background text-foreground"
+    >
+      <section
+        data-pane="list"
+        inert={covered}
+        className={`absolute inset-0 flex flex-col bg-background pt-safe px-safe pb-safe ${
+          covered ? "invisible" : ""
+        }`}
+      >
+        {props.list(navigate)}
+      </section>
+      {screen === "mailboxes" ? (
+        <aside
+          data-pane="sidebar"
+          className="absolute inset-0 flex flex-col bg-surface pt-safe px-safe pb-safe"
+        >
+          <header className="flex h-12 shrink-0 items-center gap-2 px-4">
+            <BackButton label="Back" onClick={() => navigate("list")} />
+            <h1 className="min-w-0 flex-1 truncate font-semibold tracking-tight">Mailboxes</h1>
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            {props.sidebar(navigate)}
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-1.5">
+            <EnvironmentStatus />
+            <div className="-mr-2 flex shrink-0 items-center gap-0.5">
+              <SettingsButton />
+              <NotificationToggle />
+            </div>
+          </div>
+        </aside>
+      ) : null}
+      {screen === "message" ? (
+        <main
+          data-pane="reader"
+          className="absolute inset-0 flex flex-col bg-background pt-safe px-safe"
+        >
+          {props.reader(navigate)}
+        </main>
+      ) : null}
+      {screen === "assistant" ? (
+        <aside
+          data-pane="assistant"
+          className="absolute inset-0 flex flex-col bg-background pt-safe px-safe pb-safe"
+        >
+          {props.assistant(navigate)}
+        </aside>
+      ) : null}
+    </div>
+  );
+}
+
+export function AppShell(props: ShellProps) {
   const wide = props.wideList === true;
   const [active, setActive] = useState<Pane>("list");
   const panes = usePaneWidths();
+  const compact = useCompact();
+  const screens = useCompactScreens(compact, props.assistantOpen);
+  if (compact)
+    return <CompactShell {...props} screen={screens.screen} navigate={screens.navigate} />;
   const readerVisibility = props.assistantOpen
     ? active === "reader"
       ? "flex md:hidden xl:flex"

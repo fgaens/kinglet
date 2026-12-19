@@ -4,6 +4,7 @@ import {
   searchWords,
   type Account,
   type AccountColor,
+  type Mailbox,
   type DeliveryHold,
   type MessageListScope,
   type SearchScope,
@@ -12,15 +13,7 @@ import {
   type ReplyLaterDraft,
 } from "@kinglet/contracts";
 import { AsyncResult } from "effect/reactivity";
-import {
-  Clock,
-  Crosshair,
-  Flag,
-  Menu,
-  MessageSquareReply,
-  Paperclip,
-  SquarePen,
-} from "lucide-react";
+import { Clock, Crosshair, Flag, MessageSquareReply, Paperclip, SquarePen } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { accountColorClass, visibleAccountColors } from "../../lib/accountColors.ts";
 import { displayName, formatListDate } from "../../lib/format.ts";
@@ -29,6 +22,7 @@ import { visibleMessages } from "../../lib/visibleMessages.ts";
 import {
   accountsAtom,
   listLimitAtom,
+  listViewAtom,
   loadOlderAtom,
   mailboxesAtom,
   messageListAtom,
@@ -45,11 +39,16 @@ import {
   snoozesAtom,
   triageAtom,
   triageFilterAtom,
+  type ListView,
 } from "../../state/mail.ts";
+import { useCompact } from "../../hooks/useLayout.ts";
+import { useLongPress } from "../../hooks/useLongPress.ts";
 import { useReplyLater } from "../../hooks/useReplyLater.ts";
 import { useSearch } from "../../hooks/useSearch.ts";
 import { rowReplyLater, waitingEntries, type RowReplyLater } from "../../state/replyLater.ts";
+import { FoldersButton } from "../shell/CompactNav.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
+import { MessageSheet, type MessageSheetProps } from "./ActionSheet.tsx";
 import { MessageContextMenu, type MessageMenuProps } from "./MessageContextMenu.tsx";
 import { ReplyLaterBar } from "./ReplyLaterBar.tsx";
 import { SearchBar, SearchHint, ServerSearchStatus } from "./SearchBar.tsx";
@@ -129,11 +128,84 @@ export function MessageRow(props: {
   readonly inSearch?: boolean | undefined;
   readonly onShowMessage?: (() => void) | undefined;
   readonly menu?: ((props: MessageMenuProps) => ReactNode) | undefined;
+  readonly sheet?: ((props: MessageSheetProps) => ReactNode) | undefined;
   readonly onOpen: () => void;
 }) {
   const { message } = props;
   const unread = !message.flags.seen;
   const button = useRef<HTMLButtonElement>(null);
+  const compact = useCompact();
+  const rowClass = (replyLaterColumn: boolean) =>
+    `flex w-full min-w-0 flex-1 flex-col gap-0.5 overflow-hidden border-b border-border py-2.5 pl-4 text-left ${
+      replyLaterColumn ? "pr-1" : "pr-4"
+    } ${props.selected ? "bg-accent-soft" : "group-data-[popup-open]:bg-surface hover:bg-surface"}`;
+  const content = (
+    <>
+      <div className="flex items-center gap-2">
+        {unread ? (
+          <span className="size-2 shrink-0 rounded-full bg-accent" aria-label="Unread" />
+        ) : null}
+        {props.accountColor === null ? null : (
+          <span
+            className={`h-3 w-1 shrink-0 rounded-full ${accountColorClass[props.accountColor]}`}
+          />
+        )}
+        <span className={`min-w-0 flex-1 truncate text-sm ${unread ? "font-semibold" : ""}`}>
+          {displayName(message.from[0])}
+        </span>
+        {message.hasAttachments ? (
+          <Paperclip className="size-3.5 shrink-0 text-muted" aria-label="Has attachments" />
+        ) : null}
+        {message.flags.flagged ? (
+          <Flag className="size-3.5 shrink-0 text-warning" aria-label="Flagged" />
+        ) : null}
+        {props.snoozedUntil === undefined ? (
+          <time className="shrink-0 text-xs text-muted tabular-nums">
+            {formatListDate(message.date)}
+          </time>
+        ) : (
+          <time className="flex shrink-0 items-center gap-1 text-xs text-accent tabular-nums">
+            <Clock className="size-3" aria-label="Snoozed until" />
+            {formatListDate(props.snoozedUntil)}
+          </time>
+        )}
+      </div>
+      <div className="flex min-w-0 items-center gap-2">
+        <span
+          className={`min-w-0 flex-1 truncate text-sm ${unread ? "font-medium" : "text-foreground/90"}`}
+        >
+          {message.subject || "(no subject)"}
+        </span>
+        {props.folder === undefined ? null : (
+          <span className="max-w-32 shrink-0 truncate rounded bg-surface px-1.5 py-px text-[11px] text-muted">
+            {props.folder}
+          </span>
+        )}
+        {props.sorting === undefined ? null : <SortingBadge hold={props.sorting} />}
+        {props.draft === undefined ? null : <DraftBadge draft={props.draft} />}
+        {props.triage === undefined ? null : <TriageBadge triage={props.triage} />}
+      </div>
+      {message.snippet === "" ? null : (
+        <span className="line-clamp-2 text-xs [overflow-wrap:anywhere] text-muted">
+          {message.snippet}
+        </span>
+      )}
+    </>
+  );
+  if (compact)
+    return (
+      <CompactMessageRow
+        message={message}
+        selected={props.selected}
+        inSearch={props.inSearch ?? false}
+        onShowMessage={props.onShowMessage}
+        sheet={props.sheet ?? MessageSheet}
+        className={rowClass(false)}
+        onOpen={props.onOpen}
+      >
+        {content}
+      </CompactMessageRow>
+    );
   return (
     <MessageContextMenu
       message={message}
@@ -148,61 +220,9 @@ export function MessageRow(props: {
         type="button"
         onClick={props.onOpen}
         aria-current={props.selected ? "true" : undefined}
-        className={`flex w-full min-w-0 flex-1 flex-col gap-0.5 overflow-hidden border-b border-border py-2.5 pl-4 text-left ${
-          props.onToggleReplyLater === undefined ? "pr-4" : "pr-1"
-        } ${
-          props.selected ? "bg-accent-soft" : "group-data-[popup-open]:bg-surface hover:bg-surface"
-        }`}
+        className={rowClass(props.onToggleReplyLater !== undefined)}
       >
-        <div className="flex items-center gap-2">
-          {unread ? (
-            <span className="size-2 shrink-0 rounded-full bg-accent" aria-label="Unread" />
-          ) : null}
-          {props.accountColor === null ? null : (
-            <span
-              className={`h-3 w-1 shrink-0 rounded-full ${accountColorClass[props.accountColor]}`}
-            />
-          )}
-          <span className={`min-w-0 flex-1 truncate text-sm ${unread ? "font-semibold" : ""}`}>
-            {displayName(message.from[0])}
-          </span>
-          {message.hasAttachments ? (
-            <Paperclip className="size-3.5 shrink-0 text-muted" aria-label="Has attachments" />
-          ) : null}
-          {message.flags.flagged ? (
-            <Flag className="size-3.5 shrink-0 text-warning" aria-label="Flagged" />
-          ) : null}
-          {props.snoozedUntil === undefined ? (
-            <time className="shrink-0 text-xs text-muted tabular-nums">
-              {formatListDate(message.date)}
-            </time>
-          ) : (
-            <time className="flex shrink-0 items-center gap-1 text-xs text-accent tabular-nums">
-              <Clock className="size-3" aria-label="Snoozed until" />
-              {formatListDate(props.snoozedUntil)}
-            </time>
-          )}
-        </div>
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            className={`min-w-0 flex-1 truncate text-sm ${unread ? "font-medium" : "text-foreground/90"}`}
-          >
-            {message.subject || "(no subject)"}
-          </span>
-          {props.folder === undefined ? null : (
-            <span className="max-w-32 shrink-0 truncate rounded bg-surface px-1.5 py-px text-[11px] text-muted">
-              {props.folder}
-            </span>
-          )}
-          {props.sorting === undefined ? null : <SortingBadge hold={props.sorting} />}
-          {props.draft === undefined ? null : <DraftBadge draft={props.draft} />}
-          {props.triage === undefined ? null : <TriageBadge triage={props.triage} />}
-        </div>
-        {message.snippet === "" ? null : (
-          <span className="line-clamp-2 text-xs [overflow-wrap:anywhere] text-muted">
-            {message.snippet}
-          </span>
-        )}
+        {content}
       </button>
       {props.onToggleReplyLater === undefined ? null : (
         <ReplyLaterToggle
@@ -213,6 +233,74 @@ export function MessageRow(props: {
       )}
     </MessageContextMenu>
   );
+}
+
+function CompactMessageRow(props: {
+  readonly message: MessageSummary;
+  readonly selected: boolean;
+  readonly inSearch: boolean;
+  readonly onShowMessage: (() => void) | undefined;
+  readonly sheet: (props: MessageSheetProps) => ReactNode;
+  readonly className: string;
+  readonly onOpen: () => void;
+  readonly children: ReactNode;
+}) {
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const press = useLongPress(() => setSheetOpen(true));
+  const Sheet = props.sheet;
+  return (
+    <li className="group flex min-w-0 touch-callout-none select-none">
+      <button
+        type="button"
+        {...press}
+        onClick={props.onOpen}
+        aria-current={props.selected ? "true" : undefined}
+        className={props.className}
+      >
+        {props.children}
+      </button>
+      {sheetOpen ? (
+        <Sheet
+          message={props.message}
+          inSearch={props.inSearch}
+          onOpenMessage={props.onShowMessage}
+          open
+          onOpenChange={setSheetOpen}
+        />
+      ) : null}
+    </li>
+  );
+}
+
+export const listTitleFor = (
+  listView: ListView,
+  scope: MessageListScope,
+  mailboxes: ReadonlyArray<Mailbox>,
+) => {
+  switch (listView) {
+    case "followUps":
+      return "Waiting for reply";
+    case "screener":
+      return "Screener";
+    case "screenedOut":
+      return "Screened out";
+    case "messages":
+      break;
+  }
+  const title =
+    scope._tag === "mailbox"
+      ? (mailboxes.find((m) => m.id === scope.mailboxId)?.name ?? "Folder")
+      : scope._tag === "search"
+        ? "Search"
+        : scopeTitle(scope);
+  return title === "INBOX" ? "Inbox" : title;
+};
+
+export function useListTitle() {
+  const listView = useAtomValue(listViewAtom);
+  const scope = useAtomValue(selectedScopeAtom);
+  const mailboxes = AsyncResult.getOrElse(useAtomValue(mailboxesAtom), () => []);
+  return listTitleFor(listView, scope, mailboxes);
 }
 
 export const waitingText = (count: number) =>
@@ -279,12 +367,7 @@ export function MessageList(props: {
     replyLater.entries.map((entry) => [entry.messageId as string, entry.draft]),
   );
 
-  const title =
-    scope._tag === "mailbox"
-      ? (mailboxes.find((m) => m.id === scope.mailboxId)?.name ?? "Folder")
-      : scope._tag === "search"
-        ? "Search"
-        : scopeTitle(scope);
+  const title = listTitleFor("messages", scope, mailboxes);
   const folders = new Map(mailboxes.map((mailbox) => [mailbox.id as string, folderLabel(mailbox)]));
   const colors = visibleAccountColors(accounts);
   const colorFor = (accountId: Account["id"]) =>
@@ -346,16 +429,8 @@ export function MessageList(props: {
         />
       ) : (
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
-          <IconButton
-            aria-label="Show folders"
-            className="-ml-2 md:hidden"
-            onClick={props.onShowFolders}
-          >
-            <Menu className="size-5" />
-          </IconButton>
-          <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">
-            {title === "INBOX" ? "Inbox" : title}
-          </h1>
+          <FoldersButton onClick={props.onShowFolders} />
+          <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h1>
           {result.waiting ? <span className="text-xs text-muted">Updating…</span> : null}
           <IconButton
             aria-label="New message (c)"

@@ -12,22 +12,22 @@
 
 ## 2. Web
 
-- [ ] 2.1 Add `useLayout()` with the compact query, the `compact` custom variant and
+- [x] 2.1 Add `useLayout()` with the compact query, the `compact` custom variant and
   `test/support/viewport.ts`. Make `AppShell` show one compact screen at a time with the list
   kept mounted under `invisible` and `inert`, and leave the wide layout untouched. Test in
   `layout.test.tsx` each viewport of the design's table, the Split View resize keeping the
   selected message, and that 900×700 and 1280×800 fine render exactly the panes and classes of
   today.
-- [ ] 2.2 Add `lib/history.ts` with depth-marked entries, the compact routes, the always-shown
+- [x] 2.2 Add `lib/history.ts` with depth-marked entries, the compact routes, the always-shown
   Back, the replace-to-list fallback and Settings' routes in compact, and open `#/message/<id>`
   through `messages.locate` on load. Test in `compactNavigation.test.tsx` every Back navigation
   scenario, including Settings section switches, the Split View case, the deleted message, the
   kept scroll position, and in `settingsRoute.test.ts` that outside compact opening and closing
   Settings calls the same history methods as today.
-- [ ] 2.3 Add the compact reader with the bottom bar, Reply's long press, More and the fitted HTML
+- [x] 2.3 Add the compact reader with the bottom bar, Reply's long press, More and the fitted HTML
   body. Test in `reader.test.tsx` the bar's actions, the Reply sheet, the frame's `width` and
   `zoom` for a stubbed `scrollWidth`, and that a 1280px window keeps today's toolbar and no zoom.
-- [ ] 2.4 Add the `ActionSheet` on Base UI's `Drawer` from `messageMenu()` with submenu pages,
+- [x] 2.4 Add the `ActionSheet` on Base UI's `Drawer` from `messageMenu()` with submenu pages,
   the long press on rows without Base UI's touch trigger, `select-none` and the callout rule,
   the 44px `compact:` sizes on Kinglet's controls, and no Reply later column in compact. Test in
   `actionSheet.test.tsx` the long press, a short press that opens the message, Snooze as a second
@@ -36,7 +36,7 @@
 - [ ] 2.5 Add the compose sheet with the visual viewport tracking, 16px fields, the address field
   attributes and Offline. Extend `compose.test.tsx` with each phone compose scenario under the
   compact viewport, including a reconnect that keeps the draft, and keep the desktop dialog tests.
-- [ ] 2.6 Add `viewport-fit=cover`, the compact safe-area paddings, `dvh` heights,
+- [x] 2.6 Add `viewport-fit=cover`, the compact safe-area paddings, `dvh` heights,
   `overscroll-behavior` and the tap highlight rule. Test that the compact headers, bottom bar and
   sheets carry the safe-area classes and that the wide shell does not.
 - [ ] 2.7 Add the compact connection banner, Retry, the disabled change controls and Send, the

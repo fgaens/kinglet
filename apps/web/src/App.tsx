@@ -18,6 +18,7 @@ import { useDesktopNotifications } from "./hooks/useDesktopNotifications.ts";
 import { useAssistantAllowed } from "./hooks/useDevice.ts";
 import { useMailShortcuts } from "./hooks/useMailShortcuts.ts";
 import { useMessageActions } from "./hooks/useMessageActions.ts";
+import { useMessageLink } from "./hooks/useMessageLink.ts";
 import { useScreenerActions } from "./hooks/useScreenerActions.ts";
 import { useSearch } from "./hooks/useSearch.ts";
 import { agentEventsAtom, assistantOpenAtom } from "./state/agents.ts";
@@ -35,6 +36,7 @@ export function App() {
   useAtomMount(settingsEventsAtom);
   useAtomMount(environmentEventsAtom);
   useDesktopNotifications();
+  useMessageLink();
   const [assistantOpenValue, setAssistantOpen] = useAtom(assistantOpenAtom);
   const assistantAllowed = useAssistantAllowed();
   const assistantOpen = assistantAllowed && assistantOpenValue;

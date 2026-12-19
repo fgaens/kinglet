@@ -1,8 +1,9 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   findEntryFor,
   type MessageDetail,
   type MessageId,
+  type MessageSummary,
   type ReplyLaterEntry,
 } from "@kinglet/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -13,6 +14,7 @@ import {
   BellOff,
   Flag,
   Forward,
+  Ellipsis,
   Mail,
   MailOpen,
   MessageSquareReply,
@@ -24,16 +26,28 @@ import {
   Trash2,
   Volume2,
 } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ASSISTANT_NOT_ALLOWED_TEXT, useAssistantAllowed } from "../../hooks/useDevice.ts";
+import { useCompact } from "../../hooks/useLayout.ts";
+import { useLongPress } from "../../hooks/useLongPress.ts";
 import type { MessageActions } from "../../hooks/useMessageActions.ts";
+import { useNow } from "../../hooks/useNow.ts";
 import { displayName, formatAddressList, formatBytes, formatFullDate } from "../../lib/format.ts";
 import { speechSupported, useSpeech } from "../../lib/speech.ts";
-import { messageDetailAtom, selectedMessageIdAtom, triageAtom } from "../../state/mail.ts";
+import {
+  messageDetailAtom,
+  pendingDeleteAtom,
+  selectedMessageIdAtom,
+  selectedScopeAtom,
+  triageAtom,
+} from "../../state/mail.ts";
 import { replyLaterAtom } from "../../state/replyLater.ts";
 import { SuggestionChips } from "../assistant/SuggestionChips.tsx";
+import { BackButton } from "../shell/CompactNav.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
+import { ActionSheet, type SheetExtra } from "./ActionSheet.tsx";
 import { HtmlBody, PlainTextBody } from "./EmailBody.tsx";
+import { useListTitle } from "./MessageList.tsx";
 import { MoveSenderMenu } from "./MoveSenderMenu.tsx";
 import { NotifyMenu } from "./NotifyMenu.tsx";
 import { MessageUnsubscribe } from "./UnsubscribeControl.tsx";
@@ -158,6 +172,113 @@ export function Toolbar(props: {
   );
 }
 
+type BarSheet = "more" | "reply" | null;
+
+export function BottomBar(props: {
+  readonly actions: MessageActions;
+  readonly onSheet: (sheet: Exclude<BarSheet, null>) => void;
+  readonly onDeletePermanently: (message: MessageSummary) => void;
+}) {
+  const { actions } = props;
+  const current = actions.current;
+  const replyPress = useLongPress(() => props.onSheet("reply"));
+  const remove = () => {
+    if (current === null) return;
+    if (actions.folderRole === "trash") props.onDeletePermanently(current);
+    else void actions.trash();
+  };
+  return (
+    <div
+      role="toolbar"
+      aria-label="Message actions"
+      className="flex shrink-0 items-center justify-around border-t border-border bg-background px-2 pb-safe"
+    >
+      <IconButton
+        aria-label="Archive"
+        className="size-11"
+        disabled={current === null}
+        onClick={actions.archive}
+      >
+        <Archive className="size-5" />
+      </IconButton>
+      <IconButton
+        aria-label="Delete"
+        className="size-11"
+        disabled={current === null}
+        onClick={remove}
+      >
+        <Trash2 className="size-5" />
+      </IconButton>
+      <IconButton
+        aria-label="Reply"
+        className="size-11 touch-callout-none select-none"
+        disabled={current === null}
+        {...replyPress}
+        onClick={() => void actions.reply("reply")}
+      >
+        <Reply className="size-5" />
+      </IconButton>
+      <IconButton
+        aria-label={actions.inReplyLater ? "Remove from Reply later" : "Add to Reply later"}
+        aria-pressed={actions.inReplyLater}
+        className="size-11"
+        disabled={current === null}
+        onClick={actions.toggleReplyLater}
+      >
+        <MessageSquareReply
+          className={`size-5 ${actions.inReplyLater ? "fill-accent-soft text-accent" : ""}`}
+        />
+      </IconButton>
+      <IconButton
+        aria-label="More"
+        className="size-11"
+        disabled={current === null}
+        onClick={() => props.onSheet("more")}
+      >
+        <Ellipsis className="size-5" />
+      </IconButton>
+    </div>
+  );
+}
+
+function BarSheets(props: {
+  readonly sheet: BarSheet;
+  readonly actions: MessageActions;
+  readonly onClose: () => void;
+  readonly onDeletePermanently: (message: MessageSummary) => void;
+}) {
+  const { actions } = props;
+  const now = useNow(60_000);
+  const scope = useAtomValue(selectedScopeAtom);
+  if (props.sheet === null) return null;
+  const extras: ReadonlyArray<SheetExtra> =
+    props.sheet === "more" && speechSupported
+      ? [
+          {
+            id: "readAloud",
+            label: actions.readingAloud ? "Stop reading" : "Read aloud",
+            run: actions.toggleReadAloud,
+          },
+        ]
+      : [];
+  return (
+    <ActionSheet
+      open
+      onOpenChange={(open) => {
+        if (!open) props.onClose();
+      }}
+      actions={actions}
+      inSearch={scope._tag === "search"}
+      now={now}
+      onOpenMessage={undefined}
+      onDeletePermanently={props.onDeletePermanently}
+      {...(props.sheet === "reply"
+        ? { title: "Reply", only: ["replyAll", "forward"] as const }
+        : { extras })}
+    />
+  );
+}
+
 function TriageLine(props: { readonly messageId: MessageId }) {
   const triage = AsyncResult.getOrElse(useAtomValue(triageAtom), () => []).find(
     (entry) => entry.messageId === props.messageId,
@@ -279,6 +400,59 @@ export function MessageBody(props: {
   );
 }
 
+function CompactMessageView(props: {
+  readonly messageId: MessageId;
+  readonly actions: MessageActions;
+  readonly onBack: () => void;
+  readonly onAsk: (() => void) | null;
+  readonly detail: MessageDetail | null;
+  readonly failed: boolean;
+}) {
+  const { detail } = props;
+  const listTitle = useListTitle();
+  const [sheet, setSheet] = useState<BarSheet>(null);
+  const setPendingDelete = useAtomSet(pendingDeleteAtom);
+  return (
+    <>
+      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2">
+        <BackButton label={listTitle} onClick={props.onBack} />
+        <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">
+          {detail?.summary.subject || "(no subject)"}
+        </h1>
+        {props.onAsk === null ? null : (
+          <IconButton aria-label="Ask assistant" onClick={props.onAsk}>
+            <Sparkles className="size-5 text-accent" />
+          </IconButton>
+        )}
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
+        {detail === null ? (
+          <p className="text-sm text-muted">
+            {props.failed ? "Could not load this message." : "Loading…"}
+          </p>
+        ) : (
+          <MessageBody
+            messageId={props.messageId}
+            detail={detail}
+            onReviewDraft={(entry) => void props.actions.openAiDraft(entry)}
+          />
+        )}
+      </div>
+      <BottomBar
+        actions={props.actions}
+        onSheet={setSheet}
+        onDeletePermanently={setPendingDelete}
+      />
+      <BarSheets
+        sheet={sheet}
+        actions={props.actions}
+        onClose={() => setSheet(null)}
+        onDeletePermanently={setPendingDelete}
+      />
+    </>
+  );
+}
+
 function MessageView(props: {
   readonly messageId: MessageId;
   readonly actions: MessageActions;
@@ -288,7 +462,19 @@ function MessageView(props: {
   const result = useAtomValue(messageDetailAtom(props.messageId));
   const detail = AsyncResult.getOrElse(result, () => null);
   const { stopKey } = useSpeech();
+  const compact = useCompact();
   useEffect(() => () => stopKey(`message:${props.messageId}`), [props.messageId, stopKey]);
+  if (compact)
+    return (
+      <CompactMessageView
+        messageId={props.messageId}
+        actions={props.actions}
+        onBack={props.onBack}
+        onAsk={props.onAsk}
+        detail={detail}
+        failed={AsyncResult.isFailure(result)}
+      />
+    );
   return (
     <>
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
@@ -321,12 +507,25 @@ function MessageView(props: {
   );
 }
 
+function CompactEmptyReader(props: { readonly onBack: () => void }) {
+  const listTitle = useListTitle();
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2">
+      <BackButton label={listTitle} onClick={props.onBack} />
+    </header>
+  );
+}
+
 export function Reader(props: {
   readonly actions: MessageActions;
   readonly onBack: () => void;
   readonly onAsk: (() => void) | null;
 }) {
   const messageId = useAtomValue(selectedMessageIdAtom);
+  const compact = useCompact();
+  if (messageId === null && compact) {
+    return <CompactEmptyReader onBack={props.onBack} />;
+  }
   if (messageId === null) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-muted">

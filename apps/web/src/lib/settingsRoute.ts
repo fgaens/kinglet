@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import { goBack, pushHash, replaceHash } from "./history.ts";
+import { isCompact } from "./layout.ts";
 
 export const settingsSections = [
   "notifications",
@@ -45,11 +47,21 @@ export const settingsHash = (section: SettingsSection = defaultSettingsSection) 
 
 export const openSettings = (section?: SettingsSection) => {
   const target = settingsHash(section);
-  if (window.location.hash !== target) window.location.hash = target;
+  if (window.location.hash === target) return;
+  if (!isCompact()) {
+    window.location.hash = target;
+    return;
+  }
+  if (parseSettingsHash(window.location.hash) === null) pushHash(target);
+  else replaceHash(target);
 };
 
 export const closeSettings = () => {
   if (parseSettingsHash(window.location.hash) === null) return;
+  if (isCompact()) {
+    goBack();
+    return;
+  }
   window.history.replaceState(
     window.history.state,
     "",

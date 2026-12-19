@@ -5,7 +5,8 @@ The client SHALL render a sidebar (accounts and folders), a message list and a r
 viewports narrower than 768px it SHALL show one pane at a time. When the window is narrower than
 600px, or narrower than 1024px on a device whose main pointer is a touch screen, it SHALL use the
 compact layout: one screen at a time, Mailboxes, the message list, a message, the assistant or
-Settings, starting at the message list, with Back in each screen's header. The message list SHALL
+Settings, starting at the message list, with Back in each screen's header, or Close for Settings
+and the assistant. The message list SHALL
 stay loaded while another screen covers it. The layout SHALL follow window size changes, such as
 an iPad entering Split View, without losing the selected folder or message. Windows that are not
 compact SHALL keep the layout above.

@@ -1,7 +1,16 @@
 import { ImageOff } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useCompact } from "../../hooks/useLayout.ts";
 import { emailDocument, sanitizeEmailHtml } from "../../lib/sanitizeEmail.ts";
 import { Button } from "../ui/Button.tsx";
+
+export const fitZoom = (contentWidth: number, frameWidth: number) =>
+  frameWidth > 0 && contentWidth > frameWidth ? frameWidth / contentWidth : 1;
+
+const frameHeight = (inner: Document) =>
+  (inner.body.style.getPropertyValue("zoom") === ""
+    ? Math.max(inner.body.scrollHeight, inner.documentElement.scrollHeight)
+    : inner.documentElement.scrollHeight) + 8;
 
 const linkPattern = /(https?:\/\/[^\s<>"')]+)/g;
 
@@ -42,12 +51,12 @@ export function HtmlBody(props: { readonly html: string }) {
   );
 
   const [loaded, setLoaded] = useState(0);
+  const compact = useCompact();
 
   useEffect(() => {
     const inner = frame.current?.contentDocument;
     if (loaded === 0 || !inner?.body) return;
-    const measure = () =>
-      setHeight(Math.max(inner.body.scrollHeight, inner.documentElement.scrollHeight) + 8);
+    const measure = () => setHeight(frameHeight(inner));
     const forward = (event: KeyboardEvent) => {
       const copy = new KeyboardEvent("keydown", {
         key: event.key,
@@ -72,6 +81,24 @@ export function HtmlBody(props: { readonly html: string }) {
     };
   }, [loaded]);
 
+  useEffect(() => {
+    const inner = frame.current?.contentDocument;
+    if (!compact || loaded === 0 || !inner?.body) return;
+    const body = inner.body;
+    const fit = () => {
+      body.style.removeProperty("zoom");
+      const zoom = fitZoom(inner.documentElement.scrollWidth, inner.documentElement.clientWidth);
+      if (zoom !== 1) body.style.setProperty("zoom", String(zoom));
+      setHeight(frameHeight(inner));
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => {
+      window.removeEventListener("resize", fit);
+      body.style.removeProperty("zoom");
+    };
+  }, [compact, loaded]);
+
   return (
     <div className="flex flex-col gap-3">
       {sanitized.blockedRemote > 0 && !allowRemote ? (
@@ -90,7 +117,7 @@ export function HtmlBody(props: { readonly html: string }) {
           sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
           srcDoc={document}
           onLoad={() => setLoaded((count) => count + 1)}
-          style={{ height }}
+          style={compact ? { height, width: 1, minWidth: "100%" } : { height }}
           className="w-full border-0"
         />
       </div>

@@ -2,7 +2,6 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { formatAddressInput, signatureBlock, type FollowUp } from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Menu } from "lucide-react";
 import { displayName, formatListDate } from "../../lib/format.ts";
 import {
   accountsAtom,
@@ -11,7 +10,8 @@ import {
   followUpsAtom,
   noticeAtom,
 } from "../../state/mail.ts";
-import { Button, IconButton } from "../ui/Button.tsx";
+import { FoldersButton } from "../shell/CompactNav.tsx";
+import { Button } from "../ui/Button.tsx";
 
 const replySubject = (subject: string) => (/^re:/i.test(subject) ? subject : `Re: ${subject}`);
 
@@ -89,13 +89,7 @@ export function FollowUpList(props: { readonly onShowFolders: () => void }) {
   return (
     <>
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
-        <IconButton
-          aria-label="Show folders"
-          className="-ml-2 md:hidden"
-          onClick={props.onShowFolders}
-        >
-          <Menu className="size-5" />
-        </IconButton>
+        <FoldersButton onClick={props.onShowFolders} />
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">Waiting for reply</h1>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
