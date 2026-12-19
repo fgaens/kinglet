@@ -45,7 +45,7 @@ export function writePreference(file: string, value: unknown) {
   writePrivate(file, value);
 }
 
-function writePrivate(file: string, value: unknown) {
+export function writePrivate(file: string, value: unknown) {
   const temp = file + "." + randomUUID();
   try {
     writeFileSync(temp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
