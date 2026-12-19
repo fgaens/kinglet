@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { MessageDetail, MessageId } from "@kinglet/contracts";
+import {
+  findEntryFor,
+  type MessageDetail,
+  type MessageId,
+  type ReplyLaterEntry,
+} from "@kinglet/contracts";
 import { AsyncResult } from "effect/reactivity";
 import {
   Archive,
@@ -24,7 +29,8 @@ import { ASSISTANT_NOT_ALLOWED_TEXT, useAssistantAllowed } from "../../hooks/use
 import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { displayName, formatAddressList, formatBytes, formatFullDate } from "../../lib/format.ts";
 import { speechSupported, useSpeech } from "../../lib/speech.ts";
-import { messageDetailAtom, selectedMessageIdAtom } from "../../state/mail.ts";
+import { messageDetailAtom, selectedMessageIdAtom, triageAtom } from "../../state/mail.ts";
+import { replyLaterAtom } from "../../state/replyLater.ts";
 import { SuggestionChips } from "../assistant/SuggestionChips.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { HtmlBody, PlainTextBody } from "./EmailBody.tsx";
@@ -32,6 +38,7 @@ import { MoveSenderMenu } from "./MoveSenderMenu.tsx";
 import { NotifyMenu } from "./NotifyMenu.tsx";
 import { MessageUnsubscribe } from "./UnsubscribeControl.tsx";
 import { SnoozeMenu } from "./SnoozeMenu.tsx";
+import { TriageBadge } from "./TriageBar.tsx";
 import { WorkItemLinks } from "./WorkItemLinks.tsx";
 
 export function Toolbar(props: {
@@ -151,9 +158,70 @@ export function Toolbar(props: {
   );
 }
 
+function TriageLine(props: { readonly messageId: MessageId }) {
+  const triage = AsyncResult.getOrElse(useAtomValue(triageAtom), () => []).find(
+    (entry) => entry.messageId === props.messageId,
+  );
+  if (triage === undefined) return null;
+  return (
+    <p className="mt-1 flex flex-wrap items-baseline gap-x-2 text-sm">
+      <TriageBadge triage={triage} />
+      {triage.reason === "" ? null : (
+        <>
+          <span className="sr-only"> · </span>
+          <span className="text-muted">{triage.reason}</span>
+        </>
+      )}
+    </p>
+  );
+}
+
+function SuggestedReply(props: {
+  readonly messageId: MessageId;
+  readonly onReview: (entry: ReplyLaterEntry) => void;
+}) {
+  const entries = AsyncResult.getOrElse(useAtomValue(replyLaterAtom), () => []);
+  const entry = findEntryFor(entries, props.messageId);
+  const draft = entry?.draft ?? null;
+  if (entry === null || draft === null || draft.status === "failed") return null;
+  return (
+    <section
+      aria-label="Suggested reply"
+      className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3"
+    >
+      <h3 className="flex items-center gap-1.5 text-xs font-medium text-muted">
+        <Sparkles className="size-3.5 text-accent" />
+        Suggested reply
+        {draft.status === "pending" ? (
+          <span role="status">· Drafting…</span>
+        ) : draft.stale ? (
+          <span>(older)</span>
+        ) : null}
+      </h3>
+      {draft.status === "ready" ? (
+        <>
+          <p className="line-clamp-6 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {draft.text}
+          </p>
+          <div className="flex justify-end">
+            <Button
+              variant="primary"
+              className="h-7 px-2 text-xs"
+              onClick={() => props.onReview(entry)}
+            >
+              Review and send
+            </Button>
+          </div>
+        </>
+      ) : null}
+    </section>
+  );
+}
+
 export function MessageBody(props: {
   readonly messageId: MessageId;
   readonly detail: MessageDetail;
+  readonly onReviewDraft: (entry: ReplyLaterEntry) => void;
 }) {
   const { detail } = props;
   const assistantAllowed = useAssistantAllowed();
@@ -172,10 +240,12 @@ export function MessageBody(props: {
         {detail.summary.cc.length > 0 ? (
           <p className="text-xs text-muted">Cc: {formatAddressList(detail.summary.cc)}</p>
         ) : null}
+        <TriageLine messageId={props.messageId} />
         {detail.unsubscribe === null ? null : (
           <MessageUnsubscribe messageId={props.messageId} detail={detail} />
         )}
       </div>
+      <SuggestedReply messageId={props.messageId} onReview={props.onReviewDraft} />
       <WorkItemLinks detail={detail} />
       {assistantAllowed ? (
         <SuggestionChips messageId={props.messageId} />
@@ -240,7 +310,11 @@ function MessageView(props: {
             {AsyncResult.isFailure(result) ? "Could not load this message." : "Loading…"}
           </p>
         ) : (
-          <MessageBody messageId={props.messageId} detail={detail} />
+          <MessageBody
+            messageId={props.messageId}
+            detail={detail}
+            onReviewDraft={(entry) => void props.actions.openAiDraft(entry)}
+          />
         )}
       </div>
     </>

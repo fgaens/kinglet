@@ -1,5 +1,11 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { DeliveryHold, MessageId, MessageListScope, MessageSummary } from "@kinglet/contracts";
+import type {
+  DeliveryHold,
+  MessageId,
+  MessageListScope,
+  MessageSummary,
+  ReplyLaterEntry,
+} from "@kinglet/contracts";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { CheckCheck, Menu } from "lucide-react";
@@ -27,7 +33,10 @@ import { SortingBadge, SortingStatus, sortingOf } from "./SortingStatus.tsx";
 
 const feedScope: MessageListScope = { _tag: "destination", destination: "feed" };
 
-function OpenMessage(props: { readonly messageId: MessageId }) {
+function OpenMessage(props: {
+  readonly messageId: MessageId;
+  readonly onReviewDraft: (entry: ReplyLaterEntry) => void;
+}) {
   const result = useAtomValue(messageDetailAtom(props.messageId));
   const detail = AsyncResult.getOrElse(result, () => null);
   if (detail === null) {
@@ -39,7 +48,11 @@ function OpenMessage(props: { readonly messageId: MessageId }) {
   }
   return (
     <div className="px-4 pb-4">
-      <MessageBody messageId={props.messageId} detail={detail} />
+      <MessageBody
+        messageId={props.messageId}
+        detail={detail}
+        onReviewDraft={props.onReviewDraft}
+      />
     </div>
   );
 }
@@ -202,7 +215,10 @@ export function FeedView(props: {
                 <div className="flex justify-end overflow-x-auto border-t border-border px-2 py-1">
                   <Toolbar actions={props.actions} onAsk={props.onAsk} />
                 </div>
-                <OpenMessage messageId={message.id} />
+                <OpenMessage
+                  messageId={message.id}
+                  onReviewDraft={(entry) => void props.actions.openAiDraft(entry)}
+                />
               </FeedCard>
             ))
           )}

@@ -12,7 +12,7 @@ import type {
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { composeFor, retarget, summaryText } from "../src/components/mail/FocusReply.tsx";
+import { retarget, summaryText } from "../src/components/mail/FocusReply.tsx";
 import {
   DraftBadge,
   ReplyLaterStrip,
@@ -23,6 +23,7 @@ import { draftStatusText } from "../src/components/mail/ReplyLaterBar.tsx";
 import { sameScope } from "../src/components/mail/Sidebar.tsx";
 import { addedText } from "../src/hooks/useReplyLater.ts";
 import {
+  composeFor,
   currentId,
   finished,
   progressLabel,

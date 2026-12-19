@@ -32,6 +32,7 @@ const actions = () =>
     ask: vi.fn(),
     readingAloud: false,
     replyLaterDraft: null,
+    openAiDraft: vi.fn(),
     moveToFolder: vi.fn(),
     markJunk: vi.fn(),
     notJunk: vi.fn(),

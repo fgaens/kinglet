@@ -427,6 +427,7 @@ const fakeActions = (overrides: Partial<MessageActions> = {}) =>
     toggleMute: vi.fn(),
     inReplyLater: false,
     replyLaterDraft: null,
+    openAiDraft: vi.fn(),
     toggleReplyLater: vi.fn(),
     focusReply: vi.fn(),
     next: vi.fn(),

@@ -241,7 +241,7 @@ describe("a device without the assistant", () => {
     onDevice(
       <>
         <Toolbar actions={actions} onAsk={null} />
-        <MessageBody messageId={detail.summary.id} detail={detail} />
+        <MessageBody messageId={detail.summary.id} detail={detail} onReviewDraft={vi.fn()} />
       </>,
     );
     const labels = [...container.querySelectorAll("button")].map(
