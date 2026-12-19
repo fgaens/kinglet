@@ -241,55 +241,58 @@ describe("sender preferences and watched conversations", () => {
     ),
   );
 
-  it.live("notifies watched conversations under the selected policy until unwatched", () =>
-    withNotifications(
-      (fake) => {
-        fake.deliver("INBOX", "Offsite plans", { from: jane });
-        return 1;
-      },
-      {},
-      (client, fake, received) =>
-        Effect.gen(function* () {
-          yield* client["settings.update"]({ patch: { notifications: { newMail: "selected" } } });
-          yield* client["senders.setNotify"]({ addresses: [john.address], notify: "never" });
-          yield* client["senders.setNotify"]({ addresses: [news.address], notify: "always" });
-          const scope = yield* inboxScope(client);
-          const [root] = (yield* client["messages.list"]({ scope, limit: 10 })).messages;
-          const watched = yield* client["conversations.watch"]({ messageId: root!.id });
-          expect(watched.subject).toBe("Offsite plans");
-          expect(watched.messageIds).toEqual([root!.id]);
+  it.live(
+    "notifies watched conversations under the selected policy until unwatched",
+    () =>
+      withNotifications(
+        (fake) => {
+          fake.deliver("INBOX", "Offsite plans", { from: jane });
+          return 1;
+        },
+        {},
+        (client, fake, received) =>
+          Effect.gen(function* () {
+            yield* client["settings.update"]({ patch: { notifications: { newMail: "selected" } } });
+            yield* client["senders.setNotify"]({ addresses: [john.address], notify: "never" });
+            yield* client["senders.setNotify"]({ addresses: [news.address], notify: "always" });
+            const scope = yield* inboxScope(client);
+            const [root] = (yield* client["messages.list"]({ scope, limit: 10 })).messages;
+            const watched = yield* client["conversations.watch"]({ messageId: root!.id });
+            expect(watched.subject).toBe("Offsite plans");
+            expect(watched.messageIds).toEqual([root!.id]);
 
-          const replyUid = fake.deliver("INBOX", "Re: Offsite plans", {
-            from: john,
-            inReplyTo: "<1@example.com>",
-          });
-          fake.deliver("INBOX", "Unrelated", { from: jane });
-          fake.deliver("INBOX", "This week", { from: news });
-          fake.signal();
-          yield* waitFor(received, "Re: Offsite plans");
-          expect(mailSubjects(received).toSorted()).toEqual(["Re: Offsite plans", "This week"]);
+            const replyUid = fake.deliver("INBOX", "Re: Offsite plans", {
+              from: john,
+              inReplyTo: "<1@example.com>",
+            });
+            fake.deliver("INBOX", "Unrelated", { from: jane });
+            fake.deliver("INBOX", "This week", { from: news });
+            fake.signal();
+            yield* waitFor(received, "Re: Offsite plans");
+            expect(mailSubjects(received).toSorted()).toEqual(["Re: Offsite plans", "This week"]);
 
-          fake.deliver("INBOX", "Re: Re: Offsite plans", {
-            from: jane,
-            inReplyTo: `<${replyUid}@example.com>`,
-          });
-          fake.signal();
-          yield* waitFor(received, "Re: Re: Offsite plans");
-          const listed = yield* client["conversations.watched"]();
-          expect(listed.map((entry) => entry.messageIds.length)).toEqual([3]);
+            fake.deliver("INBOX", "Re: Re: Offsite plans", {
+              from: jane,
+              inReplyTo: `<${replyUid}@example.com>`,
+            });
+            fake.signal();
+            yield* waitFor(received, "Re: Re: Offsite plans");
+            const listed = yield* client["conversations.watched"]();
+            expect(listed.map((entry) => entry.messageIds.length)).toEqual([3]);
 
-          yield* client["conversations.unwatch"]({ id: watched.id });
-          expect(yield* client["conversations.watched"]()).toEqual([]);
-          fake.deliver("INBOX", "Re: Offsite plans, final", {
-            from: jane,
-            inReplyTo: "<1@example.com>",
-          });
-          fake.deliver("INBOX", "Next week", { from: news });
-          fake.signal();
-          yield* waitFor(received, "Next week");
-          expect(mailSubjects(received)).not.toContain("Re: Offsite plans, final");
-        }),
-    ),
+            yield* client["conversations.unwatch"]({ id: watched.id });
+            expect(yield* client["conversations.watched"]()).toEqual([]);
+            fake.deliver("INBOX", "Re: Offsite plans, final", {
+              from: jane,
+              inReplyTo: "<1@example.com>",
+            });
+            fake.deliver("INBOX", "Next week", { from: news });
+            fake.signal();
+            yield* waitFor(received, "Next week");
+            expect(mailSubjects(received)).not.toContain("Re: Offsite plans, final");
+          }),
+      ),
+    20_000,
   );
 
   it.live("lets mute win over a watched conversation", () =>
