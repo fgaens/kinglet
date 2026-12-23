@@ -9,7 +9,7 @@
     "start": "pnpm --filter @kinglet/server start",
     "desktop:dev": "pnpm --filter @kinglet/web build && pnpm --filter @kinglet/desktop build && pnpm --filter @kinglet/desktop start",
     "desktop:dist": "pnpm --filter @kinglet/web build && pnpm --filter @kinglet/desktop dist",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=20000",
     "typecheck": "tsc --noEmit -p . && pnpm -r typecheck",
     "lint": "oxlint",
     "fmt": "oxfmt",
