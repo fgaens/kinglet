@@ -43,3 +43,10 @@ onlyBuiltDependencies:
 
 ignoredBuiltDependencies:
   - electron-winstaller
+
+overrides:
+  "domutils@3": ^4.1.2
+  "minimatch@9": ^11.0.22
+  "minimatch@10": ^11.0.22
+  "semver@7": ^7.8.6
+  "tar@7": ^8.1.12
