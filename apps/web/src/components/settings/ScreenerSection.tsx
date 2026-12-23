@@ -4,7 +4,6 @@ import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import { useManagedOn } from "../../hooks/useDevice.ts";
-import { settingsHash } from "../../lib/settingsRoute.ts";
 import { screenerSummaryAtom } from "../../state/screener.ts";
 import { settingsAtom, updateSettingsAtom } from "../../state/settings.ts";
 import { Switch } from "../ui/Switch.tsx";
@@ -56,11 +55,9 @@ export function ScreenerSettingsForm(props: {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted">
-        The Screener asks once per first-time sender whether you want their mail. Until you allow
-        them, their mail stays out of your inbox and you get no notification. Everyone already in
-        your mail and everyone you have written to is allowed up front, and replies in your own
-        conversations always come through. Kinglet only hides mail on this device: it stays on your
-        server and is never deleted.
+        Known senders are allowed automatically. New senders wait without alerts until you decide.
+        Screening hides mail in Kinglet unless you also enable the server folder below. Mail is
+        never deleted.
       </p>
       {managedOn !== null ? (
         <ManagedNote text={managedOn} />
@@ -94,11 +91,7 @@ export function ScreenerSettingsForm(props: {
           {props.summary.pending > 0 ? `${senders(props.summary.pending)} waiting.` : null}
         </p>
       ) : null}
-      <p className="text-sm">
-        <a href={settingsHash("destinations")} className="text-accent hover:underline">
-          Manage senders and destinations
-        </a>
-      </p>
+
       {props.error === null ? null : (
         <p className="text-sm text-danger" role="alert">
           {props.error}

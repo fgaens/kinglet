@@ -16,8 +16,7 @@ import { useNow } from "../../hooks/useNow.ts";
 import type { MenuItem, MenuItemId } from "../../lib/messageMenu.ts";
 import { pendingDeleteAtom } from "../../state/mail.ts";
 import { menuGroupsFor, menuRunners } from "./MessageContextMenu.tsx";
-import { destinationIcons } from "./MoveSenderMenu.tsx";
-import { notifyOptionHints } from "./NotifyMenu.tsx";
+import { destinationIcons, notifyOptionHints } from "./senderChoices.ts";
 import { optionTime } from "./SnoozeMenu.tsx";
 
 export interface SheetExtra {

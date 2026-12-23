@@ -36,6 +36,7 @@ import { SortingBadge, SortingStatus, sortingOf } from "./SortingStatus.tsx";
 const feedScope: MessageListScope = { _tag: "destination", destination: "feed" };
 
 function OpenMessage(props: {
+  readonly onSender: () => void;
   readonly messageId: MessageId;
   readonly onReviewDraft: (entry: ReplyLaterEntry) => void;
 }) {
@@ -51,6 +52,7 @@ function OpenMessage(props: {
   return (
     <div className="px-4 pb-4">
       <MessageBody
+        onSender={props.onSender}
         messageId={props.messageId}
         detail={detail}
         onReviewDraft={props.onReviewDraft}
@@ -187,7 +189,8 @@ export function FeedView(props: {
         </Button>
       </header>
       <p className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted">
-        Newsletters and updates to read when you have time. They never notify you.
+        Newsletters and updates to read when you have time. Quiet by default. You can turn on alerts
+        for a sender or conversation.
       </p>
       <SortingStatus scope={feedScope} pending={list?.pending} />
       <div className="min-h-0 flex-1 overflow-y-auto bg-surface">
@@ -198,7 +201,7 @@ export function FeedView(props: {
             </p>
           ) : list.messages.length === 0 ? (
             <p className="p-6 text-center text-sm text-muted">
-              Nothing in The Feed. Move a newsletter's sender here with "Move sender to" (d).
+              Nothing in The Feed. Move a newsletter's sender here with "Sender options" (d).
             </p>
           ) : (
             list.messages.map((message) => (
@@ -209,10 +212,11 @@ export function FeedView(props: {
                 sorting={sortingOf(list.sorting, message.id)}
                 onToggle={() => setSelectedId(message.id === selectedId ? null : message.id)}
               >
-                <div className="flex justify-end overflow-x-auto border-t border-border px-2 py-1">
+                <div className="@container flex justify-end border-t border-border px-2 py-1">
                   <Toolbar actions={props.actions} onAsk={props.onAsk} />
                 </div>
                 <OpenMessage
+                  onSender={props.actions.openMoveSender}
                   messageId={message.id}
                   onReviewDraft={(entry) => void props.actions.openAiDraft(entry)}
                 />

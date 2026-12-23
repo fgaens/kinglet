@@ -32,7 +32,8 @@ import {
   suggestDestinationsAtom,
 } from "../../state/senders.ts";
 import { settingsAtom } from "../../state/settings.ts";
-import { destinationIcons } from "../mail/MoveSenderMenu.tsx";
+import { destinationIcons } from "../mail/senderChoices.ts";
+import { ScreenerSection } from "./ScreenerSection.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Input, Select } from "../ui/Field.tsx";
 
@@ -74,7 +75,7 @@ function DestinationPicker(props: {
     <div
       role="radiogroup"
       aria-label={`Destination of ${props.sender.address}`}
-      className="flex shrink-0 overflow-hidden rounded-md border border-border"
+      className="flex max-w-full flex-wrap gap-1 rounded-md border border-border p-0.5"
     >
       {SENDER_DESTINATIONS.map((destination) => {
         const Icon = destinationIcons[destination];
@@ -90,11 +91,12 @@ function DestinationPicker(props: {
             onClick={() => {
               if (!checked) props.onChange(destination);
             }}
-            className={`flex size-7 items-center justify-center ${
+            className={`flex h-8 items-center justify-center gap-1 rounded px-1.5 text-xs ${
               checked ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface"
             }`}
           >
             <Icon className="size-3.5" />
+            {DESTINATION_LABELS[destination]}
           </button>
         );
       })}
@@ -102,7 +104,7 @@ function DestinationPicker(props: {
   );
 }
 
-function SenderRow(props: {
+export function SenderRow(props: {
   readonly sender: SenderInfo;
   readonly screenerOn: boolean;
   readonly onSetDestination: (destination: SenderDestination) => void;
@@ -114,8 +116,8 @@ function SenderRow(props: {
   const proposal = proposalOf(sender);
   return (
     <li aria-label={sender.address} className="flex flex-col gap-1.5 px-4 py-2.5">
-      <div className="flex items-center gap-3">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-[1_1_170px]">
           <div className="truncate text-sm font-medium">{label}</div>
           <div className="truncate text-xs text-muted">
             {label === sender.address ? null : `${sender.address} · `}
@@ -128,7 +130,7 @@ function SenderRow(props: {
         <Select
           aria-label={`Notifications for ${sender.address}`}
           title={notifyChoiceLabels[sender.notify]}
-          className="h-7 w-32 shrink-0 px-1.5 text-xs"
+          className="h-7 w-40 shrink-0 px-1.5 text-xs"
           value={sender.notify}
           onChange={(event) => props.onSetNotify(event.target.value as SenderNotify)}
         >
@@ -210,10 +212,9 @@ export function DestinationsForm(props: {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted">
-        Every sender has a destination. The Inbox is for people and mail that needs you, The Feed
-        for newsletters to read when you have time, Paper Trail for receipts and notifications. Only
-        Inbox mail gets triaged and, unless you choose otherwise per sender, notifies you. The Inbox
-        folder under each account still shows everything, and nothing moves on your mail server.
+        Choose Inbox for important mail, The Feed for newsletters or Paper Trail for receipts.
+        Destinations apply to past and future mail across all accounts without moving it on the
+        server.
       </p>
       <ul className="grid grid-cols-3 gap-2" aria-label="Senders per destination">
         {SENDER_DESTINATIONS.map((destination) => {
@@ -370,54 +371,68 @@ export function DestinationsSection() {
   };
 
   return (
-    <DestinationsForm
-      summary={summary}
-      list={list}
-      query={query}
-      filter={filter === "proposals" && summary !== null && summary.proposals === 0 ? null : filter}
-      screenerOn={screenerOn}
-      canSuggest={provider !== null}
-      busy={busy}
-      error={error}
-      onQuery={setQuery}
-      onFilter={setFilter}
-      onSuggest={() => {
-        if (provider === null) return;
-        void run(
-          () => suggest({ payload: { provider }, reactivityKeys: destinationChangeKeys }),
-          "Suggestions failed",
-        );
-      }}
-      onApplyAll={() =>
-        void run(
-          () => applyAll({ payload: undefined, reactivityKeys: destinationChangeKeys }),
-          "Could not apply the suggestions",
-        )
-      }
-      onSetDestination={(address, destination) =>
-        void run(
-          () =>
-            setDestination({
-              payload: { addresses: [address], destination },
-              reactivityKeys: destinationChangeKeys,
-            }),
-          "Could not change the destination",
-        )
-      }
-      onSetNotify={(address, notify) =>
-        void run(
-          () =>
-            setNotify({ payload: { addresses: [address], notify }, reactivityKeys: senderKeys }),
-          "Could not change the notifications",
-        )
-      }
-      onDecide={(address, decision) =>
-        void run(
-          () =>
-            decide({ payload: { addresses: [address], decision }, reactivityKeys: decisionKeys }),
-          "Could not save the decision",
-        )
-      }
-    />
+    <div className="flex flex-col gap-6">
+      <details
+        open={window.location.hash === "#/settings/screener"}
+        className="space-y-3 rounded-lg border border-border p-3"
+      >
+        <summary className="cursor-pointer text-sm font-medium">
+          Screen first-time senders{" "}
+          <span className="float-right text-xs text-muted">{screenerOn ? "On" : "Off"}</span>
+        </summary>
+        <ScreenerSection />
+      </details>
+      <DestinationsForm
+        summary={summary}
+        list={list}
+        query={query}
+        filter={
+          filter === "proposals" && summary !== null && summary.proposals === 0 ? null : filter
+        }
+        screenerOn={screenerOn}
+        canSuggest={provider !== null}
+        busy={busy}
+        error={error}
+        onQuery={setQuery}
+        onFilter={setFilter}
+        onSuggest={() => {
+          if (provider === null) return;
+          void run(
+            () => suggest({ payload: { provider }, reactivityKeys: destinationChangeKeys }),
+            "Suggestions failed",
+          );
+        }}
+        onApplyAll={() =>
+          void run(
+            () => applyAll({ payload: undefined, reactivityKeys: destinationChangeKeys }),
+            "Could not apply the suggestions",
+          )
+        }
+        onSetDestination={(address, destination) =>
+          void run(
+            () =>
+              setDestination({
+                payload: { addresses: [address], destination },
+                reactivityKeys: destinationChangeKeys,
+              }),
+            "Could not change the destination",
+          )
+        }
+        onSetNotify={(address, notify) =>
+          void run(
+            () =>
+              setNotify({ payload: { addresses: [address], notify }, reactivityKeys: senderKeys }),
+            "Could not change the notifications",
+          )
+        }
+        onDecide={(address, decision) =>
+          void run(
+            () =>
+              decide({ payload: { addresses: [address], decision }, reactivityKeys: decisionKeys }),
+            "Could not save the decision",
+          )
+        }
+      />
+    </div>
   );
 }

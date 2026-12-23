@@ -76,13 +76,13 @@ const type = (text: string) =>
     nameField().dispatchEvent(new Event("input", { bubbles: true }));
   });
 
-describe("Agent access section", () => {
+describe("External agents section", () => {
   it("sits under Connections after Accounts and has a deep link", () => {
     expect(settingsGroups[3]).toEqual({
       heading: "Connections",
       sections: ["accounts", "access", "environments"],
     });
-    expect(sectionEntries.access.label).toBe("Agent access");
+    expect(sectionEntries.access.label).toBe("External agents");
     expect(parseSettingsHash("#/settings/access")).toBe("access");
   });
 

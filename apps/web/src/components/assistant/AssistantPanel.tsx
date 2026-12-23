@@ -70,6 +70,7 @@ import {
   threadsAtom,
   usageOpenAtom,
 } from "../../state/agents.ts";
+import { AssistantText } from "./AssistantText.tsx";
 import { SuggestionChips } from "./SuggestionChips.tsx";
 import { UsageMeter, UsageOverview } from "./UsageOverview.tsx";
 import { Button, IconButton } from "../ui/Button.tsx";
@@ -489,8 +490,8 @@ function Item(props: {
       return <UserMessageView item={item} />;
     case "AssistantMessage":
       return (
-        <div className="group text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
-          {item.text}
+        <div className="group text-sm leading-relaxed [overflow-wrap:anywhere]">
+          <AssistantText text={item.text} />
           {item.streaming ? (
             <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-accent align-middle" />
           ) : (

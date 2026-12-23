@@ -15,6 +15,7 @@ export * from "./ids.ts";
 export * from "./mail.ts";
 export * from "./mailPresets.ts";
 export * from "./notifications.ts";
+export * from "./newMailPolicy.ts";
 export * from "./oauth.ts";
 export * from "./replies.ts";
 export * from "./remoteAccess.ts";

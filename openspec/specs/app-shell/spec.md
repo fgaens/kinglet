@@ -18,6 +18,17 @@ viewports narrower than 768px it SHALL show one pane at a time.
 - **WHEN** the window is 390px wide
 - **THEN** only one pane is visible and there is no horizontal page scroll
 
+### Requirement: Mail navigation and reader actions
+The sidebar SHALL offer New message and group mail views, follow-up queues, screening when
+enabled and account folders. The reader and Feed SHALL size actions to the available pane.
+Reply, Archive, Reply later, Ask when permitted and More SHALL stay available at the minimum reader width.
+In the wide layout More SHALL expose secondary actions and their keyboard shortcuts.
+The compact reader SHALL retain its bottom action bar and action sheet.
+
+#### Scenario: Open Assistant beside a message
+- **WHEN** the reader shrinks to 288px
+- **THEN** message actions remain inside the pane and More opens within the viewport
+
 ### Requirement: Connection state
 The client SHALL connect to the server's RPC endpoint on load, show whether it is connected,
 connecting or disconnected, and reconnect automatically with backoff after a drop. When it has no

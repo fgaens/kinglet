@@ -19,6 +19,7 @@ import {
   type MailRuleId,
   type RuleFolderScope,
 } from "@kinglet/contracts";
+import { usePendingEdit, usePendingEdits } from "./PendingEdits.tsx";
 import { useState } from "react";
 import { Button } from "../ui/Button.tsx";
 import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
@@ -64,6 +65,7 @@ const startOfDay = (day: string) => {
 };
 
 export function RuleEditor(props: {
+  readonly onCancel?: () => void;
   readonly rule: MailRule;
   readonly isNew: boolean;
   readonly others: ReadonlyArray<MailRule>;
@@ -87,7 +89,8 @@ export function RuleEditor(props: {
   const ready =
     name.trim() !== "" && prompt.trim() !== "" && (allAccounts || accountIds.length > 0);
 
-  const save = async () => {
+  const save = async (closeOnSuccess = true) => {
+    if (!ready) return "Enter a name and instructions, then choose accounts.";
     const rule: MailRule = {
       id: props.rule.id,
       name: name.trim(),
@@ -99,15 +102,26 @@ export function RuleEditor(props: {
     const problem = ruleListProblem([...props.others, rule]);
     if (problem !== null) {
       setError(problem);
-      return;
+      return problem;
     }
     setBusy(true);
     setError(null);
     const failure = await props.onSave(rule);
     setBusy(false);
-    if (failure === null) props.onClose();
-    else setError(failure);
+    if (failure !== null) setError(failure);
+    else if (closeOnSuccess) props.onClose();
+    return failure;
   };
+
+  const dirty =
+    name !== props.rule.name ||
+    prompt !== props.rule.prompt ||
+    onNewMail !== props.rule.onNewMail ||
+    level !== props.rule.level ||
+    allAccounts !== (props.rule.accountIds.length === 0) ||
+    accountIds.length !== props.rule.accountIds.length ||
+    accountIds.some((id) => !props.rule.accountIds.includes(id));
+  usePendingEdit("Mail rule", dirty, busy, () => save(false));
 
   const toggle = (id: AccountId, checked: boolean) => {
     const next = new Set(chosen);
@@ -255,7 +269,7 @@ export function RuleEditor(props: {
         </p>
       )}
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" disabled={busy} onClick={props.onClose}>
+        <Button variant="ghost" disabled={busy} onClick={props.onCancel ?? props.onClose}>
           Cancel
         </Button>
         <Button type="submit" variant="primary" disabled={!ready || busy}>
@@ -380,6 +394,7 @@ export function RulesForm(props: {
   readonly onSave: (rules: ReadonlyArray<MailRule>) => Promise<string | null>;
   readonly onRun: (ruleId: MailRuleId, scope: RuleFolderScope) => Promise<string | null>;
 }) {
+  const { wrap, requestClose } = usePendingEdits();
   const [editing, setEditing] = useState<Editing | null>(null);
   const [deleting, setDeleting] = useState<MailRule | null>(null);
   const [running, setRunning] = useState<MailRule | null>(null);
@@ -472,27 +487,30 @@ export function RulesForm(props: {
           <span className="text-sm text-muted">Kinglet keeps at most {MAIL_RULE_LIMIT} rules.</span>
         ) : null}
       </div>
-      <Dialog
-        open={editing !== null}
-        onOpenChange={(open) => {
-          if (!open) setEditing(null);
-        }}
-        title={editing === null || editing.isNew ? "New rule" : `Edit ${editing.rule.name}`}
-        width="max-w-xl"
-      >
-        {editing === null ? null : (
-          <RuleEditor
-            key={editing.rule.id}
-            rule={editing.rule}
-            isNew={editing.isNew}
-            others={rules.filter((entry) => entry.id !== editing.rule.id)}
-            accounts={props.accounts}
-            autoTriage={props.autoTriage}
-            onClose={() => setEditing(null)}
-            onSave={(rule) => saveRule(rule, editing.isNew)}
-          />
-        )}
-      </Dialog>
+      {wrap(
+        <Dialog
+          open={editing !== null}
+          onOpenChange={(open) => {
+            if (!open) requestClose(() => setEditing(null));
+          }}
+          title={editing === null || editing.isNew ? "New rule" : `Edit ${editing.rule.name}`}
+          width="max-w-xl"
+        >
+          {editing === null ? null : (
+            <RuleEditor
+              key={editing.rule.id}
+              rule={editing.rule}
+              isNew={editing.isNew}
+              others={rules.filter((entry) => entry.id !== editing.rule.id)}
+              accounts={props.accounts}
+              autoTriage={props.autoTriage}
+              onCancel={() => requestClose(() => setEditing(null))}
+              onClose={() => setEditing(null)}
+              onSave={(rule) => saveRule(rule, editing.isNew)}
+            />
+          )}
+        </Dialog>,
+      )}
       <Dialog
         open={running !== null}
         onOpenChange={(open) => {
