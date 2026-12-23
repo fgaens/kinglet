@@ -388,7 +388,7 @@ describe("remote socket", () => {
         const fresh = cookieValue(renewed, DEVICE_COOKIE) ?? "";
         expect(fresh).not.toBe(jane.secret);
         expect((yield* remoteGet("/ws", { ...upgrade, cookie: jane.cookie })).status).toBe(101);
-        yield* Effect.sleep("400 millis");
+        yield* Effect.sleep("1200 millis");
         const refused = yield* remoteGet("/ws", { ...upgrade, cookie: jane.cookie });
         expect(refused.status).toBe(401);
         expect(JSON.parse(refused.body)).toEqual({ reason: "replaced" });
@@ -397,7 +397,7 @@ describe("remote socket", () => {
         const { client } = yield* connected(current);
         expect((yield* client["environment.get"]()).description.name).toBe("Jane's Mac mini");
       }),
-    ).pipe(Effect.provide(pairingApp({ previousSecretGrace: "250 millis" }))),
+    ).pipe(Effect.provide(pairingApp({ previousSecretGrace: "1 second" }))),
   );
 
   it.live("reconnects a device with its new permissions", () =>

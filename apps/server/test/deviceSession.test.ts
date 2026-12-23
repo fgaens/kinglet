@@ -400,14 +400,14 @@ describe("a secret held by two apps", () => {
       Effect.gen(function* () {
         const { cookie, fresh } = yield* renewedPair(client);
         expect(yield* sessionStatus(cookie)).toBe(200);
-        yield* Effect.sleep("400 millis");
+        yield* Effect.sleep("1200 millis");
         expect(refusalOf(yield* remoteGet("/api/device", cookie))).toEqual({
           status: 401,
           body: { reason: "replaced" },
         });
         expect(yield* sessionStatus(fresh)).toBe(200);
       }),
-    ).pipe(Effect.provide(pairingApp({ previousSecretGrace: "250 millis" }))),
+    ).pipe(Effect.provide(pairingApp({ previousSecretGrace: "1 second" }))),
   );
 
   it.effect("adds the previous secret to an existing profile and keeps its devices", () =>
