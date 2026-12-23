@@ -24,6 +24,7 @@ import * as NodePath from "node:path";
 import { askAddress, chooseFirstLaunch } from "./connectDialog.ts";
 import { buildMenu } from "./menu.ts";
 import { decideNavigation, isAppUrl } from "./navigation.ts";
+import { permits } from "./permissions.ts";
 import {
   deviceAnswer,
   devicePath,
@@ -52,13 +53,6 @@ import {
 } from "./windowState.ts";
 
 const host = "127.0.0.1";
-const allowedPermissions = new Set([
-  "notifications",
-  "clipboard-read",
-  "clipboard-sanitized-write",
-  "fullscreen",
-  "media",
-]);
 
 let currentHome = localHome();
 let status = "Starting";
@@ -155,11 +149,10 @@ const openSettings = () => {
 const restrictPermissions = (url: string, target: Session = session.defaultSession) => {
   const origin = new URL(url).origin;
   target.setPermissionRequestHandler((webContents, permission, callback) =>
-    callback(isAppUrl(webContents.getURL(), origin) && allowedPermissions.has(permission)),
+    callback(permits(permission, webContents.getURL(), origin)),
   );
-  target.setPermissionCheckHandler(
-    (_webContents, permission, requestingOrigin) =>
-      requestingOrigin === origin && allowedPermissions.has(permission),
+  target.setPermissionCheckHandler((_webContents, permission, requestingOrigin) =>
+    permits(permission, requestingOrigin, origin),
   );
 };
 
