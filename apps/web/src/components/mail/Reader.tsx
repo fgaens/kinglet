@@ -59,12 +59,20 @@ import { WorkItemLinks } from "./WorkItemLinks.tsx";
 export function Toolbar(props: {
   readonly actions: MessageActions;
   readonly onAsk: (() => void) | null;
+  readonly wrap?: boolean;
 }) {
   const { actions } = props;
   const current = actions.current;
   const blocked = useChangesBlocked();
+  const separator = (
+    <span className={`h-5 w-px bg-border ${props.wrap === true ? "mx-px" : "mx-1"}`} />
+  );
   return (
-    <div className="flex shrink-0 items-center gap-0.5" role="toolbar" aria-label="Message actions">
+    <div
+      className={`flex items-center gap-0.5 ${props.wrap === true ? "min-w-0 flex-wrap justify-end" : "shrink-0"}`}
+      role="toolbar"
+      aria-label="Message actions"
+    >
       {props.onAsk === null ? null : (
         <>
           <IconButton
@@ -74,7 +82,7 @@ export function Toolbar(props: {
           >
             <Sparkles className="size-4 text-accent" />
           </IconButton>
-          <span className="mx-1 h-5 w-px bg-border" />
+          {separator}
         </>
       )}
       <IconButton aria-label="Reply (r)" title="Reply (r)" onClick={() => actions.reply("reply")}>
@@ -94,7 +102,7 @@ export function Toolbar(props: {
       >
         <Forward className="size-4" />
       </IconButton>
-      <span className="mx-1 h-5 w-px bg-border" />
+      {separator}
       <IconButton
         aria-label="Archive (e)"
         title="Archive (e)"
@@ -480,7 +488,7 @@ function MessageView(props: {
     );
   return (
     <>
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+      <header className="flex min-h-12 shrink-0 items-center gap-2 border-b border-border px-4 py-1.5">
         <IconButton
           aria-label="Back to messages"
           className="-ml-2 md:hidden"
@@ -491,7 +499,7 @@ function MessageView(props: {
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">
           {detail?.summary.subject || "(no subject)"}
         </h1>
-        <Toolbar actions={props.actions} onAsk={props.onAsk} />
+        <Toolbar actions={props.actions} onAsk={props.onAsk} wrap />
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6">
         {detail === null ? (
