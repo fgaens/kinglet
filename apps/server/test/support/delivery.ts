@@ -28,7 +28,14 @@ import { MailStore } from "../../src/mail/MailStore.ts";
 import { MailDelivery } from "../../src/notifications/MailDelivery.ts";
 import { FakeAgent } from "./FakeAgent.ts";
 import { FakeMailServer } from "./FakeMailServer.ts";
-import { eventually, inboxScope, input, makeClient, type Client } from "./mailClient.ts";
+import {
+  eventually,
+  inboxScope,
+  input,
+  makeClient,
+  withFreshTriageStart,
+  type Client,
+} from "./mailClient.ts";
 import { call, connect } from "./mcpClient.ts";
 import { buildTestApp, type TestAppOptions } from "./testApp.ts";
 
@@ -373,10 +380,12 @@ export const withDelivery = <A, E>(
       saveRules: (list) =>
         Effect.gen(function* () {
           const wasOn = (yield* client["settings.get"]()).assistant.autoTriage;
-          yield* client["settings.update"]({
+          const save = client["settings.update"]({
             patch: { assistant: { autoTriage: true, rules: list } },
           });
-          if (!wasOn) yield* settle;
+          yield* wasOn
+            ? save
+            : withFreshTriageStart(save).pipe(Effect.provideService(MailStore, store));
         }).pipe(Effect.orDie),
       ruleThread,
       detail: (thread) => client["threads.get"]({ threadId: thread.id }).pipe(Effect.orDie),

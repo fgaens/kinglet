@@ -40,6 +40,6 @@
 
 - [x] 5.1 Document environments, their names and the health states in the README, and update the
   roadmap in `openspec/ideas/linked-mail-host.md`.
-- [ ] 5.2 Run `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`, `pnpm test`, `pnpm test:it` and
+- [x] 5.2 Run `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`, `pnpm test`, `pnpm test:it` and
   `openspec validate add-mail-host-environments --strict`. Check the section in the desktop app
   in app-owned mode, and with a standalone server in a browser.

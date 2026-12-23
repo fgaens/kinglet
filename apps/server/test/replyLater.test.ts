@@ -10,9 +10,17 @@ import { Deferred, Effect, Exit, Fiber, Queue, Stream, type Scope } from "effect
 import { describe, expect } from "vitest";
 import type { RuntimeEvent } from "../src/agents/AgentProvider.ts";
 import { cleanDraft, replyDraftPrompt } from "../src/agents/replyDraftPrompt.ts";
+import { MailStore } from "../src/mail/MailStore.ts";
 import { FakeAgent, reply, type Script } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
-import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
+import {
+  eventually,
+  inboxScope,
+  input,
+  makeClient,
+  withFreshTriageStart,
+  type Client,
+} from "./support/mailClient.ts";
 import { makeTempHome, makeTestApp } from "./support/testApp.ts";
 
 const bob = { name: "Bob Doe", address: "bob@example.com" };
@@ -530,7 +538,7 @@ const nearlyFull = Effect.succeed({
 
 const restarting = <A, E>(
   options: { readonly home: string; readonly fake: FakeMailServer; readonly agent: FakeAgent },
-  body: (client: Client) => Effect.Effect<A, E, Scope.Scope>,
+  body: (client: Client) => Effect.Effect<A, E, Scope.Scope | MailStore>,
 ) =>
   Effect.gen(function* () {
     const client = yield* makeClient;
@@ -556,10 +564,11 @@ const pendingAutomaticDraft = (options: {
 }) =>
   restarting(options, (client) =>
     Effect.gen(function* () {
-      yield* client["settings.update"]({
-        patch: { assistant: { autoTriage: true, autoDraft: true } },
-      });
-      yield* Effect.sleep("300 millis");
+      yield* withFreshTriageStart(
+        client["settings.update"]({
+          patch: { assistant: { autoTriage: true, autoDraft: true } },
+        }),
+      );
       options.fake.deliver("INBOX", "Lunch on Friday?", {
         from: bob,
         date: new Date(),
@@ -680,10 +689,11 @@ describe("Reply Later automatic drafts", () => {
         const [reportEntry] = (yield* client["replyLater.add"]({ messageIds: [reportId] })).ids;
         yield* client["replyLater.draft"]({ id: reportEntry!, provider: "claude" });
         yield* eventually(Effect.sync(() => (draftTurns(agent).length === 1 ? true : undefined)));
-        yield* client["settings.update"]({
-          patch: { assistant: { autoTriage: true, autoDraft: true } },
-        });
-        yield* Effect.sleep("300 millis");
+        yield* withFreshTriageStart(
+          client["settings.update"]({
+            patch: { assistant: { autoTriage: true, autoDraft: true } },
+          }),
+        );
         fake.deliver("INBOX", "Lunch on Friday?", {
           from: bob,
           date: new Date(),

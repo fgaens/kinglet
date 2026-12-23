@@ -80,3 +80,12 @@
   newsletter never shows and raises no alert, and the question shows with its reason in all three.
   Sign the agent out and see the release after a minute with "No agent is signed in". Restart the
   host during a rule run and see it run once. Click an alert for mail a rule moved afterwards.
+
+## Outstanding checks
+
+5.2 stays open for the desktop app attached to a background host, a host restart in the middle of a
+rule run, and clicking an alert for mail a rule moved afterwards. Verified so far on the managed host
+run from source: the newsletter never shows in the host's window or a paired browser and raises no
+alert for two connected clients, the question shows with its reason in both windows, and mail is
+released after 61 seconds without a signed-in agent. The paired browser went through a local TLS
+proxy instead of Tailscale Serve.

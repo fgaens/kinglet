@@ -35,7 +35,7 @@
 
 ## 3. Documentation and verification
 
-- [ ] 3.1 Run `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`, `pnpm test`, `pnpm test:it` and
+- [x] 3.1 Run `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`, `pnpm test`, `pnpm test:it` and
   `openspec validate add-durable-mail-handoff --strict`. On a background host with a Feed rule on
   new mail, kill the host (`kill -9`) right after the triage turn and again right after the
   commit, and check that the rule runs exactly once each time and the log shows one triage turn.

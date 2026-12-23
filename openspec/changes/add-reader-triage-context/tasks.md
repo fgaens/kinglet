@@ -11,7 +11,7 @@
 
 ## 2. Documentation and verification
 
-- [ ] 2.1 Run `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`, `pnpm test` and
+- [x] 2.1 Run `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`, `pnpm test` and
   `openspec validate add-reader-triage-context --strict`. On the host's window and a paired
   browser, open a triaged question with a ready draft, review and send it, and open a message
   without triage.
