@@ -1,12 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
 import { lazy, Suspense, useState } from "react";
+import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { loadChunk } from "../../lib/homeScreen.ts";
 import { useSettingsSection } from "../../lib/settingsRoute.ts";
+import { moveSenderMenuOpenAtom } from "../../state/mail.ts";
 import { focusReplyAtom } from "../../state/replyLater.ts";
 
 const SettingsOverlay = lazy(() =>
   loadChunk(() => import("../settings/SettingsOverlay.tsx")).then((module) => ({
     default: module.SettingsOverlay,
+  })),
+);
+
+const SenderOptions = lazy(() =>
+  loadChunk(() => import("../mail/SenderOptions.tsx")).then((module) => ({
+    default: module.SenderOptions,
   })),
 );
 
@@ -49,6 +57,15 @@ export function LazySettingsOverlay() {
   return opened ? (
     <Suspense fallback={<LoadingOverlay />}>
       <SettingsOverlay />
+    </Suspense>
+  ) : null;
+}
+
+export function LazySenderOptions(props: { readonly actions: MessageActions }) {
+  const opened = useOpenedOnce(useAtomValue(moveSenderMenuOpenAtom));
+  return opened ? (
+    <Suspense fallback={<LoadingOverlay />}>
+      <SenderOptions actions={props.actions} />
     </Suspense>
   ) : null;
 }

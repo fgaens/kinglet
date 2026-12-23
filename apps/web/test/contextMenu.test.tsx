@@ -14,7 +14,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessageMenuContent } from "../src/components/mail/MessageContextMenu.tsx";
 import { MessageRow } from "../src/components/mail/MessageList.tsx";
-import { MoveSenderMenu } from "../src/components/mail/MoveSenderMenu.tsx";
+import { Toolbar } from "../src/components/mail/Reader.tsx";
+import { useAtomSet } from "@effect/atom-react";
+import { snoozeMenuOpenAtom } from "../src/state/mail.ts";
 import { SnoozeMenu } from "../src/components/mail/SnoozeMenu.tsx";
 import { shortcutFor } from "../src/hooks/useMailShortcuts.ts";
 import type { MessageActions } from "../src/hooks/useMessageActions.ts";
@@ -326,7 +328,7 @@ describe("menu items", () => {
     expect(item(state(), "toggleRead")?.label).toBe("Mark unread");
     expect(item(state({ message: unread }), "toggleFlag")?.label).toBe("Unflag");
     expect(item(state({ muted: true }), "mute")?.label).toBe("Unmute conversation");
-    expect(item(state({ watched: true }), "watch")?.label).toBe("Stop reply notifications");
+    expect(item(state({ watched: true }), "watch")?.label).toBe("Stop watching replies");
     expect(item(state({ inReplyLater: true }), "replyLater")?.label).toBe(
       "Remove from Reply later",
     );
@@ -644,23 +646,39 @@ describe("message context menu", () => {
 describe("toolbar menus", () => {
   it("snoozes from the toolbar", () => {
     const actions = fakeActions();
-    render(<SnoozeMenu actions={actions} />);
+    function ReaderActions() {
+      const setOpen = useAtomSet(snoozeMenuOpenAtom);
+      const current = { ...actions, openSnooze: () => setOpen(true) };
+      return (
+        <>
+          <Toolbar actions={current} onAsk={null} />
+          <SnoozeMenu actions={current} />
+        </>
+      );
+    }
+    render(<ReaderActions />);
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Snooze (b)"]')!.click());
-    act(() => container.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click());
+    const tomorrow = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ].find((button) => button.textContent?.includes("Tomorrow"))!;
+    act(() => tomorrow.click());
     expect(actions.snooze).toHaveBeenCalledWith(expect.any(Date));
   });
 
-  it("moves the sender from the toolbar", () => {
+  it("opens sender options from More without exposing a restricted assistant", async () => {
     const actions = fakeActions();
-    render(<MoveSenderMenu actions={actions} />);
-    act(() =>
-      container.querySelector<HTMLButtonElement>('[aria-label="Move sender to (d)"]')!.click(),
-    );
-    const feed = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
-      (button) => button.textContent?.includes("The Feed"),
+    render(<Toolbar actions={actions} onAsk={null} />);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(container.querySelector('[aria-label^="Ask assistant"]')).toBeNull();
+    const more = container.querySelector<HTMLButtonElement>('[aria-label="More message actions"]')!;
+    act(() => more.click());
+    const sender = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+      item.textContent?.includes("Sender options"),
     )!;
-    act(() => feed.click());
-    expect(actions.moveSender).toHaveBeenCalledWith("feed");
+    act(() => sender.click());
+    expect(actions.openMoveSender).toHaveBeenCalledOnce();
   });
 });
 

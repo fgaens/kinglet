@@ -119,7 +119,7 @@ const press = (key: string) =>
 const alertText = () => container.querySelector('[role="alert"]')?.textContent;
 
 describe("Environments section", () => {
-  it("sits under Connections after Agent access and has a deep link", () => {
+  it("sits under Connections after External agents and has a deep link", () => {
     expect(settingsGroups[3]).toEqual({
       heading: "Connections",
       sections: ["accounts", "access", "environments"],
@@ -231,7 +231,7 @@ describe("Environments section", () => {
     expect(container.textContent).toContain("Home Mac, partly working");
   });
 
-  it("links to Settings → Assistant when no agent is available", () => {
+  it("links to Settings → Automation when no agent is available", () => {
     const base = environment({ status: "attention" });
     render(
       section({
@@ -243,8 +243,8 @@ describe("Environments section", () => {
       }),
     );
     expect(alertText()).toContain("No agent is available");
-    const link = container.querySelector<HTMLAnchorElement>('a[href="#/settings/assistant"]');
-    expect(link?.textContent).toBe("Settings → Assistant");
+    const link = container.querySelector<HTMLAnchorElement>('a[href="#/settings/automation"]');
+    expect(link?.textContent).toBe("Settings → Automation");
   });
 
   it("says which account needs a new sign-in", () => {

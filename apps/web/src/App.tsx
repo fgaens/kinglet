@@ -8,11 +8,13 @@ import { FollowUpList } from "./components/mail/FollowUpList.tsx";
 import { MessageList } from "./components/mail/MessageList.tsx";
 import { Reader } from "./components/mail/Reader.tsx";
 import { ScreenerView } from "./components/mail/ScreenerView.tsx";
+import { SnoozeMenu } from "./components/mail/SnoozeMenu.tsx";
 import { Sidebar } from "./components/mail/Sidebar.tsx";
 import { AppShell, type Pane } from "./components/shell/AppShell.tsx";
 import {
   LazyAssistantPanel,
   LazyFocusReply,
+  LazySenderOptions,
   LazySettingsOverlay,
 } from "./components/shell/LazyParts.tsx";
 import { Notice } from "./components/shell/Notice.tsx";
@@ -67,7 +69,9 @@ export function App() {
   return (
     <>
       <AppShell
-        sidebar={(navigate) => <Sidebar onNavigate={() => navigate("list")} />}
+        sidebar={(navigate) => (
+          <Sidebar onCompose={actions.compose} onNavigate={() => navigate("list")} />
+        )}
         list={(navigate) =>
           listView === "followUps" ? (
             <FollowUpList onShowFolders={() => navigate("sidebar")} />
@@ -118,6 +122,8 @@ export function App() {
         }
       />
       {assistantAllowed ? <AgentEvents /> : null}
+      <SnoozeMenu actions={actions} />
+      <LazySenderOptions actions={actions} />
       <ComposeDialog />
       <MessageMenuHost />
       <LazyFocusReply />

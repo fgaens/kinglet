@@ -1,4 +1,4 @@
-import { ASSISTANT_INSTRUCTIONS_MAX } from "@kinglet/contracts";
+import { DEFAULT_SERVER_SETTINGS, ASSISTANT_INSTRUCTIONS_MAX } from "@kinglet/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,8 @@ import {
   type GenerateResult,
 } from "../src/components/settings/AssistantSection.tsx";
 import { sectionEntries } from "../src/components/settings/SettingsOverlay.tsx";
+import { usePendingEdits } from "../src/components/settings/PendingEdits.tsx";
+import { automationNotice, automationStatus } from "../src/hooks/useAutomationState.ts";
 import { settingsGroups } from "../src/lib/settingsRoute.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -49,7 +51,7 @@ const submit = () =>
 
 describe("Assistant settings section", () => {
   it("sits under Agents", () => {
-    expect(settingsGroups[1]).toEqual({ heading: "Agents", sections: ["assistant"] });
+    expect(settingsGroups[1]).toEqual({ heading: "Agents", sections: ["assistant", "automation"] });
     expect(sectionEntries.assistant.label).toBe("Assistant");
   });
 
@@ -210,6 +212,21 @@ describe("Automation block", () => {
     expect(onChange).toHaveBeenCalledWith({ autoDraft: true });
   });
 
+  it("uses the host's reported hold before inferring a missing sign-in", () => {
+    expect(automationStatus({ _tag: "held", hold: { _tag: "agentError" } }, false, null)).toEqual({
+      _tag: "paused",
+      reason: "The agent reported an error",
+    });
+    expect(
+      automationStatus(
+        { _tag: "held", hold: { _tag: "usageLimit", pause: "Daily limit" } },
+        true,
+        null,
+      ),
+    ).toEqual({ _tag: "paused", reason: "Daily limit" });
+    expect(automationStatus({ _tag: "idle" }, false, null)).toEqual({ _tag: "noAgent" });
+  });
+
   it("says why automation is paused or waiting, only while it is on", () => {
     const paused = { _tag: "paused", reason: "Weekly limit is 92% used" } as const;
     const form = (settings: typeof off, state: Parameters<typeof AutomationForm>[0]["state"]) => (
@@ -245,6 +262,85 @@ describe("Automation block", () => {
     );
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       "Could not save settings: disk full",
+    );
+  });
+});
+
+describe("Unsaved settings", () => {
+  function GuardedForm(props: {
+    onSave: (text: string) => Promise<string | null>;
+    onClose: () => void;
+  }) {
+    const { wrap, requestClose } = usePendingEdits();
+    return wrap(
+      <>
+        <AssistantInstructionsForm saved="" onSave={props.onSave} />
+        <button type="button" onClick={() => requestClose(props.onClose)}>
+          Exit
+        </button>
+      </>,
+    );
+  }
+  const click = async (label: string) =>
+    act(async () => {
+      const button = [...document.querySelectorAll("button")].find(
+        (item) => item.textContent === label,
+      );
+      expect(button).toBeDefined();
+      button?.click();
+      await Promise.resolve();
+    });
+
+  it("keeps edits after a failed save and retries before closing", async () => {
+    const onSave = vi
+      .fn<() => Promise<string | null>>()
+      .mockResolvedValueOnce("Disk full")
+      .mockResolvedValue(null);
+    const onClose = vi.fn();
+    render(<GuardedForm onClose={onClose} onSave={onSave} />);
+    type("Write in Dutch");
+    await click("Exit");
+    await click("Save changes");
+    expect(document.body.textContent).toContain("Disk full");
+    expect(onClose).not.toHaveBeenCalled();
+    await click("Keep editing");
+    expect(field().value).toBe("Write in Dutch");
+    await click("Exit");
+    await click("Save changes");
+    expect(onSave).toHaveBeenLastCalledWith("Write in Dutch");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("allows explicit discard without saving", async () => {
+    const onClose = vi.fn();
+    const onSave = vi.fn();
+    render(<GuardedForm onClose={onClose} onSave={onSave} />);
+    type("Unsaved");
+    await click("Exit");
+    await click("Discard");
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+});
+
+describe("Automation notices", () => {
+  const off = DEFAULT_SERVER_SETTINGS.assistant;
+  const noAgent = { _tag: "noAgent" } as const;
+  it("only reports a block for configured work in the current view", () => {
+    const triage = { ...off, autoTriage: true };
+    expect(automationNotice(off, noAgent, false)).toBeNull();
+    expect(automationNotice(triage, noAgent, true)).toBeNull();
+    expect(automationNotice(triage, noAgent, false)).toContain("Sign in");
+    expect(automationNotice(triage, { _tag: "ready" }, false)).toBeNull();
+    expect(
+      automationNotice(
+        { ...triage, autoDraft: true },
+        { _tag: "paused", reason: "Weekly limit" },
+        true,
+      ),
+    ).toBe("Drafts paused · Weekly limit");
+    expect(automationNotice({ ...off, autoDraft: true }, noAgent, true)).toContain(
+      "Turn on automatic triage",
     );
   });
 });

@@ -20,7 +20,7 @@ import { AsyncResult, type Atom } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NotifyMenuContent } from "../src/components/mail/NotifyMenu.tsx";
+import { alertReason } from "../src/components/mail/SenderOptions.tsx";
 import { DestinationsForm } from "../src/components/settings/DestinationsSection.tsx";
 import { NotificationsForm } from "../src/components/settings/NotificationsSection.tsx";
 import {
@@ -165,7 +165,9 @@ describe("NotificationsForm", () => {
     act(() => switchFor("notify-desktop")?.click());
     expect(on.onDevice).toHaveBeenLastCalledWith(false);
     act(() =>
-      byLabel("Remove jane@example.com")?.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+      byLabel("Use default for jane@example.com")?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      ),
     );
     expect(on.onResetSender).toHaveBeenLastCalledWith("jane@example.com");
     act(() =>
@@ -206,32 +208,22 @@ describe("NotificationsForm", () => {
   });
 });
 
-describe("NotifyMenuContent", () => {
-  it("picks a sender preference and toggles reply notifications", () => {
-    const onNotify = vi.fn();
-    const onToggleWatch = vi.fn();
-    render(
-      <NotifyMenuContent
-        who="Jane Doe"
-        notify="never"
-        watched={false}
-        onNotify={onNotify}
-        onToggleWatch={onToggleWatch}
-      />,
+describe("Alert explanations", () => {
+  const facts = {
+    destination: "feed",
+    preference: "never",
+    watched: true,
+    muted: false,
+    screenedOut: false,
+  } as const;
+  it("explains conversation and sender overrides in priority order", () => {
+    expect(alertReason("imbox", facts)).toContain("Watching");
+    expect(alertReason("imbox", { ...facts, muted: true })).toContain("archived");
+    expect(alertReason("imbox", { ...facts, screenedOut: true })).toContain("Screening");
+    expect(alertReason("imbox", { ...facts, watched: false, preference: "always" })).toContain(
+      "Always",
     );
-    expect(container.textContent).toContain("Notify me about mail from Jane Doe");
-    const items = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
-    expect(items).toHaveLength(3);
-    expect(
-      items.find((item) => item.getAttribute("aria-checked") === "true")?.textContent,
-    ).toContain("Never");
-    act(() => items.find((item) => item.textContent?.startsWith("Always"))?.click());
-    expect(onNotify).toHaveBeenCalledWith("always");
-    const watch = container.querySelector<HTMLButtonElement>('[role="menuitemcheckbox"]');
-    expect(watch?.textContent).toContain("Notify me about replies");
-    expect(watch?.getAttribute("aria-checked")).toBe("false");
-    act(() => watch?.click());
-    expect(onToggleWatch).toHaveBeenCalledOnce();
+    expect(alertReason("imbox", { ...facts, watched: false })).toContain("silent");
   });
 });
 
@@ -337,7 +329,11 @@ describe("device notification switch", () => {
         <NotificationToggle />
       </RegistryProvider>,
     );
-    expect(container.querySelector('[aria-label="Turn on notifications"]')).not.toBeNull();
+    expect(
+      container.querySelector(
+        '[aria-label="Desktop notifications on this device"][aria-pressed="false"]',
+      ),
+    ).not.toBeNull();
   });
 
   it("stays off when the browser no longer grants permission", async () => {

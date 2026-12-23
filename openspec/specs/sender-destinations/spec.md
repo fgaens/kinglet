@@ -63,7 +63,7 @@ open in the reader.
   "Order 2", and "alerts@example.net" with 1
 
 ### Requirement: Move sender to
-From the reader toolbar and with the `d` key the user SHALL be able to move the current message's
+From Sender options beside From, the reader toolbar and the `d` key the user SHALL be able to move the current message's
 sender to the Inbox, The Feed or Paper Trail. When the message no longer belongs to the shown view,
 the next message SHALL be selected.
 
@@ -86,7 +86,7 @@ by themselves.
   in the Inbox, and applying the proposal moves `news@example.org` to The Feed
 
 ### Requirement: Destinations settings
-Settings SHALL have a Destinations section with the number of senders per destination and a sender
+Settings SHALL have a Senders section with the number of senders per destination and a sender
 list searchable by name and address showing each sender's destination, notification preference,
 screening decision and message count. The destination and the notification preference SHALL be
 changeable per sender; while the Screener is on the screening decision SHALL be changeable too.

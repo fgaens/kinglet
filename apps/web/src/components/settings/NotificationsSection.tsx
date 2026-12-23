@@ -18,6 +18,7 @@ import { useState } from "react";
 import { useManagedOn } from "../../hooks/useDevice.ts";
 import { useDeviceNotifications } from "../../hooks/useDeviceNotifications.ts";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
+import { SettingsLink } from "./SettingsLink.tsx";
 import { accountsAtom, unwatchAtom, watchedAtom } from "../../state/mail.ts";
 import { customNotifyAtom, senderKeys, setNotifyAtom } from "../../state/senders.ts";
 import { settingsAtom, updateSettingsAtom } from "../../state/settings.ts";
@@ -29,7 +30,7 @@ export const policyText: Record<NewMailPolicy, { readonly title: string; readonl
   {
     imbox: {
       title: "All Inbox mail",
-      body: "Every new message from an Inbox sender. The Feed and Paper Trail stay quiet.",
+      body: "Every new message from an Inbox sender. The Feed and Paper Trail are quiet by default.",
     },
     selected: {
       title: "Only senders and conversations I pick",
@@ -152,8 +153,8 @@ export function NotificationsForm(props: {
               </p>
             ) : null}
             <p className="text-xs text-muted">
-              Senders set to Always notify under every choice, Never silences a sender, and muted
-              conversations never notify. Mail waiting in the Screener never notifies.
+              Muted conversations and screened mail stay quiet. Watching replies overrides Never.
+              Always includes The Feed and Paper Trail.
             </p>
           </section>
 
@@ -193,15 +194,20 @@ export function NotificationsForm(props: {
       )}
 
       <section className="flex flex-col gap-2" aria-labelledby="notify-senders">
-        <h3 id="notify-senders" className="text-sm font-semibold">
-          Senders
-        </h3>
+        <div className="flex justify-between gap-2">
+          <h3 id="notify-senders" className="text-sm font-semibold">
+            Sender exceptions
+          </h3>
+          <SettingsLink section="senders" className="text-xs text-accent hover:underline">
+            Manage senders
+          </SettingsLink>
+        </div>
         {props.senders === null ? (
           <p className="text-sm text-muted">Loading…</p>
         ) : props.senders.length === 0 ? (
           <p className="text-sm text-muted">
-            No sender has its own setting. Choose one from the bell menu in the reader or in
-            Destinations.
+            No sender has its own setting. Use Sender options in a message or visit Settings →
+            Senders.
           </p>
         ) : (
           <ul className="divide-y divide-border rounded-lg border border-border bg-surface-raised">
@@ -231,10 +237,10 @@ export function NotificationsForm(props: {
                 <Button
                   variant="ghost"
                   className="h-7 shrink-0 px-2 text-xs"
-                  aria-label={`Remove ${sender.address}`}
+                  aria-label={`Use default for ${sender.address}`}
                   onClick={() => props.onResetSender(sender.address)}
                 >
-                  Remove
+                  Use default
                 </Button>
               </li>
             ))}
@@ -250,8 +256,8 @@ export function NotificationsForm(props: {
           <p className="text-sm text-muted">Loading…</p>
         ) : props.conversations.length === 0 ? (
           <p className="text-sm text-muted">
-            No conversations with reply notifications. Turn them on with "Notify me about replies"
-            in the reader.
+            No conversations with reply notifications. Turn them on with "Watch replies" in the
+            reader.
           </p>
         ) : (
           <ul className="divide-y divide-border rounded-lg border border-border bg-surface-raised">
@@ -338,7 +344,7 @@ export function NotificationsSection() {
               payload: { addresses: [address], notify: "default" },
               reactivityKeys: senderKeys,
             }),
-          "Could not remove the sender",
+          "Could not reset sender alerts",
         )
       }
       onUnwatch={(id) =>

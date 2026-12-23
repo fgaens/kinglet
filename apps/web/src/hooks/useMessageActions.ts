@@ -30,6 +30,7 @@ import {
   deleteMessagesAtom,
   draftsAtom,
   listLimitAtom,
+  listViewAtom,
   mailboxesAtom,
   messageDetailAtom,
   messageListAtom,
@@ -132,7 +133,11 @@ export function useMessageActions(target?: MessageSummary) {
   const triageFilter = useAtomValue(triageFilterAtom);
   const selectedDetail = useAtomValue(selectedDetailAtom);
 
-  const messages = visibleMessages(list?.messages ?? [], scope, triageFilter, triageList);
+  const listView = useAtomValue(listViewAtom);
+  const messages =
+    listView === "messages"
+      ? visibleMessages(list?.messages ?? [], scope, triageFilter, triageList)
+      : [];
   const index = messages.findIndex((message) => message.id === selectedId);
   const opened =
     selectedDetail !== null && AsyncResult.isSuccess(selectedDetail)
@@ -246,8 +251,7 @@ export function useMessageActions(target?: MessageSummary) {
           )
         : await unwatchConversation({ payload: { id: watched.id }, reactivityKeys: ["watched"] });
     if (Exit.isFailure(exit)) notify(failureText(exit.cause));
-    else
-      notify(watched === null ? "You'll be notified about replies" : "No more reply notifications");
+    else notify(watched === null ? "Watching replies" : "Stopped watching replies");
   };
 
   const currentSender = current?.from[0];
@@ -271,9 +275,9 @@ export function useMessageActions(target?: MessageSummary) {
     const label = currentSender.name.trim() === "" ? senderAddress : currentSender.name;
     notify(
       next === "always"
-        ? `Always notifying about mail from ${label}`
+        ? `Set alerts to Always for ${label}`
         : next === "never"
-          ? `No notifications for mail from ${label}`
+          ? `Set alerts to Never for ${label}`
           : `Mail from ${label} follows your notification settings`,
     );
   };

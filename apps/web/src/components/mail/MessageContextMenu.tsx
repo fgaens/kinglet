@@ -26,8 +26,7 @@ import {
 } from "../../lib/messageMenu.ts";
 import { pendingDeleteAtom } from "../../state/mail.ts";
 import { ConfirmDialog } from "../ui/ConfirmDialog.tsx";
-import { destinationIcons } from "./MoveSenderMenu.tsx";
-import { notifyOptionHints } from "./NotifyMenu.tsx";
+import { destinationIcons, notifyOptionHints } from "./senderChoices.ts";
 import { optionTime } from "./SnoozeMenu.tsx";
 
 const popupClass =

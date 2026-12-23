@@ -36,7 +36,7 @@ to dismiss a follow-up, which removes it from the list.
 - **THEN** it is listed as due and the Waiting view shows it first
 
 ### Requirement: Waiting view
-The web app SHALL show a "Waiting" sidebar entry with the number of due follow-ups and a view
+The web app SHALL show a "Waiting for reply" sidebar entry with the number of due follow-ups and a view
 listing tracked messages with recipients, sent time and reminder time, with "Follow up" and
 "Dismiss" actions.
 

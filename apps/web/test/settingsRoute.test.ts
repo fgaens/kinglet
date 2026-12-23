@@ -17,7 +17,9 @@ describe("parseSettingsHash", () => {
   it("reads the section from the hash", () => {
     expect(parseSettingsHash("#/settings/about")).toBe("about");
     expect(parseSettingsHash("#/settings/accounts")).toBe("accounts");
-    expect(parseSettingsHash("#/settings/destinations")).toBe("destinations");
+    expect(parseSettingsHash("#/settings/destinations")).toBe("senders");
+    expect(parseSettingsHash("#/settings/screener")).toBe("senders");
+    expect(parseSettingsHash("#/settings/automation")).toBe("automation");
     expect(parseSettingsHash("#/settings/notifications")).toBe("notifications");
     expect(parseSettingsHash("#/settings/assistant")).toBe("assistant");
     expect(parseSettingsHash("#/settings/environments")).toBe("environments");

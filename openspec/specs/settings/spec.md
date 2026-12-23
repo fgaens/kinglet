@@ -9,20 +9,23 @@ navigation, and what each section shows.
 ### Requirement: Settings overlay
 The client SHALL show a Settings overlay over the mail view when the URL hash is
 `#/settings/<section>`, with a navigation list of sections on the left and the selected section on
-the right. The navigation SHALL group the sections like T3 Code's settings sidebar: an unlabelled
-Preferences group with Notifications and Appearance, Agents with Assistant, Mail with Screener and
-Destinations, Connections with Accounts and Agent access, and an unlabelled More group with About,
-in that order. On narrow screens the group headings are hidden and the sections scroll in one row.
+the right. The navigation SHALL show Notifications and Appearance, Agents with Assistant and
+Automation, Mail with Senders, Connections with Accounts, External agents and Environments, then About.
+On narrow screens the client SHALL provide a section picker.
 `#/settings` and unknown sections SHALL show Accounts. Pressing Esc, the close button or the
-browser's Back SHALL close the overlay and return to the mail view as it was.
+browser's Back out of Settings SHALL return to the mail view after resolving unsaved changes.
 
 #### Scenario: Deep link
 - **WHEN** the client loads with the hash `#/settings/about`
 - **THEN** the Settings overlay is open with About selected
 
-#### Scenario: Destinations link
-- **WHEN** the client loads with the hash `#/settings/destinations`
-- **THEN** the Settings overlay is open with Destinations selected
+#### Scenario: Sender links
+- **WHEN** the client loads `#/settings/senders`, `#/settings/destinations` or `#/settings/screener`
+- **THEN** Settings opens Senders and the Screener link expands screening controls
+
+#### Scenario: Automation link
+- **WHEN** the client loads `#/settings/automation`
+- **THEN** Settings opens Automation with automatic triage, drafts and rules
 
 #### Scenario: Notifications link
 - **WHEN** the client loads with the hash `#/settings/notifications`
@@ -32,9 +35,9 @@ browser's Back SHALL close the overlay and return to the mail view as it was.
 - **WHEN** the client loads with the hash `#/settings/assistant`
 - **THEN** the Settings overlay is open with Assistant selected
 
-#### Scenario: Agent access link
+#### Scenario: External agents link
 - **WHEN** the client loads with the hash `#/settings/access`
-- **THEN** the Settings overlay is open with Agent access selected
+- **THEN** the Settings overlay is open with External agents selected
 
 #### Scenario: Grouped navigation
 - **WHEN** the Settings overlay is open on a wide window
@@ -140,8 +143,8 @@ variables.
 - **WHEN** the build has a Microsoft client id and `KINGLET_MICROSOFT_CLIENT_ID` is not set
 - **THEN** Microsoft shows "Built into Kinglet" and cannot be edited
 
-### Requirement: Screener section
-Settings SHALL have a Screener section with switches for "Screen first-time senders" and "Move
+### Requirement: Screening in Senders
+Settings SHALL have a Senders section with switches for "Screen first-time senders" and "Move
 screened-out mail to a Screened Out folder", an explanation that mail stays on the server and is
 never deleted, and, while the Screener is on, how many senders were allowed when it was turned on.
 
@@ -166,7 +169,7 @@ the watched conversations, each with a way to remove it.
 
 #### Scenario: Lists
 - **WHEN** `jane@example.com` has preference `always` and "Offsite plans" is watched
-- **THEN** the section lists Jane Doe with "Always" and "Offsite plans", each with Remove
+- **THEN** the section lists Jane Doe with "Always" and "Offsite plans", with Use default for Jane and Remove for the conversation
 
 #### Scenario: Assistant switch
 - **WHEN** the user switches off "Assistant finished"
@@ -224,13 +227,26 @@ failed attempt SHALL show the error and keep the field as it was.
 - **WHEN** the server answers that there is no sent mail to learn from
 - **THEN** the section shows that message and the field keeps its text
 
-### Requirement: Automation block
-The Assistant section SHALL start with an Automation block holding a switch "Triage new mail
+### Requirement: Protect unsaved edits
+Switching sections SHALL preserve unsaved instructions and writing style. Closing Settings or a
+signature or rule editor with changes SHALL offer Save changes, Discard and Keep editing.
+
+#### Scenario: Failed save on close
+- **WHEN** a user chooses Save changes and the server rejects an edit
+- **THEN** the dialog shows the error and keeps the unsaved text available for retry
+
+### Requirement: Automation section
+Settings SHALL have an Automation section holding a switch "Triage new mail
 automatically" and a switch "Draft replies automatically", a note that both use the agent's tokens
 whenever mail arrives and that drafts are never sent, and the rule that pauses them. The draft
 switch SHALL be disabled while automatic triage is off. While a switch is on and no agent is
 available the block SHALL say that automation waits for an agent, and while the first available
 agent's usage pauses automation the block SHALL say that it is paused and why.
+
+#### Scenario: Automation unavailable
+- **WHEN** configured automatic work is blocked by usage, sign-in or disabled triage
+- **THEN** on the host, Inbox links to Automation with the reason and Reply later does so for automatic drafts
+- **AND** a reported host hold takes precedence over inferred availability
 
 #### Scenario: Turn on triage
 - **WHEN** the user switches on "Triage new mail automatically"
@@ -248,8 +264,8 @@ agent's usage pauses automation the block SHALL say that it is paused and why.
 - **WHEN** automatic triage is on and no agent is signed in
 - **THEN** the block says automation waits until an agent is signed in
 
-### Requirement: Agent access section
-The Agent access section SHALL show the MCP endpoint URL, the access tokens with their name,
+### Requirement: External agents section
+The External agents section SHALL show the MCP endpoint URL, the access tokens with their name,
 level and last use, and a Revoke action per token. It SHALL let the user create a token from a
 name and a level (Read only, Triage or Clean up, with one line saying what each allows). After
 creating, the section SHALL show the token once, with a copy action and the commands that add
@@ -279,7 +295,7 @@ endpoint is not available the section SHALL say so instead of showing commands.
 - **THEN** the section says no agent has access
 
 ### Requirement: Rules in Settings
-The Automation block SHALL list the rules with their name, level and accounts, and SHALL let the
+The Automation section SHALL list the rules with their name, level and accounts, and SHALL let the
 user add, edit and delete them. The editor SHALL have the name, the prompt with a count of the
 characters used out of 2,000, the accounts (all or a choice) and the level, with one line saying
 what each level allows and one saying that a rule never sends mail. Deleting SHALL ask for
@@ -311,7 +327,7 @@ available agent, Run SHALL be disabled and say why.
 ### Requirement: Run on new mail switch
 The rule editor SHALL have a switch "Run on new mail" that is disabled, with the reason, while
 automatic triage is off. The Rules list SHALL mark the rules that run on new mail, and while
-automatic triage is off SHALL say that they do not run. The Automation block SHALL say that mail that
+automatic triage is off SHALL say that they do not run. The Automation section SHALL say that mail that
 arrives while automation is paused is handled afterwards.
 
 #### Scenario: Switch on
