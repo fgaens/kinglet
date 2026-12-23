@@ -1,9 +1,7 @@
-import type {
-  NewMailPolicy,
-  SenderDestination,
-  SenderNotify,
-  TriageCategory,
-} from "@kinglet/contracts";
+import type { NewMailPolicy } from "./settings.ts";
+import type { SenderDestination } from "./destinations.ts";
+import type { SenderNotify } from "./senders.ts";
+import type { TriageCategory } from "./triage.ts";
 
 export interface NewMailFacts {
   readonly destination: SenderDestination;

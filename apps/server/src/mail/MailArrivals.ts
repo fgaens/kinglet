@@ -1,4 +1,6 @@
 import {
+  newMailVerdict,
+  smartVerdict,
   type AccountId,
   type AppNotification,
   type DeliveryHealth,
@@ -13,7 +15,6 @@ import {
 } from "@kinglet/contracts";
 import { Context, Duration, Effect, Layer, PubSub, Semaphore, Stream } from "effect";
 import { SqlClient } from "effect/sql";
-import { newMailVerdict, smartVerdict } from "../notifications/newMailPolicy.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
 import { MailEvents } from "./MailEvents.ts";
 import { MailStore, type StoredMessage } from "./MailStore.ts";

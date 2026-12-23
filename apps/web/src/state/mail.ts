@@ -340,4 +340,3 @@ export const watchedAtom = KingletClient.query("conversations.watched", undefine
 
 export const watchAtom = KingletClient.mutation("conversations.watch");
 export const unwatchAtom = KingletClient.mutation("conversations.unwatch");
-export const notifyMenuOpenAtom = Atom.make(false).pipe(Atom.keepAlive);

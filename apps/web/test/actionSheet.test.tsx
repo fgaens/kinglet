@@ -246,9 +246,15 @@ describe("More in the reader", () => {
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click());
     expect(sheet()?.textContent).toContain("Lunch on Friday?");
     expect(sheetLabels()).toEqual(
-      expect.arrayContaining(["Reply", "Archive", "Snooze", "Mute conversation", "Mark unread"]),
+      expect.arrayContaining([
+        "Reply",
+        "Archive",
+        "Snooze",
+        "Mute and archive replies",
+        "Mark unread",
+      ]),
     );
-    act(() => sheetButton("Mute conversation").click());
+    act(() => sheetButton("Mute and archive replies").click());
     expect(actions.toggleMute).toHaveBeenCalledOnce();
   });
 });

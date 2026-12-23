@@ -78,7 +78,7 @@ that starts Focus & Reply while the pile has listed entries.
 
 #### Scenario: Strip in the Inbox
 - **WHEN** three conversations are in the pile and the user opens the Inbox
-- **THEN** a strip says "3 waiting in Reply later" with a "Focus & Reply" button
+- **THEN** a strip says "3 replies to write" with a "Focus & Reply" button
 
 ### Requirement: Add from anywhere
 The reader toolbar SHALL offer a Reply later toggle, the `l` shortcut SHALL toggle the open message's

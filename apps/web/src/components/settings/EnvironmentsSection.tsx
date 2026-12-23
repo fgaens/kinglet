@@ -15,7 +15,7 @@ import {
   systemLabel,
 } from "../../lib/environment.ts";
 import { formatFullDate } from "../../lib/format.ts";
-import { settingsHash } from "../../lib/settingsRoute.ts";
+import { SettingsLink } from "./SettingsLink.tsx";
 import type { ConnectionState } from "../../rpc/client.ts";
 import { deviceSessionAtom } from "../../state/devices.ts";
 import { environmentAtom, renameEnvironmentAtom } from "../../state/environment.ts";
@@ -207,9 +207,9 @@ export function EnvironmentsContent(props: {
         {noAgent ? (
           <p className="text-sm text-danger" role="alert">
             No agent is available for automatic triage.{" "}
-            <a href={settingsHash("assistant")} className="text-accent hover:underline">
-              Settings → Assistant
-            </a>
+            <SettingsLink section="automation" className="text-accent hover:underline">
+              Settings → Automation
+            </SettingsLink>
           </p>
         ) : null}
       </Group>

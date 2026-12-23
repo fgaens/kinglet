@@ -105,21 +105,20 @@ notification SHALL focus the window and open the message or conversation.
 ### Requirement: Sender notification preference
 The system SHALL keep at most one notification preference per normalized sender address across
 all accounts: `default`, `always` or `never`, with `default` when none is set. The user SHALL be
-able to set it from the reader for the current message's sender, from the Destinations sender list
+able to set it from the reader for the current message's sender, from Settings → Senders
 and remove it from Settings → Notifications. Setting it SHALL NOT change the sender's decision or
 destination.
 
 #### Scenario: From the reader
-- **WHEN** a message from `Jane@Example.com` is open and the user picks "Always" under "Notify me
-  about mail from Jane Doe"
+- **WHEN** a message from `Jane@Example.com` is open and the user picks "Always notify" in Sender options
 - **THEN** `jane@example.com` has preference `always` and is listed in Settings → Notifications
 
 #### Scenario: Remove
-- **WHEN** the user removes `jane@example.com` from the Settings list
+- **WHEN** the user chooses Use default for `jane@example.com` in Notifications
 - **THEN** its preference is `default` and it is no longer listed
 
 ### Requirement: Notify about replies
-The user SHALL be able to turn on "Notify me about replies" for the conversation of a message, kept
+The user SHALL be able to turn on "Watch replies" for the conversation of a message, kept
 per account by the Message-IDs it knows (the message's own, In-Reply-To and References) and
 extended with every new inbox message that refers to them. Turning it off SHALL remove the
 conversation. Accounts that are removed SHALL lose their watched conversations.
@@ -130,7 +129,7 @@ conversation. Accounts that are removed SHALL lose their watched conversations.
 - **THEN** a notification is streamed for the reply
 
 #### Scenario: Turn off
-- **WHEN** the user turns "Notify me about replies" off and another reply arrives under policy
+- **WHEN** the user turns "Watch replies" off and another reply arrives under policy
   `selected`
 - **THEN** no notification is streamed
 

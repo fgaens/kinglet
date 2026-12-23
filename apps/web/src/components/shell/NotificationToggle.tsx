@@ -5,7 +5,7 @@ import { IconButton } from "../ui/Button.tsx";
 export function NotificationToggle() {
   const device = useDeviceNotifications();
   if (!device.supported) return null;
-  const label = device.enabled ? "Turn off notifications" : "Turn on notifications";
+  const label = "Desktop notifications on this device";
   return (
     <IconButton
       aria-label={label}

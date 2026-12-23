@@ -8,15 +8,11 @@ import type {
   SenderNotify,
   TriageCategory,
 } from "@kinglet/contracts";
+import { newMailVerdict, smartVerdict, type NewMailVerdict } from "@kinglet/contracts";
 import { Effect, Stream } from "effect";
 import { describe, expect } from "vitest";
 import type { RuntimeEvent } from "../src/agents/AgentProvider.ts";
 import { MailTriage } from "../src/agents/MailTriage.ts";
-import {
-  newMailVerdict,
-  smartVerdict,
-  type NewMailVerdict,
-} from "../src/notifications/newMailPolicy.ts";
 import { FakeAgent, reply, type Script } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
 import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
