@@ -1,6 +1,7 @@
 import { KingletRpcs, type AddImapAccountInput, type MessageListScope } from "@kinglet/contracts";
-import { Effect, Schedule } from "effect";
+import { Effect, Option, Schedule } from "effect";
 import { RpcTest } from "effect/rpc";
+import { MailStore } from "../../src/mail/MailStore.ts";
 import type { FakeMailServer } from "./FakeMailServer.ts";
 import { makeTestApp } from "./testApp.ts";
 
@@ -33,6 +34,37 @@ export const inboxScope = (client: Client) =>
       Effect.map((mailboxes) => mailboxes.find((mailbox) => mailbox.role === "inbox")),
     ),
   ).pipe(Effect.map((inbox): MessageListScope => ({ _tag: "mailbox", mailboxId: inbox.id })));
+
+const PARKED_UID = 1_000_000;
+
+export const withFreshTriageStart = <A, E, R>(switchOn: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const store = yield* MailStore;
+    const accounts = yield* store.listAccounts;
+    const automationUids = Effect.forEach(accounts, (account) =>
+      store
+        .findMailboxByRole(account.id, "inbox")
+        .pipe(Effect.map((inbox) => Option.getOrUndefined(inbox)?.automationUid ?? null)),
+    );
+    for (const account of accounts)
+      yield* eventually(
+        Effect.gen(function* () {
+          const inbox = Option.getOrUndefined(yield* store.findMailboxByRole(account.id, "inbox"));
+          if (inbox === undefined || inbox.automationUid === null) return undefined;
+          const from = { uid: inbox.automationUid, uidValidity: inbox.uidValidity };
+          return (yield* store.setAutomationUid(inbox.id, PARKED_UID, from)) ? true : undefined;
+        }),
+      );
+    const result = yield* switchOn;
+    yield* eventually(
+      automationUids.pipe(
+        Effect.map((uids) =>
+          uids.every((uid) => uid !== null && uid !== PARKED_UID) ? true : undefined,
+        ),
+      ),
+    );
+    return result;
+  });
 
 export const subjects = (client: Client, scope: MessageListScope) =>
   client["messages.list"]({ scope, limit: 50 }).pipe(

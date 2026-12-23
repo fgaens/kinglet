@@ -27,4 +27,4 @@
 ## 5. Verification
 
 - [x] 5.1 Run `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check` and `pnpm test`
-- [ ] 5.2 Smoke test in the desktop app and in the browser: right-click an unread inbox message while another is open, archive it, mark one unread, snooze one, move one to a folder, reply to one without reading it, and open the menu with Shift+F10
+- [x] 5.2 Smoke test in the desktop app and in the browser: right-click an unread inbox message while another is open, archive it, mark one unread, snooze one, move one to a folder, reply to one without reading it, and open the menu with Shift+F10

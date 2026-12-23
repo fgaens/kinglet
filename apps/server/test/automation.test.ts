@@ -7,7 +7,14 @@ import { MailAutomation } from "../src/agents/MailAutomation.ts";
 import { MailStore } from "../src/mail/MailStore.ts";
 import { FakeAgent, reply, type Script } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
-import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
+import {
+  eventually,
+  inboxScope,
+  input,
+  makeClient,
+  withFreshTriageStart,
+  type Client,
+} from "./support/mailClient.ts";
 import { makeTempHome, makeTestApp, type TestAppOptions } from "./support/testApp.ts";
 
 const jane = { name: "Jane Doe", address: "jane@example.org" };
@@ -88,7 +95,7 @@ const inboxReady = (client: Client) =>
 
 const session = <A, E>(
   options: TestAppOptions,
-  body: (client: Client) => Effect.Effect<A, E, Scope.Scope>,
+  body: (client: Client) => Effect.Effect<A, E, Scope.Scope | MailStore>,
 ) =>
   Effect.gen(function* () {
     const client = yield* makeClient;
@@ -128,12 +135,10 @@ const on = (assistant: { readonly autoTriage?: boolean; readonly autoDraft?: boo
   patch: { assistant },
 });
 
-const switched = Effect.sleep("300 millis");
-
 const switchOn = (
   client: Client,
   assistant: { readonly autoTriage?: boolean; readonly autoDraft?: boolean },
-) => client["settings.update"](on(assistant)).pipe(Effect.andThen(switched));
+) => withFreshTriageStart(client["settings.update"](on(assistant)));
 
 const window = (id: string, label: string, usedPercent: number): UsageWindow => ({
   id,
@@ -260,8 +265,10 @@ describe("automation usage guard", () => {
             labelOf(client, "Dinner on Saturday?").pipe(Effect.map((label) => label ?? undefined)),
           );
           expect(yield* labelOf(client, "Lunch on Friday?")).toBe("read");
-          expect(triageTurns(claude)).toHaveLength(1);
-          expect(claude.turns[0]?.text).toContain("Lunch on Friday?");
+          expect(triageTurns(claude).flatMap(subjectsOf)).toEqual([
+            "Lunch on Friday?",
+            "Dinner on Saturday?",
+          ]);
         }),
       );
     },
@@ -330,10 +337,11 @@ describe("automation with smart notifications", () => {
     const claude = new FakeAgent("claude", labelling({ "Lunch on Friday?": "action" }));
     return withAutomation(claude, (client, fake) =>
       Effect.gen(function* () {
-        yield* client["settings.update"]({
-          patch: { notifications: { newMail: "smart" }, assistant: { autoTriage: true } },
-        });
-        yield* switched;
+        yield* withFreshTriageStart(
+          client["settings.update"]({
+            patch: { notifications: { newMail: "smart" }, assistant: { autoTriage: true } },
+          }),
+        );
         yield* arrive(client, fake, "Lunch on Friday?");
         yield* eventually(
           labelOf(client, "Lunch on Friday?").pipe(Effect.map((label) => label ?? undefined)),

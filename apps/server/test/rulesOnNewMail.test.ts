@@ -29,7 +29,14 @@ import { ShutdownSignal } from "../src/config/ShutdownSignal.ts";
 import { MailStore } from "../src/mail/MailStore.ts";
 import { FakeAgent } from "./support/FakeAgent.ts";
 import { FakeMailServer } from "./support/FakeMailServer.ts";
-import { eventually, inboxScope, input, makeClient, type Client } from "./support/mailClient.ts";
+import {
+  eventually,
+  inboxScope,
+  input,
+  makeClient,
+  withFreshTriageStart,
+  type Client,
+} from "./support/mailClient.ts";
 import { call, connect } from "./support/mcpClient.ts";
 import { buildTestApp, makeTempHome, type TestAppOptions } from "./support/testApp.ts";
 
@@ -207,8 +214,6 @@ interface Harness {
 
 const settle = Effect.sleep("200 millis");
 
-const switched = Effect.sleep("300 millis");
-
 const withRulesOnNewMail = <A, E>(
   rules: RuleAgent,
   body: (harness: Harness) => Effect.Effect<A, E, Scope.Scope | MailStore | SqlClient.SqlClient>,
@@ -282,10 +287,12 @@ const withRulesOnNewMail = <A, E>(
     const saveRules = (list: ReadonlyArray<MailRule>) =>
       Effect.gen(function* () {
         const wasOn = (yield* client["settings.get"]()).assistant.autoTriage;
-        yield* client["settings.update"]({
+        const save = client["settings.update"]({
           patch: { assistant: { autoTriage: true, rules: list } },
         });
-        if (!wasOn) yield* switched;
+        yield* wasOn
+          ? save
+          : withFreshTriageStart(save).pipe(Effect.provideService(MailStore, store));
       }).pipe(Effect.orDie);
     const storedRuleOf = (id: MessageId) =>
       store.triageAmong([id]).pipe(Effect.map((stored) => stored.get(id)?.ruleId));

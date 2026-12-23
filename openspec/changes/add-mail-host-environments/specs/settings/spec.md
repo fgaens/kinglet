@@ -3,20 +3,23 @@
 ### Requirement: Settings overlay
 The client SHALL show a Settings overlay over the mail view when the URL hash is
 `#/settings/<section>`, with a navigation list of sections on the left and the selected section on
-the right. The navigation SHALL group the sections like T3 Code's settings sidebar: an unlabelled
-Preferences group with Notifications and Appearance, Agents with Assistant, Mail with Screener and
-Destinations, Connections with Accounts, Agent access and Environments, and an unlabelled More group with About,
-in that order. On narrow screens the group headings are hidden and the sections scroll in one row.
+the right. The navigation SHALL show Notifications and Appearance, Agents with Assistant and
+Automation, Mail with Senders, Connections with Accounts, External agents and Environments, then About.
+On narrow screens the client SHALL provide a section picker.
 `#/settings` and unknown sections SHALL show Accounts. Pressing Esc, the close button or the
-browser's Back SHALL close the overlay and return to the mail view as it was.
+browser's Back out of Settings SHALL return to the mail view after resolving unsaved changes.
 
 #### Scenario: Deep link
 - **WHEN** the client loads with the hash `#/settings/about`
 - **THEN** the Settings overlay is open with About selected
 
-#### Scenario: Destinations link
-- **WHEN** the client loads with the hash `#/settings/destinations`
-- **THEN** the Settings overlay is open with Destinations selected
+#### Scenario: Sender links
+- **WHEN** the client loads `#/settings/senders`, `#/settings/destinations` or `#/settings/screener`
+- **THEN** Settings opens Senders and the Screener link expands screening controls
+
+#### Scenario: Automation link
+- **WHEN** the client loads `#/settings/automation`
+- **THEN** Settings opens Automation with automatic triage, drafts and rules
 
 #### Scenario: Notifications link
 - **WHEN** the client loads with the hash `#/settings/notifications`
@@ -26,9 +29,9 @@ browser's Back SHALL close the overlay and return to the mail view as it was.
 - **WHEN** the client loads with the hash `#/settings/assistant`
 - **THEN** the Settings overlay is open with Assistant selected
 
-#### Scenario: Agent access link
+#### Scenario: External agents link
 - **WHEN** the client loads with the hash `#/settings/access`
-- **THEN** the Settings overlay is open with Agent access selected
+- **THEN** the Settings overlay is open with External agents selected
 
 #### Scenario: Environments link
 - **WHEN** the client loads with the hash `#/settings/environments`
