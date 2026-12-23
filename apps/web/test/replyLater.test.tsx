@@ -289,7 +289,7 @@ describe("Reply later in the message list", () => {
     render(<ReplyLaterStrip count={0} onFocus={onFocus} />);
     expect(container.textContent).toBe("");
     render(<ReplyLaterStrip count={3} onFocus={onFocus} />);
-    expect(container.textContent).toContain("3 waiting in Reply later");
+    expect(container.textContent).toContain("3 replies to write");
     act(() => container.querySelector("button")?.click());
     expect(onFocus).toHaveBeenCalledOnce();
   });

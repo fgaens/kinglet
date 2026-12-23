@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { markdownEmailHtml, renderMarkdown } from "../src/index.ts";
+import { markdownEmailHtml, renderMarkdown, renderPlainMarkdown } from "../src/index.ts";
 
 describe("renderMarkdown", () => {
   it("renders headings, emphasis and lists", () => {
@@ -84,5 +84,28 @@ describe("markdownEmailHtml", () => {
     expect(html).toMatch(/^<!doctype html><html><head><meta charset="utf-8">/);
     expect(html).toContain("<p>Hello <strong>Jane</strong></p>");
     expect(html).not.toMatch(/<link|<script|<style|src=/);
+  });
+});
+
+describe("renderPlainMarkdown", () => {
+  it("renders without inline styles so the page can theme it", () => {
+    const html = renderPlainMarkdown("**Done**\n\n- `a`\n\n> quote\n\n| a |\n| - |\n| b |");
+    expect(html).toContain("<strong>Done</strong>");
+    expect(html).toContain("<code>a</code>");
+    expect(html).not.toContain("style=");
+  });
+
+  it("opens links in a new window and shows where they go", () => {
+    expect(renderPlainMarkdown('[Your bank](https://example.org/x "Safe")')).toContain(
+      '<a href="https://example.org/x" title="https://example.org/x" target="_blank" rel="noopener noreferrer">Your bank</a>',
+    );
+  });
+
+  it("renders no images, raw html or unsafe links", () => {
+    const html = renderPlainMarkdown(
+      "![p](https://tracker.example/p.gif)\n\n<img src=x onerror=alert(1)>\n\n[a](javascript:alert(1))",
+    );
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain('javascript:alert(1)"');
   });
 });

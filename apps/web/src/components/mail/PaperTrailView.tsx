@@ -164,14 +164,15 @@ export function PaperTrailView(props: {
         {result.waiting ? <span className="text-xs text-muted">Updating…</span> : null}
       </header>
       <p className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted">
-        Receipts and notifications, bundled per sender. They never notify you.
+        Receipts and notifications, bundled per sender. Quiet by default. You can turn on alerts for
+        a sender or conversation.
       </p>
       <SortingStatus scope={scope} pending={status?.pending} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <BundleList
           bundles={bundles}
           pending={pending}
-          empty='Nothing in Paper Trail. Move a sender of receipts here with "Move sender to" (d).'
+          empty='Nothing in Paper Trail. Move a sender of receipts here with "Sender options" (d).'
           selectedId={selectedId}
           onOpen={(message) => {
             setSelectedId(message.id);

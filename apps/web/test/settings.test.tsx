@@ -23,15 +23,15 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const sections: Record<SettingsSection, SectionEntry> = {
   accounts: { label: "Accounts", icon: Info, component: () => <p>Accounts body</p> },
-  screener: { label: "Screener", icon: Info, component: () => <p>Screener body</p> },
-  destinations: { label: "Destinations", icon: Info, component: () => <p>Destinations body</p> },
+  senders: { label: "Senders", icon: Info, component: () => <p>Senders body</p> },
+  automation: { label: "Automation", icon: Info, component: () => <p>Automation body</p> },
   notifications: {
     label: "Notifications",
     icon: Info,
     component: () => <p>Notifications body</p>,
   },
   assistant: { label: "Assistant", icon: Info, component: () => <p>Assistant body</p> },
-  access: { label: "Agent access", icon: Info, component: () => <p>Agent access body</p> },
+  access: { label: "External agents", icon: Info, component: () => <p>External agents body</p> },
   environments: {
     label: "Environments",
     icon: Info,
@@ -87,9 +87,9 @@ describe("SettingsPanel", () => {
     }));
     expect(groups).toEqual([
       { heading: "Preferences", items: ["Notifications", "Appearance"] },
-      { heading: "Agents", items: ["Assistant"] },
-      { heading: "Mail", items: ["Screener", "Destinations"] },
-      { heading: "Connections", items: ["Accounts", "Agent access", "Environments"] },
+      { heading: "Agents", items: ["Assistant", "Automation"] },
+      { heading: "Mail", items: ["Senders"] },
+      { heading: "Connections", items: ["Accounts", "External agents", "Environments"] },
       { heading: "More", items: ["About"] },
     ]);
     const hidden = [...(nav?.querySelectorAll("h3.sr-only") ?? [])].map((h) => h.textContent);
@@ -141,6 +141,26 @@ describe("SettingsPanel", () => {
 });
 
 describe("SettingsOverlay", () => {
+  it("keeps the Assistant editor mounted until Settings closes", () => {
+    const entries = {
+      ...sections,
+      assistant: { ...sections.assistant, component: () => <textarea aria-label="Instructions" /> },
+    };
+    const show = (section: SettingsSection | null) =>
+      render(
+        <SettingsPanel section={section} sections={entries} onSelect={vi.fn()} onClose={vi.fn()} />,
+      );
+    const field = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Instructions"]')!;
+    show("assistant");
+    field().value = "Keep this draft";
+    show("automation");
+    expect(field().closest("[hidden]")).not.toBeNull();
+    show("assistant");
+    expect(field().value).toBe("Keep this draft");
+    show(null);
+    show("assistant");
+    expect(field().value).toBe("");
+  });
   it("follows the hash route", () => {
     render(<SettingsOverlay />);
     expect(document.querySelector('[role="dialog"]')).toBeNull();

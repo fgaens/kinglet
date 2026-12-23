@@ -19,6 +19,7 @@ import {
   MessageSquareReply,
   Newspaper,
   Plus,
+  SquarePen,
   Receipt,
   RefreshCw,
   Send,
@@ -94,6 +95,7 @@ function NavItem(props: {
   readonly icon: LucideIcon;
   readonly label: string;
   readonly count?: number | undefined;
+  readonly due?: boolean;
   readonly active: boolean;
   readonly onClick: () => void;
 }) {
@@ -102,6 +104,7 @@ function NavItem(props: {
     <button
       type="button"
       onClick={props.onClick}
+      aria-current={props.active ? "page" : undefined}
       className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm compact:min-h-11 ${
         props.active ? "bg-accent-soft font-medium" : "hover:bg-surface-raised"
       }`}
@@ -109,7 +112,10 @@ function NavItem(props: {
       <Icon className="size-4 shrink-0 text-muted" />
       <span className="min-w-0 flex-1 truncate">{props.label}</span>
       {props.count !== undefined && props.count > 0 ? (
-        <span className="text-xs font-medium text-muted tabular-nums">{props.count}</span>
+        <span className="text-xs font-medium text-muted tabular-nums">
+          {props.count}
+          {props.due ? " due" : ""}
+        </span>
       ) : null}
     </button>
   );
@@ -156,7 +162,7 @@ function AccountSection(props: {
   const syncNow = useAtomSet(syncNowAtom);
   const status = props.account.syncStatus;
   return (
-    <section className="mt-4">
+    <section className="mt-2">
       <div className="group flex items-center gap-1.5 px-2 pb-1">
         {props.color === null ? null : (
           <span className={`h-3.5 w-1 shrink-0 rounded-full ${accountColorClass[props.color]}`} />
@@ -200,7 +206,18 @@ function AccountSection(props: {
   );
 }
 
-export function Sidebar(props: { readonly onNavigate: () => void }) {
+function GroupHeading({ label }: { label: string }) {
+  return (
+    <h2 className="mt-4 mb-1 px-2 text-[11px] font-semibold tracking-wider text-muted uppercase">
+      {label}
+    </h2>
+  );
+}
+
+export function Sidebar(props: {
+  readonly onNavigate: () => void;
+  readonly onCompose: () => void;
+}) {
   const accounts = useAtomValue(accountsAtom);
   const mailboxes = useAtomValue(mailboxesAtom);
   const scope = useAtomValue(selectedScopeAtom);
@@ -239,6 +256,15 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
 
   return (
     <nav className="px-2 pb-4">
+      <Button
+        variant="primary"
+        className="mb-2 w-full"
+        onClick={props.onCompose}
+        title="New message (c)"
+      >
+        <SquarePen className="size-4" />
+        New message
+      </Button>
       <SearchField
         active={search.active}
         onOpen={() => {
@@ -246,6 +272,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
           props.onNavigate();
         }}
       />
+      <GroupHeading label="Mail" />
       <NavItem
         icon={Inbox}
         label="Inbox"
@@ -269,6 +296,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
         }
         onClick={() => select({ _tag: "destination", destination: "paperTrail" })}
       />
+      <GroupHeading label="Follow-up" />
       <NavItem
         icon={MessageSquareReply}
         label="Reply later"
@@ -285,7 +313,8 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
       />
       <NavItem
         icon={Hourglass}
-        label="Waiting"
+        label="Waiting for reply"
+        due
         count={due}
         active={listView === "followUps"}
         onClick={() => {
@@ -307,6 +336,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
       />
       {screenerOn === true ? (
         <>
+          <GroupHeading label="Screening" />
           <NavItem
             icon={UserCheck}
             label="Screener"
@@ -330,6 +360,7 @@ export function Sidebar(props: { readonly onNavigate: () => void }) {
           />
         </>
       ) : null}
+      <GroupHeading label="Accounts" />
       {accountList.map((account) => (
         <AccountSection
           key={account.id}

@@ -164,12 +164,12 @@ export const messageMenu = (state: MenuState): ReadonlyArray<ReadonlyArray<MenuI
     },
     {
       id: "mute",
-      label: state.muted ? "Unmute conversation" : "Mute conversation",
+      label: state.muted ? "Unmute conversation" : "Mute and archive replies",
       shortcut: "m",
     },
     {
       id: "watch",
-      label: state.watched ? "Stop reply notifications" : "Notify me about replies",
+      label: state.watched ? "Stop watching replies" : "Watch replies",
     },
   );
 

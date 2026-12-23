@@ -119,7 +119,7 @@ describe("settings managed on the host", () => {
     expect(container.querySelector("button, input, textarea")).toBeNull();
   });
 
-  it("replaces Agent access with a note", () => {
+  it("replaces External agents with a note", () => {
     onDevice(<AgentAccessSection />);
     expect(text()).toBe("Managed on Home Mac");
     expect(container.querySelector("button, input")).toBeNull();
@@ -241,7 +241,12 @@ describe("a device without the assistant", () => {
     onDevice(
       <>
         <Toolbar actions={actions} onAsk={null} />
-        <MessageBody messageId={detail.summary.id} detail={detail} onReviewDraft={vi.fn()} />
+        <MessageBody
+          onSender={() => {}}
+          messageId={detail.summary.id}
+          detail={detail}
+          onReviewDraft={vi.fn()}
+        />
       </>,
     );
     const labels = [...container.querySelectorAll("button")].map(

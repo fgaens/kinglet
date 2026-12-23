@@ -514,7 +514,9 @@ describe("Drafts list", () => {
       return (
         <>
           <AppShell
-            sidebar={(navigate) => <Sidebar onNavigate={() => navigate("list")} />}
+            sidebar={(navigate) => (
+              <Sidebar onCompose={() => {}} onNavigate={() => navigate("list")} />
+            )}
             list={(navigate) =>
               listView === "drafts" ? (
                 <DraftList onShowFolders={() => navigate("sidebar")} />

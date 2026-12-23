@@ -42,7 +42,11 @@ import {
   type ListView,
 } from "../../state/mail.ts";
 import { useCompact } from "../../hooks/useLayout.ts";
+import { useManagedOn } from "../../hooks/useDevice.ts";
 import { useLongPress } from "../../hooks/useLongPress.ts";
+import { useAutomationState, automationNotice } from "../../hooks/useAutomationState.ts";
+import { SettingsLink } from "../settings/SettingsLink.tsx";
+import { settingsAtom } from "../../state/settings.ts";
 import { useReplyLater } from "../../hooks/useReplyLater.ts";
 import { useSearch } from "../../hooks/useSearch.ts";
 import { rowReplyLater, waitingEntries, type RowReplyLater } from "../../state/replyLater.ts";
@@ -306,7 +310,25 @@ export function useListTitle() {
 }
 
 export const waitingText = (count: number) =>
-  count === 1 ? "1 waiting in Reply later" : `${count} waiting in Reply later`;
+  count === 1 ? "1 reply to write" : `${count} replies to write`;
+
+function AutomationNotice(props: { replyLater: boolean }) {
+  const managedOn = useManagedOn();
+  return managedOn === null ? <HostAutomationNotice {...props} /> : null;
+}
+
+function HostAutomationNotice({ replyLater }: { replyLater: boolean }) {
+  const settings = AsyncResult.getOrElse(useAtomValue(settingsAtom), () => null);
+  const { automationState } = useAutomationState();
+  const notice = settings && automationNotice(settings.assistant, automationState, replyLater);
+  return notice ? (
+    <div role="status" className="shrink-0 border-b border-border bg-warning/10 px-4 py-2 text-xs">
+      <SettingsLink className="hover:underline" section="automation">
+        {notice} →
+      </SettingsLink>
+    </div>
+  ) : null;
+}
 
 export function ReplyLaterStrip(props: { readonly count: number; readonly onFocus: () => void }) {
   if (props.count === 0) return null;
@@ -343,6 +365,7 @@ export function MessageList(props: {
   readonly onOpenMessage: () => void;
   readonly onCompose: () => void;
 }) {
+  const compact = useCompact();
   const [scope, setScope] = useAtom(selectedScopeAtom);
   const [limit, setLimit] = useAtom(listLimitAtom(scopeKey(scope)));
   const showPending = useAtomValue(showPendingAtom(scopeKey(scope)));
@@ -432,12 +455,22 @@ export function MessageList(props: {
       ) : (
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
           <FoldersButton onClick={props.onShowFolders} />
-          <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h1>
+          <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">
+            {title}
+            {inboxView ? (
+              <span
+                className="ml-2 text-xs font-normal text-muted"
+                title="Mail from Inbox senders across all accounts"
+              >
+                Across accounts
+              </span>
+            ) : null}
+          </h1>
           {result.waiting ? <span className="text-xs text-muted">Updating…</span> : null}
           <IconButton
             aria-label="New message (c)"
             title="New message (c)"
-            className="-mr-2"
+            className={compact ? "-mr-2" : "-mr-2 md:hidden"}
             onClick={props.onCompose}
           >
             <SquarePen className="size-4" />
@@ -445,6 +478,7 @@ export function MessageList(props: {
         </header>
       )}
       {searching === null ? <SortingStatus scope={scope} pending={list?.pending} /> : null}
+      {inboxView || pileView ? <AutomationNotice replyLater={pileView} /> : null}
       {inboxView ? (
         <ReplyLaterStrip
           count={waitingEntries(replyLater.entries).length}

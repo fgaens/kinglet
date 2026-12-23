@@ -1,4 +1,5 @@
 import {
+  newMailVerdict,
   automationPause,
   ruleCovers,
   type AccountId,
@@ -43,7 +44,6 @@ import { MailSync } from "../mail/MailSync.ts";
 import { MailWatch } from "../mail/MailWatch.ts";
 import { SenderStore } from "../mail/SenderStore.ts";
 import { ServerSettingsStore } from "../settings/ServerSettings.ts";
-import { newMailVerdict } from "./newMailPolicy.ts";
 
 export const JOB_EXPIRY: Duration.Input = "24 hours";
 export const ARRIVALS_KEPT: Duration.Input = "30 days";

@@ -5,31 +5,32 @@ import {
   KeyRound,
   Palette,
   Server,
-  Signpost,
+  Workflow,
   Sparkles,
   UserCheck,
   Users,
   X,
   type LucideIcon,
 } from "lucide-react";
-import type { ComponentType } from "react";
 import { useCompact } from "../../hooks/useLayout.ts";
+import { useEffect, useEffectEvent, useState, type ComponentType } from "react";
 import {
   closeSettings,
   openSettings,
   settingsGroups,
-  useSettingsSection,
+  parseSettingsHash,
   type SettingsSection,
 } from "../../lib/settingsRoute.ts";
+import { Select } from "../ui/Field.tsx";
 import { AboutSection } from "./AboutSection.tsx";
 import { AccountsSection } from "./AccountsSection.tsx";
 import { AgentAccessSection } from "./AgentAccessSection.tsx";
 import { AppearanceSection } from "./AppearanceSection.tsx";
-import { AssistantSection } from "./AssistantSection.tsx";
+import { AssistantSection, AutomationSection } from "./AssistantSection.tsx";
 import { DestinationsSection } from "./DestinationsSection.tsx";
 import { EnvironmentsSection } from "./EnvironmentsSection.tsx";
 import { NotificationsSection } from "./NotificationsSection.tsx";
-import { ScreenerSection } from "./ScreenerSection.tsx";
+import { usePendingEdits } from "./PendingEdits.tsx";
 
 export type SectionEntry = {
   readonly label: string;
@@ -41,10 +42,10 @@ export const sectionEntries: Record<SettingsSection, SectionEntry> = {
   notifications: { label: "Notifications", icon: Bell, component: NotificationsSection },
   appearance: { label: "Appearance", icon: Palette, component: AppearanceSection },
   assistant: { label: "Assistant", icon: Sparkles, component: AssistantSection },
-  screener: { label: "Screener", icon: UserCheck, component: ScreenerSection },
-  destinations: { label: "Destinations", icon: Signpost, component: DestinationsSection },
+  automation: { label: "Automation", icon: Workflow, component: AutomationSection },
+  senders: { label: "Senders", icon: UserCheck, component: DestinationsSection },
   accounts: { label: "Accounts", icon: Users, component: AccountsSection },
-  access: { label: "Agent access", icon: KeyRound, component: AgentAccessSection },
+  access: { label: "External agents", icon: KeyRound, component: AgentAccessSection },
   environments: { label: "Environments", icon: Server, component: EnvironmentsSection },
   about: { label: "About", icon: Info, component: AboutSection },
 };
@@ -59,6 +60,10 @@ export function SettingsPanel(props: {
   const entry = shown === undefined ? undefined : props.sections[shown];
   const Content = entry?.component;
   const compact = useCompact();
+  const Assistant = props.sections.assistant.component;
+  const [assistantVisited, setAssistantVisited] = useState(false);
+  if (shown === "assistant" && !assistantVisited) setAssistantVisited(true);
+  if (shown === undefined && assistantVisited) setAssistantVisited(false);
   return (
     <BaseDialog.Root
       open={props.section !== null}
@@ -75,7 +80,7 @@ export function SettingsPanel(props: {
         >
           <nav
             aria-label="Settings sections"
-            className="flex shrink-0 flex-col border-border bg-surface md:w-56 md:border-r"
+            className="flex min-h-0 shrink-0 flex-col border-border bg-surface md:w-56 md:border-r"
           >
             <div className="flex h-12 items-center justify-between px-4">
               <BaseDialog.Title className="font-semibold tracking-tight">Settings</BaseDialog.Title>
@@ -86,7 +91,23 @@ export function SettingsPanel(props: {
                 <X className="size-4" />
               </BaseDialog.Close>
             </div>
-            <div className="flex gap-1 overflow-x-auto px-2 pb-2 md:flex-col md:gap-4 md:overflow-visible">
+            <div className="px-4 pb-3 md:hidden">
+              <Select
+                className="w-full"
+                aria-label="Settings section"
+                value={shown}
+                onChange={(event) => props.onSelect(event.target.value as SettingsSection)}
+              >
+                {settingsGroups.flatMap((group) =>
+                  group.sections.map((id) => (
+                    <option key={id} value={id}>
+                      {props.sections[id].label}
+                    </option>
+                  )),
+                )}
+              </Select>
+            </div>
+            <div className="hidden gap-1 px-2 pb-2 md:flex md:flex-col md:gap-4 md:overflow-y-auto">
               {settingsGroups.map((group, index) => (
                 <div key={group.heading} className="flex gap-1 md:flex-col">
                   <h3
@@ -128,7 +149,7 @@ export function SettingsPanel(props: {
             </div>
           </nav>
           <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <header className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4 md:px-6">
+            <header className="hidden md:flex h-12 shrink-0 items-center justify-between border-b border-border px-4 md:px-6">
               <h2 className="text-sm font-semibold">{entry?.label}</h2>
               <BaseDialog.Close
                 aria-label="Close settings"
@@ -138,7 +159,14 @@ export function SettingsPanel(props: {
               </BaseDialog.Close>
             </header>
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-6">
-              <div className="mx-auto max-w-2xl">{Content === undefined ? null : <Content />}</div>
+              <div className="mx-auto max-w-2xl">
+                {assistantVisited ? (
+                  <div hidden={shown !== "assistant"}>
+                    <Assistant />
+                  </div>
+                ) : null}
+                {Content === undefined || shown === "assistant" ? null : <Content key={shown} />}
+              </div>
             </div>
           </section>
         </BaseDialog.Popup>
@@ -148,13 +176,40 @@ export function SettingsPanel(props: {
 }
 
 export function SettingsOverlay() {
-  const section = useSettingsSection();
-  return (
+  const [section, setSection] = useState(() => parseSettingsHash(window.location.hash));
+  const { requestClose, wrap, edits } = usePendingEdits();
+  const close = () => {
+    setSection(null);
+    closeSettings();
+  };
+  const followRoute = useEffectEvent(() => {
+    const next = parseSettingsHash(window.location.hash);
+    if (next === section) return;
+    if (
+      section !== null &&
+      edits.size &&
+      (next === null || [...edits.values()].some((edit) => edit.modal))
+    ) {
+      openSettings(section);
+      requestClose(() => {
+        if (next === null) close();
+        else openSettings(next);
+      });
+      return;
+    }
+    setSection(next);
+  });
+  useEffect(() => {
+    const changed = () => followRoute();
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
+  return wrap(
     <SettingsPanel
       section={section}
       sections={sectionEntries}
       onSelect={openSettings}
-      onClose={closeSettings}
-    />
+      onClose={() => requestClose(close)}
+    />,
   );
 }

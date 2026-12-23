@@ -2,7 +2,6 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   ASSISTANT_INSTRUCTIONS_MAX,
   ASSISTANT_WRITING_STYLE_MAX,
-  automationPause,
   type AssistantSettings,
   type MailRule,
   type MailRuleId,
@@ -14,10 +13,12 @@ import { AsyncResult } from "effect/reactivity";
 import { Sparkles } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useManagedOn } from "../../hooks/useDevice.ts";
-import { useNow } from "../../hooks/useNow.ts";
+import { useAutomationState, type AutomationState } from "../../hooks/useAutomationState.ts";
 import { useDefaultProvider } from "../../hooks/useStartThread.ts";
+import { usePendingEdit } from "./PendingEdits.tsx";
 import { closeSettings } from "../../lib/settingsRoute.ts";
-import { assistantOpenAtom, selectedThreadIdAtom, usageAtom } from "../../state/agents.ts";
+import { SettingsLink } from "./SettingsLink.tsx";
+import { assistantOpenAtom, selectedThreadIdAtom } from "../../state/agents.ts";
 import { accountsAtom, mailboxesAtom } from "../../state/mail.ts";
 import {
   learnWritingStyleAtom,
@@ -32,11 +33,6 @@ import { SettingRow } from "./ScreenerSection.tsx";
 
 type AssistantPatch = NonNullable<ServerSettingsPatch["assistant"]>;
 
-export type AutomationState =
-  | { readonly _tag: "ready" }
-  | { readonly _tag: "noAgent" }
-  | { readonly _tag: "paused"; readonly reason: string };
-
 export function AutomationForm(props: {
   readonly settings: Pick<AssistantSettings, "autoTriage" | "autoDraft"> | null;
   readonly state: AutomationState;
@@ -50,15 +46,23 @@ export function AutomationForm(props: {
   return (
     <section className="flex flex-col gap-3" aria-labelledby="assistant-automation">
       <h3 id="assistant-automation" className="text-sm font-semibold">
-        Automation
+        New mail
       </h3>
       <p className="text-sm text-muted">
-        Let the assistant work when mail arrives. Both switches use your agent's tokens for every
-        batch of new Inbox mail. Drafts only wait in Reply Later; Kinglet never sends them.
-        Automation pauses while a usage limit of your agent is 90% used or more than 10% ahead of
-        its pace. Unread mail that arrives meanwhile, or while Kinglet is closed, is handled
-        afterwards, up to 7 days back.
+        Automatic triage uses your agent’s tokens. It enables automatic drafts and rules on new
+        mail. When a rule handles a message, Kinglet skips the automatic draft.
       </p>
+      <details className="text-sm text-muted">
+        <summary className="cursor-pointer text-foreground">Usage limits and catch-up</summary>
+        Automation pauses while a usage limit is 90% used or more than 10% ahead of its pace. Unread
+        mail that arrives meanwhile, or while Kinglet is closed, is handled afterwards, up to 7 days
+        back.
+      </details>
+      {!autoTriage && autoDraft ? (
+        <p role="status" className="text-sm text-warning">
+          Automatic drafts are paused until you turn on automatic triage.
+        </p>
+      ) : null}
       <ul className="divide-y divide-border rounded-lg border border-border bg-surface-raised">
         <SettingRow
           id="assistant-auto-triage"
@@ -71,7 +75,7 @@ export function AutomationForm(props: {
         <SettingRow
           id="assistant-auto-draft"
           title="Draft replies automatically"
-          description="Puts new mail labelled Needs reply in Reply Later with a draft ready, one turn per draft. Needs automatic triage."
+          description="Prepares drafts in Reply later for mail labelled Needs reply, one turn per draft. Kinglet never sends them."
           checked={autoDraft}
           disabled={props.saving || !autoTriage}
           onChange={(checked) => props.onChange({ autoDraft: checked })}
@@ -89,6 +93,12 @@ export function AutomationForm(props: {
           {props.error}
         </p>
       )}
+      {autoTriage && props.state._tag === "noAgent" ? (
+        <p className="text-sm text-muted">
+          Sign in to Claude Code or Codex on the computer running Kinglet. Automation resumes when
+          an agent is available.
+        </p>
+      ) : null}
       {props.children}
     </section>
   );
@@ -126,9 +136,8 @@ export function TextSettingForm(props: {
     if (draft === committed) setDraft(null);
   }
 
-  if (props.saved === null) return <p className="text-sm text-muted">Loading…</p>;
-  const text = draft ?? props.saved;
-  const dirty = text !== (committed ?? props.saved);
+  const text = draft ?? props.saved ?? "";
+  const dirty = draft !== null && text !== (committed ?? props.saved);
   const busy = status === "saving" || status === "generating";
   const { generate } = props;
 
@@ -144,7 +153,11 @@ export function TextSettingForm(props: {
       setError(failure);
       setStatus("idle");
     }
+    return failure;
   };
+
+  usePendingEdit(props.label, dirty, busy, save);
+  if (props.saved === null) return <p className="text-sm text-muted">Loading…</p>;
 
   const runGenerate = async (action: GenerateAction) => {
     setStatus("generating");
@@ -290,27 +303,8 @@ const messageOf = (cause: Cause.Cause<{ readonly message: string }>, fallback: s
   return failure._tag === "Some" ? failure.value.message : fallback;
 };
 
-export function AssistantSection() {
-  const managedOn = useManagedOn();
-  return managedOn === null ? <HostAssistantSection /> : <ManagedNote text={managedOn} />;
-}
-
-function HostAssistantSection() {
-  const settings = AsyncResult.getOrElse(useAtomValue(settingsAtom), () => null);
+function useSaveAssistant() {
   const update = useAtomSet(updateSettingsAtom, { mode: "promiseExit" });
-  const learn = useAtomSet(learnWritingStyleAtom, { mode: "promiseExit" });
-  const runRule = useAtomSet(runRuleAtom, { mode: "promiseExit" });
-  const setSelectedThread = useAtomSet(selectedThreadIdAtom);
-  const setAssistantOpen = useAtomSet(assistantOpenAtom);
-  const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);
-  const mailboxes = AsyncResult.getOrElse(useAtomValue(mailboxesAtom), () => []);
-  const provider = useDefaultProvider();
-
-  const usage = AsyncResult.getOrElse(useAtomValue(usageAtom), () => []);
-  const now = useNow(60_000);
-  const [saving, setSaving] = useState(false);
-  const [automationError, setAutomationError] = useState<string | null>(null);
-
   const save = async (patch: AssistantPatch, fallback: string) => {
     const exit = await update({
       payload: { patch: { assistant: patch } },
@@ -318,6 +312,26 @@ function HostAssistantSection() {
     });
     return Exit.isSuccess(exit) ? null : messageOf(exit.cause, fallback);
   };
+
+  return save;
+}
+
+export function AutomationSection() {
+  const managedOn = useManagedOn();
+  return managedOn === null ? <HostAutomationSection /> : <ManagedNote text={managedOn} />;
+}
+
+function HostAutomationSection() {
+  const save = useSaveAssistant();
+  const { automationState, provider, now } = useAutomationState();
+  const settings = AsyncResult.getOrElse(useAtomValue(settingsAtom), () => null);
+  const runRule = useAtomSet(runRuleAtom, { mode: "promiseExit" });
+  const setSelectedThread = useAtomSet(selectedThreadIdAtom);
+  const setAssistantOpen = useAtomSet(assistantOpenAtom);
+  const accounts = AsyncResult.getOrElse(useAtomValue(accountsAtom), () => []);
+  const mailboxes = AsyncResult.getOrElse(useAtomValue(mailboxesAtom), () => []);
+  const [saving, setSaving] = useState(false);
+  const [automationError, setAutomationError] = useState<string | null>(null);
 
   const changeAutomation = async (patch: AssistantPatch) => {
     setSaving(true);
@@ -335,25 +349,6 @@ function HostAssistantSection() {
     closeSettings();
     return null;
   };
-
-  const learnStyle = async (): Promise<GenerateResult> => {
-    if (provider === null) return { error: "Sign in to an agent to learn from sent mail." };
-    const exit = await learn({ payload: { provider } });
-    return Exit.isSuccess(exit)
-      ? { text: exit.value.style, notice: learnedNotice(exit.value.samples) }
-      : { error: messageOf(exit.cause, "Could not learn the writing style") };
-  };
-
-  const pause =
-    provider === null
-      ? null
-      : automationPause(usage.find((entry) => entry.provider === provider)?.windows ?? [], now);
-  const automationState: AutomationState =
-    provider === null
-      ? { _tag: "noAgent" }
-      : pause === null
-        ? { _tag: "ready" }
-        : { _tag: "paused", reason: pause };
 
   return (
     <div className="flex flex-col gap-8">
@@ -376,6 +371,33 @@ function HostAssistantSection() {
           onRun={startRun}
         />
       </AutomationForm>
+      <SettingsLink section="notifications" className="text-sm text-accent hover:underline">
+        Manage Smart notifications separately
+      </SettingsLink>
+    </div>
+  );
+}
+
+export function AssistantSection() {
+  const managedOn = useManagedOn();
+  return managedOn === null ? <HostAssistantSection /> : <ManagedNote text={managedOn} />;
+}
+
+function HostAssistantSection() {
+  const save = useSaveAssistant();
+  const provider = useDefaultProvider();
+  const settings = AsyncResult.getOrElse(useAtomValue(settingsAtom), () => null);
+  const learn = useAtomSet(learnWritingStyleAtom, { mode: "promiseExit" });
+  const learnStyle = async (): Promise<GenerateResult> => {
+    if (provider === null) return { error: "Sign in to an agent to learn from sent mail." };
+    const exit = await learn({ payload: { provider } });
+    return Exit.isSuccess(exit)
+      ? { text: exit.value.style, notice: learnedNotice(exit.value.samples) }
+      : { error: messageOf(exit.cause, "Could not learn the writing style") };
+  };
+
+  return (
+    <div className="flex flex-col gap-8">
       <AssistantInstructionsForm
         saved={settings?.assistant.instructions ?? null}
         onSave={(instructions) => save({ instructions }, "Could not save the instructions")}

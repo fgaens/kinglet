@@ -6,8 +6,8 @@ export const settingsSections = [
   "notifications",
   "appearance",
   "assistant",
-  "screener",
-  "destinations",
+  "automation",
+  "senders",
   "accounts",
   "access",
   "environments",
@@ -23,8 +23,8 @@ export interface SettingsGroup {
 
 export const settingsGroups: ReadonlyArray<SettingsGroup> = [
   { heading: "Preferences", headingHidden: true, sections: ["notifications", "appearance"] },
-  { heading: "Agents", sections: ["assistant"] },
-  { heading: "Mail", sections: ["screener", "destinations"] },
+  { heading: "Agents", sections: ["assistant", "automation"] },
+  { heading: "Mail", sections: ["senders"] },
   { heading: "Connections", sections: ["accounts", "access", "environments"] },
   { heading: "More", headingHidden: true, sections: ["about"] },
 ];
@@ -39,6 +39,7 @@ const isSection = (value: string): value is SettingsSection =>
 export const parseSettingsHash = (hash: string): SettingsSection | null => {
   if (hash !== prefix && !hash.startsWith(`${prefix}/`)) return null;
   const section = hash.slice(prefix.length + 1).split("/")[0] ?? "";
+  if (section === "screener" || section === "destinations") return "senders";
   return isSection(section) ? section : defaultSettingsSection;
 };
 

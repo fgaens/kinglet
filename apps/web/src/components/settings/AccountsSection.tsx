@@ -10,6 +10,7 @@ import {
 import { Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Plus, RefreshCw, Signature, Trash2 } from "lucide-react";
+import { usePendingEdit, usePendingEdits } from "./PendingEdits.tsx";
 import { useState, type ReactNode } from "react";
 import { useManagedOn } from "../../hooks/useDevice.ts";
 import { failureMessage } from "../../hooks/useOAuthSignIn.ts";
@@ -161,11 +162,13 @@ export function SignatureDialog(props: {
   readonly onClose: () => void;
   readonly onSave: (signature: string) => Promise<string | null>;
 }) {
-  return (
+  const { requestClose, wrap } = usePendingEdits();
+  const cancel = () => requestClose(props.onClose);
+  return wrap(
     <Dialog
       open={props.account !== null}
       onOpenChange={(open) => {
-        if (!open) props.onClose();
+        if (!open) cancel();
       }}
       title={props.account === null ? "Signature" : `Signature of ${props.account.email}`}
       description="Added to mail you write from this account: at the end of a new message and above the quoted text of a reply. Markdown works, like in the message itself."
@@ -175,15 +178,17 @@ export function SignatureDialog(props: {
         <SignatureForm
           key={props.account.email}
           saved={props.account.signature}
+          onCancel={cancel}
           onClose={props.onClose}
           onSave={props.onSave}
         />
       )}
-    </Dialog>
+    </Dialog>,
   );
 }
 
 function SignatureForm(props: {
+  readonly onCancel: () => void;
   readonly saved: string;
   readonly onClose: () => void;
   readonly onSave: (signature: string) => Promise<string | null>;
@@ -192,14 +197,16 @@ function SignatureForm(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const save = async () => {
+  const save = async (closeOnSuccess = true) => {
     setBusy(true);
     setError(null);
     const failure = await props.onSave(text);
     setBusy(false);
-    if (failure === null) props.onClose();
-    else setError(failure);
+    if (failure !== null) setError(failure);
+    else if (closeOnSuccess) props.onClose();
+    return failure;
   };
+  usePendingEdit("Signature", text !== props.saved, busy, () => save(false));
 
   return (
     <form
@@ -229,7 +236,7 @@ function SignatureForm(props: {
         <span className="mr-auto text-xs text-muted">
           {text.length} / {ACCOUNT_SIGNATURE_MAX}
         </span>
-        <Button variant="ghost" disabled={busy} onClick={props.onClose}>
+        <Button variant="ghost" disabled={busy} onClick={props.onCancel}>
           Cancel
         </Button>
         <Button type="submit" variant="primary" disabled={busy || text.trim() === props.saved}>

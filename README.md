@@ -108,11 +108,22 @@ Press Enter, or **Search the mail server**, to also search older mail on the ser
 fetches the next 100 matches per folder. Press the down arrow to open the first result, and Escape
 to return to where you were.
 
+## Organize mail
+
+Use **Sender options** beside From or press `d` to choose Inbox, The Feed or Paper Trail for
+past and future mail across all accounts. These views leave server folders unchanged.
+**Settings → Senders** also lets you screen first-time senders and optionally move screened-out
+mail on the server. **Settings → Notifications** lists sender exceptions and watched conversations.
+
+Use **Reply later** for replies you owe, **Snoozed** for messages that should return at a specific
+time and **Waiting for reply** for messages you sent with a reminder. **More message actions**
+contains additional commands and their shortcuts.
+
 ## Mail for your own agents
 
 Claude Code and Codex on the same computer can use your mail through Kinglet's MCP endpoint.
 
-1. Open **Settings → Agent access**, name a token and pick a level.
+1. Open **Settings → External agents**, name a token and pick a level.
 2. Copy the token and the command Kinglet shows; the token is shown once.
 
 | Level     | Allows                                                                                                            |
@@ -134,7 +145,7 @@ codex mcp add kinglet --url http://127.0.0.1:4870/mcp --bearer-token-env-var KIN
 ```
 
 The endpoint only answers on `127.0.0.1` and while Kinglet is running. The Mac app keeps its port
-between launches; if another program took it, Settings → Agent access shows the new URL. Revoke a
+between launches; if another program took it, Settings → External agents shows the new URL. Revoke a
 token there to cut an agent off.
 
 A token's level limits what an agent can do through Kinglet. An agent that runs commands as you
@@ -144,7 +155,7 @@ sandboxed and out of that folder.
 ## Rules
 
 A rule is a prompt in your own words that the signed-in agent (Claude or Codex) carries out on the
-folders you choose. Add one under **Settings → Assistant → Automation → Rules**:
+folders you choose. Add one under **Settings → Automation → Rules**.
 
 | Field    | Example                                                                                     |
 | -------- | ------------------------------------------------------------------------------------------- |
@@ -157,7 +168,7 @@ Press **Run…**, choose folders and a start date (30 days ago by default). King
 back to that date and opens the rule's conversation, where the agent reports what it did. Each rule
 keeps one conversation; a run that starts while another is busy waits in its queue.
 
-The levels are the ones of Agent access: Read only, Triage and Clean up. A run only changes mail in
+Rules use the same Read only, Triage and Clean up levels as external agents. A run only changes mail in
 the folders and dates it was started on. It never sends mail and never asks you anything: it skips
 what is unclear and leaves mail to answer in Reply later or Waiting.
 

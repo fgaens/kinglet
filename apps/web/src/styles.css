@@ -115,3 +115,75 @@ body {
     overscroll-behavior: contain;
   }
 }
+
+@layer components {
+  .assistant-text > * + * {
+    margin-top: 0.625rem;
+  }
+
+  .assistant-text :is(h1, h2, h3, h4, h5, h6),
+  .assistant-text th {
+    font-weight: 600;
+  }
+
+  .assistant-text :is(ul, ol) {
+    padding-left: 1.25rem;
+  }
+
+  .assistant-text ul {
+    list-style: disc;
+  }
+
+  .assistant-text ol {
+    list-style: decimal;
+  }
+
+  .assistant-text li + li,
+  .assistant-text li > :is(ul, ol, p + p) {
+    margin-top: 0.25rem;
+  }
+
+  .assistant-text a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .assistant-text blockquote {
+    border-left: 2px solid var(--border);
+    padding-left: 0.75rem;
+    color: var(--muted);
+  }
+
+  .assistant-text code {
+    border-radius: 0.25rem;
+    background: var(--surface);
+    padding: 0.125rem 0.25rem;
+    font-size: 0.75rem;
+  }
+
+  .assistant-text pre {
+    overflow-x: auto;
+    border-radius: 0.375rem;
+    background: var(--surface);
+    padding: 0.5rem 0.75rem;
+  }
+
+  .assistant-text pre code {
+    padding: 0;
+  }
+
+  .assistant-text table {
+    display: block;
+    overflow-x: auto;
+  }
+
+  .assistant-text :is(th, td) {
+    border: 1px solid var(--border);
+    padding: 0.25rem 0.5rem;
+  }
+
+  .assistant-text hr {
+    border-color: var(--border);
+  }
+}

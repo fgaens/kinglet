@@ -11,6 +11,9 @@ import {
   Archive,
   ArrowLeft,
   Bell,
+  Clock,
+  ChevronDown,
+  UserRound,
   BellOff,
   Flag,
   Forward,
@@ -26,7 +29,7 @@ import {
   Trash2,
   Volume2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { ASSISTANT_NOT_ALLOWED_TEXT, useAssistantAllowed } from "../../hooks/useDevice.ts";
 import { useChangesBlocked } from "../../hooks/useConnection.ts";
 import { useCompact } from "../../hooks/useLayout.ts";
@@ -34,6 +37,7 @@ import { useLongPress } from "../../hooks/useLongPress.ts";
 import type { MessageActions } from "../../hooks/useMessageActions.ts";
 import { useNow } from "../../hooks/useNow.ts";
 import { displayName, formatAddressList, formatBytes, formatFullDate } from "../../lib/format.ts";
+import { loadChunk } from "../../lib/homeScreen.ts";
 import { speechSupported, useSpeech } from "../../lib/speech.ts";
 import {
   messageDetailAtom,
@@ -49,127 +53,132 @@ import { Button, IconButton } from "../ui/Button.tsx";
 import { ActionSheet, type SheetExtra } from "./ActionSheet.tsx";
 import { HtmlBody, PlainTextBody } from "./EmailBody.tsx";
 import { useListTitle } from "./MessageList.tsx";
-import { MoveSenderMenu } from "./MoveSenderMenu.tsx";
-import { NotifyMenu } from "./NotifyMenu.tsx";
-import { MessageUnsubscribe } from "./UnsubscribeControl.tsx";
-import { SnoozeMenu } from "./SnoozeMenu.tsx";
 import { TriageBadge } from "./TriageBar.tsx";
+import { MessageUnsubscribe } from "./UnsubscribeControl.tsx";
 import { WorkItemLinks } from "./WorkItemLinks.tsx";
+
+const MoreActions = lazy(() => loadChunk(() => import("./MoreActions.tsx")));
 
 export function Toolbar(props: {
   readonly actions: MessageActions;
   readonly onAsk: (() => void) | null;
 }) {
   const { actions } = props;
-  const current = actions.current;
+  const { current } = actions;
   const blocked = useChangesBlocked();
+  const commands = [
+    {
+      label: "Reply all",
+      key: "a",
+      icon: ReplyAll,
+      worksOffline: true,
+      run: () => actions.reply("replyAll"),
+      wide: true,
+    },
+    {
+      label: "Forward",
+      key: "f",
+      icon: Forward,
+      worksOffline: true,
+      run: () => actions.reply("forward"),
+      wide: true,
+    },
+    {
+      label: "Snooze",
+      key: "b",
+      icon: Clock,
+      run: actions.openSnooze,
+      wide: true,
+      active: actions.snoozedUntil !== null,
+    },
+    {
+      label: current?.flags.flagged ? "Unflag" : "Flag",
+      key: "s",
+      icon: Flag,
+      run: actions.toggleFlag,
+      wide: true,
+      active: current?.flags.flagged,
+    },
+    {
+      label: current?.flags.seen === false ? "Mark read" : "Mark unread",
+      key: "u",
+      icon: current?.flags.seen === false ? MailOpen : Mail,
+      run: actions.toggleRead,
+      wide: true,
+    },
+    { label: "Sender options", key: "d", icon: UserRound, run: actions.openMoveSender },
+    {
+      label: actions.watched ? "Stop watching replies" : "Watch replies",
+      key: "",
+      icon: Bell,
+      run: actions.toggleWatch,
+    },
+    {
+      label: actions.muted ? "Unmute conversation" : "Mute and archive replies",
+      key: "m",
+      icon: BellOff,
+      run: actions.toggleMute,
+    },
+    ...(speechSupported
+      ? [
+          {
+            label: actions.readingAloud ? "Stop reading" : "Read aloud",
+            key: "v",
+            icon: actions.readingAloud ? Square : Volume2,
+            worksOffline: true,
+            run: actions.toggleReadAloud,
+          },
+        ]
+      : []),
+    { label: "Delete", key: "#", icon: Trash2, run: actions.trash },
+  ];
+  const later = actions.inReplyLater ? "Remove from Reply later (l)" : "Add to Reply later (l)";
   return (
-    <div className="flex shrink-0 items-center gap-0.5" role="toolbar" aria-label="Message actions">
-      {props.onAsk === null ? null : (
-        <>
-          <IconButton
-            aria-label="Ask assistant (.)"
-            title="Ask assistant (.)"
-            onClick={props.onAsk}
-          >
-            <Sparkles className="size-4 text-accent" />
-          </IconButton>
-          <span className="mx-1 h-5 w-px bg-border" />
-        </>
-      )}
+    <div className="flex shrink-0 items-center gap-1" role="toolbar" aria-label="Message actions">
       <IconButton aria-label="Reply (r)" title="Reply (r)" onClick={() => actions.reply("reply")}>
         <Reply className="size-4" />
       </IconButton>
       <IconButton
-        aria-label="Reply all (a)"
-        title="Reply all (a)"
-        onClick={() => actions.reply("replyAll")}
-      >
-        <ReplyAll className="size-4" />
-      </IconButton>
-      <IconButton
-        aria-label="Forward (f)"
-        title="Forward (f)"
-        onClick={() => actions.reply("forward")}
-      >
-        <Forward className="size-4" />
-      </IconButton>
-      <span className="mx-1 h-5 w-px bg-border" />
-      <IconButton
         aria-label="Archive (e)"
         title="Archive (e)"
-        disabled={current === null || blocked}
+        disabled={!current || blocked}
         onClick={actions.archive}
       >
         <Archive className="size-4" />
       </IconButton>
       <IconButton
-        aria-label="Delete (#)"
-        title="Delete (#)"
-        disabled={current === null || blocked}
-        onClick={actions.trash}
-      >
-        <Trash2 className="size-4" />
-      </IconButton>
-      <SnoozeMenu actions={actions} />
-      <MoveSenderMenu actions={actions} />
-      <NotifyMenu actions={actions} />
-      <IconButton
-        aria-label={actions.muted ? "Unmute conversation (m)" : "Mute conversation (m)"}
-        title={actions.muted ? "Unmute conversation (m)" : "Mute conversation (m)"}
-        aria-pressed={actions.muted}
-        disabled={current === null || blocked}
-        onClick={actions.toggleMute}
-      >
-        {actions.muted ? <Bell className="size-4 text-accent" /> : <BellOff className="size-4" />}
-      </IconButton>
-      <IconButton
-        aria-label={actions.inReplyLater ? "Remove from Reply later (l)" : "Add to Reply later (l)"}
-        title={actions.inReplyLater ? "Remove from Reply later (l)" : "Add to Reply later (l)"}
+        aria-label={later}
+        title={later}
         aria-pressed={actions.inReplyLater}
-        disabled={current === null || blocked}
+        disabled={!current || blocked}
         onClick={actions.toggleReplyLater}
       >
-        <MessageSquareReply
-          className={`size-4 ${actions.inReplyLater ? "fill-accent-soft text-accent" : ""}`}
-        />
+        <MessageSquareReply className={actions.inReplyLater ? "size-4 text-accent" : "size-4"} />
       </IconButton>
-      {speechSupported ? (
-        <IconButton
-          aria-label={actions.readingAloud ? "Stop reading (v)" : "Read aloud (v)"}
-          title={actions.readingAloud ? "Stop reading (v)" : "Read aloud (v)"}
-          aria-pressed={actions.readingAloud}
-          disabled={current === null}
-          onClick={actions.toggleReadAloud}
-        >
-          {actions.readingAloud ? (
-            <Square className="size-3.5 fill-current text-accent" />
-          ) : (
-            <Volume2 className="size-4" />
-          )}
+      {props.onAsk === null ? null : (
+        <IconButton aria-label="Ask assistant (.)" title="Ask assistant (.)" onClick={props.onAsk}>
+          <Sparkles className="size-4 text-accent" />
         </IconButton>
-      ) : null}
-      <IconButton
-        aria-label={current?.flags.flagged ? "Unflag (s)" : "Flag (s)"}
-        title={current?.flags.flagged ? "Unflag (s)" : "Flag (s)"}
-        aria-pressed={current?.flags.flagged ?? false}
-        disabled={current === null || blocked}
-        onClick={actions.toggleFlag}
-      >
-        <Flag className={`size-4 ${current?.flags.flagged ? "fill-warning text-warning" : ""}`} />
-      </IconButton>
-      <IconButton
-        aria-label={current?.flags.seen === false ? "Mark read (u)" : "Mark unread (u)"}
-        title={current?.flags.seen === false ? "Mark read (u)" : "Mark unread (u)"}
-        disabled={current === null || blocked}
-        onClick={actions.toggleRead}
-      >
-        {current?.flags.seen === false ? (
-          <MailOpen className="size-4" />
-        ) : (
-          <Mail className="size-4" />
+      )}
+      <div className="hidden items-center gap-1 border-l border-border pl-1 @min-[560px]:flex">
+        {commands.map(({ label, key, icon: Icon, run, wide, active, worksOffline }) =>
+          wide ? (
+            <IconButton
+              key={label}
+              aria-label={label + " (" + key + ")"}
+              title={label + " (" + key + ")"}
+              disabled={!current || (blocked && !worksOffline)}
+              onClick={run}
+              aria-pressed={active}
+            >
+              <Icon className={active ? "size-4 text-accent" : "size-4"} />
+            </IconButton>
+          ) : null,
         )}
-      </IconButton>
+      </div>
+      <Suspense fallback={<span className="size-8" />}>
+        <MoreActions commands={commands} disabled={!current} blocked={blocked} />
+      </Suspense>
     </div>
   );
 }
@@ -346,18 +355,30 @@ export function MessageBody(props: {
   readonly messageId: MessageId;
   readonly detail: MessageDetail;
   readonly onReviewDraft: (entry: ReplyLaterEntry) => void;
+  readonly onSender: () => void;
 }) {
   const { detail } = props;
   const assistantAllowed = useAssistantAllowed();
+  const blocked = useChangesBlocked();
   return (
     <article className="mx-auto flex max-w-3xl flex-col gap-4">
       <div className="flex flex-col gap-1">
         <h2 className="text-lg font-semibold">{detail.summary.subject || "(no subject)"}</h2>
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-sm">
-          <span>
+          <span className="min-w-0 wrap-anywhere">
             <span className="font-medium">{displayName(detail.summary.from[0])}</span>{" "}
             <span className="text-muted">{detail.summary.from[0]?.address}</span>
           </span>
+          {detail.summary.from[0]?.address ? (
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-xs text-accent hover:underline compact:min-h-11"
+              disabled={blocked}
+              onClick={props.onSender}
+            >
+              Sender options <ChevronDown className="size-3" />
+            </button>
+          ) : null}
           <time className="text-xs text-muted">{formatFullDate(detail.summary.date)}</time>
         </div>
         <p className="text-xs text-muted">To: {formatAddressList(detail.summary.to)}</p>
@@ -435,6 +456,7 @@ function CompactMessageView(props: {
           </p>
         ) : (
           <MessageBody
+            onSender={props.actions.openMoveSender}
             messageId={props.messageId}
             detail={detail}
             onReviewDraft={(entry) => void props.actions.openAiDraft(entry)}
@@ -480,7 +502,7 @@ function MessageView(props: {
     );
   return (
     <>
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+      <header className="@container flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
         <IconButton
           aria-label="Back to messages"
           className="-ml-2 md:hidden"
@@ -488,7 +510,7 @@ function MessageView(props: {
         >
           <ArrowLeft className="size-5" />
         </IconButton>
-        <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">
+        <h1 className="min-w-0 flex-1 truncate text-sm font-semibold @max-[460px]:invisible">
           {detail?.summary.subject || "(no subject)"}
         </h1>
         <Toolbar actions={props.actions} onAsk={props.onAsk} />
@@ -500,6 +522,7 @@ function MessageView(props: {
           </p>
         ) : (
           <MessageBody
+            onSender={props.actions.openMoveSender}
             messageId={props.messageId}
             detail={detail}
             onReviewDraft={(entry) => void props.actions.openAiDraft(entry)}
