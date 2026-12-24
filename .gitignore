@@ -8,3 +8,4 @@ dist/
 .kinglet-dev/
 coverage/
 apps/desktop/release/
+!/docs/
