@@ -25,6 +25,7 @@ import {
 import { MailCore, MailFeatures } from "../../src/mail/MailLayer.ts";
 import { MailProviders } from "../../src/mail/MailProviders.ts";
 import { MailSearch, SEARCH_TIMEOUT } from "../../src/mail/MailSearch.ts";
+import { WatchDebounce } from "../../src/mail/MailSync.ts";
 import { UnsubscribeTransport } from "../../src/mail/UnsubscribeTransport.ts";
 import { MailDelivery } from "../../src/notifications/MailDelivery.ts";
 import { Notifier } from "../../src/notifications/Notifier.ts";
@@ -95,6 +96,7 @@ export interface TestAppOptions {
   readonly fetchProbe?: RemoteAccessOptions["fetchProbe"];
   readonly database?: string;
   readonly previousSecretGrace?: Duration.Input;
+  readonly watchDebounce?: Duration.Input;
 }
 
 export const makeTestApp = (options: TestAppOptions = {}) => buildTestApp(options, AgentMcp.none);
@@ -166,6 +168,7 @@ export const buildTestApp = <R>(options: TestAppOptions, mcp: Layer.Layer<AgentM
         options.unsubscribe ?? UnsubscribeTransport.layer,
         options.discovery ?? DiscoveryTransport.none,
         Layer.succeed(PreviousSecretGrace, options.previousSecretGrace ?? PREVIOUS_SECRET_GRACE),
+        Layer.succeed(WatchDebounce, options.watchDebounce ?? "20 millis"),
       ),
     ),
     Layer.provideMerge(

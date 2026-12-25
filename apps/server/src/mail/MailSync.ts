@@ -19,6 +19,7 @@ import {
   RcMap,
   Schedule,
   Stream,
+  type Duration,
   type Redacted,
 } from "effect";
 import { OAuthTokens } from "../oauth/OAuthTokens.ts";
@@ -44,6 +45,11 @@ export const BODY_PREFETCH = 50;
 export const BODY_BATCH_COUNT = 10;
 export const BODY_BATCH_BYTES = 20 * 1024 * 1024;
 export const POLL_INTERVAL = "5 minutes";
+export const WATCH_DEBOUNCE: Duration.Input = "1 second";
+
+export class WatchDebounce extends Context.Reference<Duration.Input>("kinglet/mail/WatchDebounce", {
+  defaultValue: () => WATCH_DEBOUNCE,
+}) {}
 
 export const toMailError = (error: MailProviderError) =>
   new MailError({ reason: error.reason, message: error.message });
@@ -87,6 +93,7 @@ const make = Effect.gen(function* () {
   const tokens = yield* OAuthTokens;
   const arrivals = yield* MailArrivals;
   const settings = yield* ServerSettingsStore;
+  const watchDebounce = yield* WatchDebounce;
   const workers = yield* FiberMap.make<AccountId>();
   const triggers = new Map<AccountId, Queue.Queue<void>>();
   const synced = new Set<MailboxId>();
@@ -355,7 +362,7 @@ const make = Effect.gen(function* () {
         ),
       ),
     ).pipe(
-      Stream.debounce("1 second"),
+      Stream.debounce(watchDebounce),
       Stream.runForEach(() => Queue.offer(queue, undefined)),
       Effect.retry({
         schedule: Schedule.spaced("30 seconds"),
