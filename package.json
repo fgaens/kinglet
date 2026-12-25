@@ -14,7 +14,7 @@
     "lint": "oxlint",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
-    "test:it": "KINGLET_IT=1 vitest run --testTimeout=60000"
+    "test:it": "KINGLET_IT=1 vitest run --testTimeout=60000 .it.test."
   },
   "devDependencies": {
     "@types/node": "catalog:",
