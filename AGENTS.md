@@ -79,6 +79,13 @@ pnpm test:it      # when mail or provider code changed
 
 When the UI changed, also try it in the running app.
 
+The list is the gate before a push, not a loop to run after every edit:
+
+- While working, run only the tests of what you changed: `pnpm test <file or area>`.
+- Run the full list once, when the change is done. Do not repeat a check that passed on the same code.
+- Do not run a test in a loop to look for a flake unless the flake is the task.
+- Wait for a background command to report; do not poll it with `sleep`.
+
 ## More
 
 - [docs/PRODUCT.md](docs/PRODUCT.md): who it is for and the capability map.
