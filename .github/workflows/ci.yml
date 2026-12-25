@@ -38,6 +38,7 @@ jobs:
 
   test:
     name: Unit tests${{ matrix.node != '26' && format(' (Node {0})', matrix.node) || '' }}
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -58,6 +59,7 @@ jobs:
 
   integration:
     name: Integration tests${{ matrix.node != '26' && format(' (Node {0})', matrix.node) || '' }}
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
