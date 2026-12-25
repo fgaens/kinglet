@@ -793,7 +793,7 @@ describe("commit", () => {
   );
 });
 
-describe("deadline", () => {
+describe.concurrent("deadline", () => {
   it.live(
     "releases at the deadline while the agent, the lock, the semaphore and the rule thread are blocked",
     () => {
@@ -1183,7 +1183,7 @@ const insideDecideAlert = (text: string, index: number) => {
   return start !== -1 && index > start && index < end;
 };
 
-describe("deadline worker", () => {
+describe.concurrent("deadline worker", () => {
   it.live(
     "keeps releasing after a failed round",
     () => {
@@ -1216,7 +1216,7 @@ describe("deadline worker", () => {
   );
 });
 
-describe("DeliveryChanged", () => {
+describe.concurrent("DeliveryChanged", () => {
   it.live(
     "follows a deadline release and a late result once each",
     () => {
